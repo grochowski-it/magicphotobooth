@@ -1,5 +1,12 @@
 {
   "skills": {
+    "pencilplaybook": {
+      "commit": "b7324295d73d67ea0a672cf16832880c111df0ed",
+      "computedHash": "2084d65a6aec361eabdb81787dfcc3d4ccd61c2c2ad91880774429c982072b3b",
+      "skillPath": "SKILL.md",
+      "source": "stevembarclay/pencilplaybook",
+      "sourceType": "github"
+    },
     "roast-me": {
       "commit": "556dd6408375607da6eab72334514e0e1294ca56",
       "computedHash": "dd169cce4d9101def99b8226dd9e9137bf6ab1352cce0632c3b613938682c390",
