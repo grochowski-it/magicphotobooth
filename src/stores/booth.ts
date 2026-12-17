@@ -28,7 +28,7 @@ export const useBoothStore = defineStore('booth', () => {
 
     backendStatus.value = {
       kind: 'error',
-      message: result.error,
+      message: result.error.message,
     }
   }
 

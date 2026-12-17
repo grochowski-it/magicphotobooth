@@ -1,11 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default",
-  "description": "enables the default permissions",
-  "windows": [
-    "main"
-  ],
-  "permissions": [
-    "core:default"
-  ]
+  "identifier": "main-kiosk-capability",
+  "description": "Least-privilege ACL for the main MagicPhotobooth kiosk window. Hardware HTTP (digiCamControl :5513) and DNP HFP filesystem writes stay exclusively inside validated Rust commands.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
 }

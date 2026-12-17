@@ -3,13 +3,19 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Etap MVP:** Krok 2 i **Krok 3** ukończone; Krok 1 ma gotowy toolchain dev i czeka na fizyczny handoff sprzętu (`digiCamControl :5513`, `DNP HFP`, Canon EOS 1300D).
-- **Weryfikacja:** `pnpm exec vue-tsc --noEmit`, `pnpm run build`, `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (1/1 ok); brak importów Vue/Tauri w `src/domain/`.
-- **Następny konkretny krok:** Po akceptacji `TAK` przejście do **Kroku 4** — backend Rust (`camera.rs` dla `digiCamControl :5513`, `printer.rs` dla `DNP Hot Folder Print`, serwer LAN `axum :3000`, `capabilities` ACL).
+- **Etap MVP:** Kroki 2, 3 i **Krok 4** ukończone; Krok 1 ma gotowy toolchain dev i czeka na fizyczny handoff sprzętu (`digiCamControl :5513`, `DNP HFP`, Canon EOS 1300D).
+- **Weryfikacja:** `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (**10 passed, 0 failed**), `pnpm exec vue-tsc --noEmit`, `pnpm run build`, zero `.unwrap()` w Rust, czysta warstwa `src/domain/`.
+- **Następny konkretny krok:** Po akceptacji `TAK` przejście do **Kroku 5** — funkcyjny kompozytor `1240 x 1844 px` (`SAFE_MARGIN = 36 px`) + maszyna stanów sesji + pole `opóźnienie odliczania (ms)` w `src/domain/` i Pinia Setup Stores.
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #8 — 2026-12-17 21:38 — Backend Rust: camera.rs, printer.rs, serwer LAN axum :3000 i ACL (Krok 4)
+- **Co zrobiono:** Zaimplementowano moduły Rust: `error.rs` (`CommandError` przez `thiserror`), `camera.rs` (wszystkie 7 endpointów `digiCamControl :5513`, walidacja JPEG, zero `.unwrap()`), `printer.rs` (`PrintLayout` `portrait_4x6`/`strips_2x6`, atomowy zapis `N` kopii `.part -> .jpg` w `spawn_blocking` do `4x6 Default` i `2x6 Default (DriverCut)`) oraz `remote.rs` (serwer LAN `axum :3000` z mobilnym HTML w palecie marki, `/api/status`, `/api/trigger` emitującym `remote-trigger`). Zarejestrowano 14 komend async w `lib.rs`, zaktualizowano `capabilities/default.json` i dodano adaptery `src/services/{ipc,camera,printer,remote}.ts`.
+- **Zmienione/utworzone pliki:** `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/capabilities/default.json`, `src-tauri/src/{error,camera,printer,remote,lib}.rs`, `src/services/{ipc,health,camera,printer,remote}.ts`, `src/stores/booth.ts`, `docs/STATUS.md`, `history.md`.
+- **Weryfikacja:** `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (10/10 ok — mock HTTP dla `camera.rs`, testy plikowe HFP i testy routera `axum`), `pnpm exec vue-tsc --noEmit` i `pnpm run build`.
+- **Następny krok:** Krok 5 — funkcyjny kompozytor TS (`1240 x 1844 px`), maszyna stanów sesji i konfiguracja `opóźnienie odliczania (ms)` po potwierdzeniu `TAK`.
 
 ### Wpis #7 — 2026-12-17 20:54 — Inicjalizacja szkieletu Tauri 2.0 + Vue 3 + Tailwind CSS v4 + shadcn-vue (Krok 3)
 - **Co zrobiono:** Zainicjalizowano frontend Vite 8 + Vue 3 + TypeScript 6 (`strict: true`) + Pinia 4 (`useBoothStore`) + Tailwind CSS v4 + `shadcn-vue` (`reka-nova`, przyciski `rounded-full`, `@fontsource/lora` offline, paleta Midnight Navy + Champagne Gold z `UI_SPEC.md`) oraz backend Tauri 2.0 (`magicphotobooth`, `targets: ["msi"]`, `webviewInstallMode.type = "offlineInstaller"`, `capabilities/default.json`, CSP bez CDN, async `health_check` bez `.unwrap()`).

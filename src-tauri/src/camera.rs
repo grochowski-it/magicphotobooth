@@ -1,0 +1,309 @@
+use std::time::Duration;
+
+use serde::Serialize;
+
+use crate::error::CommandError;
+
+/// Frozen Snapshot v8 digiCamControl local HTTP server base URL.
+pub const DEFAULT_CAMERA_BASE_URL: &str = "http://localhost:5513";
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
+const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
+const JPEG_SOI_PREFIX: [u8; 2] = [0xFF, 0xD8];
+
+/// Readiness snapshot of the local digiCamControl HTTP server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraStatus {
+    pub connected: bool,
+    pub base_url: String,
+    pub last_captured: Option<String>,
+}
+
+/// Async HTTP client for digiCamControl's local web server (`:5513`).
+#[derive(Debug, Clone)]
+pub struct CameraClient {
+    http: reqwest::Client,
+    base_url: String,
+}
+
+impl CameraClient {
+    /// Creates a client bound to the given base URL (without trailing slash).
+    pub fn new(base_url: impl Into<String>) -> Result<Self, CommandError> {
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .build()
+            .map_err(|err| CommandError::Internal(format!("failed to build http client: {err}")))?;
+
+        let normalized = base_url.into().trim_end_matches('/').to_owned();
+        Ok(Self {
+            http,
+            base_url: normalized,
+        })
+    }
+
+    /// Probes digiCamControl without failing when the camera server is offline.
+    pub async fn check_status(&self) -> CameraStatus {
+        match self
+            .get_text("/?slc=get&param1=lastcaptured&param2=", STATUS_TIMEOUT)
+            .await
+        {
+            Ok(raw) => {
+                let trimmed = raw.trim();
+                let last_captured = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_owned())
+                };
+                CameraStatus {
+                    connected: true,
+                    base_url: self.base_url.clone(),
+                    last_captured,
+                }
+            }
+            Err(_) => CameraStatus {
+                connected: false,
+                base_url: self.base_url.clone(),
+                last_captured: None,
+            },
+        }
+    }
+
+    /// Opens Live View in digiCamControl (`/?CMD=LiveViewWnd_Show`).
+    pub async fn start_live_view(&self) -> Result<(), CommandError> {
+        let _ = self
+            .get_text("/?CMD=LiveViewWnd_Show", COMMAND_TIMEOUT)
+            .await?;
+        Ok(())
+    }
+
+    /// Fetches a single Live View JPEG frame (`/liveview.jpg`).
+    pub async fn fetch_live_view_frame(&self) -> Result<Vec<u8>, CommandError> {
+        self.get_jpeg("/liveview.jpg", COMMAND_TIMEOUT).await
+    }
+
+    /// Closes Live View in digiCamControl (`/?CMD=LiveViewWnd_Hide`).
+    pub async fn stop_live_view(&self) -> Result<(), CommandError> {
+        let _ = self
+            .get_text("/?CMD=LiveViewWnd_Hide", COMMAND_TIMEOUT)
+            .await?;
+        Ok(())
+    }
+
+    /// Triggers shutter capture (`/?CMD=Capture`).
+    pub async fn capture(&self) -> Result<(), CommandError> {
+        let _ = self.get_text("/?CMD=Capture", CAPTURE_TIMEOUT).await?;
+        Ok(())
+    }
+
+    /// Reads the last captured filename (`/?slc=get&param1=lastcaptured&param2=`).
+    pub async fn last_captured(&self) -> Result<String, CommandError> {
+        let body = self
+            .get_text("/?slc=get&param1=lastcaptured&param2=", COMMAND_TIMEOUT)
+            .await?;
+        Ok(body.trim().to_owned())
+    }
+
+    /// Fetches the last captured preview JPEG (`/preview.jpg`).
+    pub async fn fetch_preview(&self) -> Result<Vec<u8>, CommandError> {
+        self.get_jpeg("/preview.jpg", COMMAND_TIMEOUT).await
+    }
+
+    /// Minimizes digiCamControl windows (`/?CMD=All_Minimize`).
+    pub async fn minimize_windows(&self) -> Result<(), CommandError> {
+        let _ = self.get_text("/?CMD=All_Minimize", COMMAND_TIMEOUT).await?;
+        Ok(())
+    }
+
+    async fn get_text(
+        &self,
+        path_and_query: &str,
+        timeout: Duration,
+    ) -> Result<String, CommandError> {
+        let response = self.send_get(path_and_query, timeout).await?;
+        response.text().await.map_err(|err| {
+            CommandError::CameraRequestFailed(format!(
+                "failed to read response body from {path_and_query}: {err}"
+            ))
+        })
+    }
+
+    async fn get_jpeg(&self, path: &str, timeout: Duration) -> Result<Vec<u8>, CommandError> {
+        let response = self.send_get(path, timeout).await?;
+        let bytes = response.bytes().await.map_err(|err| {
+            CommandError::CameraRequestFailed(format!(
+                "failed to read image bytes from {path}: {err}"
+            ))
+        })?;
+
+        if bytes.len() < JPEG_SOI_PREFIX.len() || bytes[..2] != JPEG_SOI_PREFIX {
+            return Err(CommandError::CameraRequestFailed(format!(
+                "endpoint {path} did not return a valid JPEG payload ({} bytes)",
+                bytes.len()
+            )));
+        }
+
+        Ok(bytes.to_vec())
+    }
+
+    async fn send_get(
+        &self,
+        path_and_query: &str,
+        timeout: Duration,
+    ) -> Result<reqwest::Response, CommandError> {
+        let url = format!("{}{}", self.base_url, path_and_query);
+        let response = self
+            .http
+            .get(&url)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|err| {
+                CommandError::CameraUnreachable(format!("could not reach {url}: {err}"))
+            })?;
+
+        if !response.status().is_success() {
+            return Err(CommandError::CameraRequestFailed(format!(
+                "endpoint {path_and_query} returned HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+
+        Ok(response)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use axum::Router;
+    use axum::extract::{RawQuery, State};
+    use axum::http::StatusCode;
+    use axum::routing::get;
+    use tokio::net::TcpListener;
+    use tokio::sync::Mutex;
+
+    use super::*;
+
+    const MINIMAL_JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xFF, 0xD9];
+
+    async fn spawn_mock_dcc() -> (String, Arc<Mutex<Vec<String>>>) {
+        let recorded = Arc::new(Mutex::new(Vec::<String>::new()));
+        let state = Arc::clone(&recorded);
+
+        let app = Router::new()
+            .route(
+                "/",
+                get(
+                    |State(log): State<Arc<Mutex<Vec<String>>>>, RawQuery(query): RawQuery| async move {
+                        let q = query.unwrap_or_default();
+                        log.lock().await.push(q.clone());
+                        if q == "slc=get&param1=lastcaptured&param2=" {
+                            (StatusCode::OK, "DSC_0042.JPG\r\n")
+                        } else {
+                            (StatusCode::OK, "OK")
+                        }
+                    },
+                ),
+            )
+            .route("/liveview.jpg", get(|| async { (StatusCode::OK, MINIMAL_JPEG) }))
+            .route("/preview.jpg", get(|| async { (StatusCode::OK, MINIMAL_JPEG) }))
+            .with_state(state);
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("ephemeral test listener should bind");
+        let addr = listener
+            .local_addr()
+            .expect("ephemeral listener should have local addr");
+
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        (format!("http://{addr}"), recorded)
+    }
+
+    #[tokio::test]
+    async fn exercises_all_snapshot_v8_digicamcontrol_endpoints() {
+        let (base_url, recorded) = spawn_mock_dcc().await;
+        let client = CameraClient::new(&base_url).expect("camera client builds");
+
+        let status = client.check_status().await;
+        assert!(status.connected);
+        assert_eq!(status.last_captured.as_deref(), Some("DSC_0042.JPG"));
+
+        client.start_live_view().await.expect("start_live_view ok");
+        let lv = client
+            .fetch_live_view_frame()
+            .await
+            .expect("liveview jpeg ok");
+        assert_eq!(lv, MINIMAL_JPEG);
+
+        client.stop_live_view().await.expect("stop_live_view ok");
+        client.capture().await.expect("capture ok");
+
+        let last = client.last_captured().await.expect("last_captured ok");
+        assert_eq!(last, "DSC_0042.JPG");
+
+        let preview = client.fetch_preview().await.expect("preview jpeg ok");
+        assert_eq!(preview, MINIMAL_JPEG);
+
+        client
+            .minimize_windows()
+            .await
+            .expect("minimize_windows ok");
+
+        let queries = recorded.lock().await.clone();
+        assert_eq!(
+            queries,
+            vec![
+                "slc=get&param1=lastcaptured&param2=",
+                "CMD=LiveViewWnd_Show",
+                "CMD=LiveViewWnd_Hide",
+                "CMD=Capture",
+                "slc=get&param1=lastcaptured&param2=",
+                "CMD=All_Minimize",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_non_jpeg_image_payloads() {
+        let app = Router::new().route(
+            "/liveview.jpg",
+            get(|| async { (StatusCode::OK, "not-a-jpeg") }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("ephemeral test listener should bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = CameraClient::new(format!("http://{addr}")).expect("client");
+        let err = client
+            .fetch_live_view_frame()
+            .await
+            .expect_err("non-jpeg should error");
+        assert!(matches!(err, CommandError::CameraRequestFailed(_)));
+    }
+
+    #[tokio::test]
+    async fn check_status_reports_disconnected_when_server_unreachable() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let unused_addr = listener.local_addr().expect("addr");
+        drop(listener);
+
+        let client = CameraClient::new(format!("http://{unused_addr}")).expect("client");
+        let status = client.check_status().await;
+        assert!(!status.connected);
+        assert_eq!(status.last_captured, None);
+    }
+}
