@@ -1,0 +1,90 @@
+@import "tailwindcss";
+@import "@fontsource/lora/400.css";
+@import "@fontsource/lora/500.css";
+@import "@fontsource/lora/600.css";
+@import "@fontsource/lora/700.css";
+@import "tw-animate-css";
+@import "shadcn-vue/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  body {
+    font-family: Lora, "Lora Fallback: Arial", sans-serif;
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+
+  * {
+    @apply border-border outline-ring/50;
+  }
+}
+
+@theme inline {
+  --font-sans: Lora, "Lora Fallback: Arial", sans-serif;
+  --font-heading: var(--font-sans);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface-deep: var(--surface-deep);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-display-gold: var(--display-gold);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-text-meta: var(--text-meta);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-bg: var(--destructive-bg);
+  --color-status-ok: var(--status-ok);
+  --color-status-ok-bg: var(--status-ok-bg);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  --background: #0e1729;
+  --foreground: #f1efea;
+  --surface-deep: #0b1220;
+  --card: #162033;
+  --card-foreground: #f1efea;
+  --popover: #162033;
+  --popover-foreground: #f1efea;
+  --primary: #d6ba73;
+  --primary-foreground: #0e1729;
+  --display-gold: #dfc88a;
+  --secondary: #1f2b42;
+  --secondary-foreground: #f1efea;
+  --muted: #1f2b42;
+  --muted-foreground: #b6b9c2;
+  --text-meta: #8e96a6;
+  --accent: #1f2b42;
+  --accent-foreground: #f1efea;
+  --destructive: #e5484d;
+  --destructive-bg: #2a1520;
+  --status-ok: #4cc38a;
+  --status-ok-bg: #102422;
+  --border: rgba(214, 186, 115, 0.16);
+  --input: rgba(241, 239, 234, 0.14);
+  --ring: rgba(214, 186, 115, 0.45);
+  --radius: 0.75rem;
+}

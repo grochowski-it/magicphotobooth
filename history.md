@@ -3,13 +3,19 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Etap MVP:** Krok 1 (część dev/toolchain), Krok 2 (kotwice/skille/MCP) i pakiet designu (`docs/design/`) ukończone i zacommitowane (`9baa83e`, `49ee4c2`).
-- **Weryfikacja:** `git status` czyste na gałęzi `main`; zainstalowane skille w `.agents/skills/` (`tauri`, `rust-skills`, `vue-best-practices`, `vue-pinia-best-practices`, `shadcn-vue`, `roast`, `roast-prompts`, `roast-me`, `hardware-handoff`, `pr-reviewer`); `rustc 1.100.1`, `cargo 1.100.1`, `VS 2022 Build Tools`, `node v24.14.0`, `pnpm 10.32.1`, `WebView2 v159`, `Inkscape 1.4.4`, `digiCamControl 2.1.6.0` na dysku.
-- **Następny konkretny krok:** **Krok 3** — inicjalizacja aplikacji **Tauri 2.0 + Vue 3 + TypeScript + Tailwind CSS v4 + `shadcn-vue`** z konfiguracją `.msi` (`webviewInstallMode.type = "offlineInstaller"`), równolegle do ręcznego handoffu `digiCamControl :5513` i `DNP Hot Folder Print`.
+- **Etap MVP:** Krok 2 i **Krok 3** ukończone; Krok 1 ma gotowy toolchain dev i czeka na fizyczny handoff sprzętu (`digiCamControl :5513`, `DNP HFP`, Canon EOS 1300D).
+- **Weryfikacja:** `pnpm exec vue-tsc --noEmit`, `pnpm run build`, `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (1/1 ok); brak importów Vue/Tauri w `src/domain/`.
+- **Następny konkretny krok:** Po akceptacji `TAK` przejście do **Kroku 4** — backend Rust (`camera.rs` dla `digiCamControl :5513`, `printer.rs` dla `DNP Hot Folder Print`, serwer LAN `axum :3000`, `capabilities` ACL).
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #7 — 2026-12-17 20:54 — Inicjalizacja szkieletu Tauri 2.0 + Vue 3 + Tailwind CSS v4 + shadcn-vue (Krok 3)
+- **Co zrobiono:** Zainicjalizowano frontend Vite 8 + Vue 3 + TypeScript 6 (`strict: true`) + Pinia 4 (`useBoothStore`) + Tailwind CSS v4 + `shadcn-vue` (`reka-nova`, przyciski `rounded-full`, `@fontsource/lora` offline, paleta Midnight Navy + Champagne Gold z `UI_SPEC.md`) oraz backend Tauri 2.0 (`magicphotobooth`, `targets: ["msi"]`, `webviewInstallMode.type = "offlineInstaller"`, `capabilities/default.json`, CSP bez CDN, async `health_check` bez `.unwrap()`).
+- **Zmienione/utworzone pliki:** `package.json`, `pnpm-lock.yaml`, `vite.config.ts`, `tsconfig*.json`, `components.json`, `index.html`, `src/*`, `src-tauri/*`, `docs/STATUS.md`, `history.md`.
+- **Weryfikacja:** `vue-tsc --noEmit` (0 błędów), `pnpm run build` (zbundle'owane lokalnie `@fontsource/lora`), `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (1 passed).
+- **Następny krok:** Krok 4 — implementacja modułów Rust (`camera.rs`, `printer.rs`, `axum :3000`) po potwierdzeniu `TAK`.
 
 ### Wpis #6 — 2026-12-17 20:40 — Commity bazowe, pierwszy roast oraz instalacja `roast-prompts` i `roast-me`
 - **Co zrobiono:** Wykonano pierwszy audyt `roast` w `docs/roast-log.md`, zacommitowano kotwice i design (`9baa83e`), a następnie doinstalowano bez kolizji nazw `roast-prompts` (`ericrisco/rsc-harness --skill roast-me`) i `roast-me` (`mfranzon/roast-me`) w commicie `49ee4c2`.
