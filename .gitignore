@@ -1,0 +1,21 @@
+# Private conversation backups
+AI-USER-COMMUNICATION/
+
+# Node / pnpm / Vite
+node_modules/
+dist/
+dist-ssr/
+*.local
+*.log
+pnpm-debug.log*
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/

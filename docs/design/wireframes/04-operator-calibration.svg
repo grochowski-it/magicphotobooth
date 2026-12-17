@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <!-- Przyciemnione tło ekranu głównego -->
+  <g id="layer-backdrop">
+    <rect x="0" y="0" width="1920" height="1080" fill="#0E1729"/>
+    <g opacity="0.28">
+      <text x="960" y="128" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="44" font-weight="600" fill="#DFC88A">Wybierz układ wydruku</text>
+      <rect x="300" y="200" width="640" height="440" rx="16" fill="#162033" stroke="#F1EFEA" stroke-opacity="0.12"/>
+      <rect x="980" y="200" width="640" height="440" rx="16" fill="#162033" stroke="#D6BA73"/>
+      <rect x="680" y="832" width="560" height="84" rx="42" fill="#D6BA73"/>
+    </g>
+    <rect x="0" y="0" width="1920" height="1080" fill="#070B14" fill-opacity="0.72"/>
+  </g>
+
+  <!-- Wysuwany Sheet Operatora po prawej (szerokość 640 px) -->
+  <g id="layer-sheet">
+    <rect x="1280" y="0" width="640" height="1080" fill="#162033"/>
+    <line x1="1280" y1="0" x2="1280" y2="1080" stroke="#D6BA73" stroke-opacity="0.22" stroke-width="1"/>
+
+    <!-- SheetHeader + okrągły przycisk zamknięcia (rx=22 dla 44x44) -->
+    <text x="1320" y="54" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="32" font-weight="600" fill="#DFC88A">Panel operatora</text>
+    <text x="1320" y="84" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="400" fill="#B6B9C2">Kalibracja stoperem, aparat, drukarka HFP i pilot LAN</text>
+    <rect x="1836" y="32" width="44" height="44" rx="22" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.22"/>
+    <path d="M1851 47 L1865 61 M1865 47 L1851 61" stroke="#B6B9C2" stroke-width="2" stroke-linecap="round"/>
+    <line x1="1320" y1="112" x2="1880" y2="112" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
+
+    <!-- Sekcja 1: opóźnienie odliczania (ms) -->
+    <g id="section-calibration">
+      <text x="1320" y="156" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#F1EFEA">Opóźnienie odliczania (ms)</text>
+      <rect x="1768" y="132" width="112" height="36" rx="18" fill="#1F2B42"/>
+      <text x="1824" y="156" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#D6BA73">450 ms</text>
+
+      <!-- Slider -->
+      <rect x="1320" y="196" width="560" height="8" rx="4" fill="#1F2B42"/>
+      <rect x="1320" y="196" width="180" height="8" rx="4" fill="#D6BA73"/>
+      <circle cx="1500" cy="200" r="12" fill="#F1EFEA" stroke="#D6BA73" stroke-width="3"/>
+
+      <!-- Pigułki -50 ms / Input / +50 ms (rx=24 dla h=48) -->
+      <rect x="1320" y="228" width="108" height="48" rx="24" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.24" stroke-width="1"/>
+      <text x="1374" y="258" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="500" fill="#F1EFEA">-50 ms</text>
+
+      <rect x="1440" y="228" width="320" height="48" rx="24" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.24" stroke-width="1"/>
+      <text x="1600" y="258" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="500" fill="#F1EFEA">450</text>
+
+      <rect x="1772" y="228" width="108" height="48" rx="24" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.24" stroke-width="1"/>
+      <text x="1826" y="258" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="500" fill="#F1EFEA">+50 ms</text>
+
+      <text x="1320" y="304" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#B6B9C2">Pokaż stoper w telefonie do obiektywu. Zwiększ wartość,</text>
+      <text x="1320" y="324" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#B6B9C2">jeśli wyzwolenie migawki następuje po zerze.</text>
+    </g>
+
+    <line x1="1320" y1="352" x2="1880" y2="352" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
+
+    <!-- Sekcja 2: Aparat digiCamControl :5513 -->
+    <g id="section-camera">
+      <text x="1320" y="396" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#F1EFEA">Aparat Canon EOS 1300D</text>
+      <rect x="1712" y="374" width="168" height="32" rx="16" fill="#102422" stroke="#4CC38A" stroke-opacity="0.4" stroke-width="1"/>
+      <circle cx="1730" cy="390" r="4" fill="#4CC38A"/>
+      <text x="1804" y="395" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="500" fill="#4CC38A">Połączono :5513</text>
+
+      <text x="1320" y="424" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#8E96A6">http://localhost:5513 · MF · Wi-Fi OFF</text>
+
+      <!-- Pigułki akcji aparatu (rx=26 dla h=52) -->
+      <rect x="1320" y="448" width="272" height="52" rx="26" fill="#1F2B42" stroke="#F1EFEA" stroke-opacity="0.16" stroke-width="1"/>
+      <text x="1456" y="480" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="500" fill="#F1EFEA">Minimalizuj okna</text>
+
+      <rect x="1608" y="448" width="272" height="52" rx="26" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.7" stroke-width="1"/>
+      <text x="1744" y="480" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="500" fill="#F1EFEA">Test strzału</text>
+    </g>
+
+    <line x1="1320" y1="528" x2="1880" y2="528" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
+
+    <!-- Sekcja 3: Ścieżki DNP Hot Folder Print -->
+    <g id="section-printer">
+      <text x="1320" y="572" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#F1EFEA">Drukarka DNP Hot Folder Print</text>
+
+      <text x="1320" y="608" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#B6B9C2">Folder 10×15 (4x6 Default)</text>
+      <rect x="1320" y="620" width="464" height="46" rx="23" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.20" stroke-width="1"/>
+      <text x="1340" y="648" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="400" fill="#F1EFEA">C:\DNP\HotFolder\Prints\4x6 Default</text>
+      <rect x="1792" y="620" width="88" height="46" rx="23" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.24"/>
+      <text x="1836" y="648" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#F1EFEA">Zmień</text>
+
+      <text x="1320" y="698" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#B6B9C2">Folder 5×15 (2x6 Default (DriverCut))</text>
+      <rect x="1320" y="710" width="464" height="46" rx="23" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.20" stroke-width="1"/>
+      <text x="1340" y="738" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="400" fill="#F1EFEA">C:\DNP\HotFolder\Prints\2x6 Default (DriverCut)</text>
+      <rect x="1792" y="710" width="88" height="46" rx="23" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.24"/>
+      <text x="1836" y="738" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#F1EFEA">Zmień</text>
+    </g>
+
+    <line x1="1320" y1="784" x2="1880" y2="784" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
+
+    <!-- Sekcja 4: Zdalny pilot LAN axum :3000 -->
+    <g id="section-lan-remote">
+      <text x="1320" y="828" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#F1EFEA">Zdalny wyzwalacz LAN (axum :3000)</text>
+      <rect x="1752" y="806" width="128" height="32" rx="16" fill="#102422"/>
+      <text x="1816" y="827" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="500" fill="#4CC38A">Aktywny :3000</text>
+
+      <rect x="1320" y="852" width="560" height="56" rx="28" fill="#1F2B42"/>
+      <text x="1348" y="886" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="500" fill="#F1EFEA">http://192.168.1.42:3000</text>
+
+      <text x="1320" y="934" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#B6B9C2">Otwórz adres w przeglądarce telefonu w tej samej sieci Wi-Fi</text>
+    </g>
+
+    <!-- SheetFooter: pigułki (rx=28 dla h=56) -->
+    <line x1="1320" y1="968" x2="1880" y2="968" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
+    <rect x="1320" y="992" width="200" height="56" rx="28" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.20"/>
+    <text x="1420" y="1026" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="500" fill="#F1EFEA">Zamknij</text>
+
+    <rect x="1536" y="992" width="344" height="56" rx="28" fill="#D6BA73"/>
+    <text x="1708" y="1026" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#0E1729">Zapisz konfigurację</text>
+  </g>
+</svg>

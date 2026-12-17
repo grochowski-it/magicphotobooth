@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <g id="layer-background">
+    <rect x="0" y="0" width="1920" height="1080" fill="#0E1729"/>
+  </g>
+
+  <!-- Subtelny motyw botaniczny marki Magiczny Moment -->
+  <g id="layer-brand-botanicals" fill="none" stroke="#D6BA73" stroke-opacity="0.20" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-20 980 C60 920 150 860 220 760"/>
+    <path d="M54 930 C24 850 64 770 144 744 C156 820 120 900 54 930 Z"/>
+    <path d="M128 874 C180 864 252 886 276 942 C216 968 148 938 128 874 Z"/>
+    <path d="M144 744 C112 818 82 878 54 930"/>
+    <path d="M276 942 C212 912 168 892 128 874"/>
+
+    <path d="M1940 160 C1860 210 1790 250 1720 330"/>
+    <path d="M1862 208 C1890 278 1852 346 1778 362 C1766 294 1802 228 1862 208 Z"/>
+    <path d="M1794 256 C1740 252 1678 224 1662 172 C1720 154 1778 192 1794 256 Z"/>
+  </g>
+
+  <!-- Pasek górny (Splash / Start + przycisk operatora rounded-full) -->
+  <g id="layer-topbar">
+    <circle cx="72" cy="48" r="6" fill="#4CC38A"/>
+    <text x="92" y="56" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="26" font-weight="600" fill="#DFC88A">Magiczny Moment</text>
+    <text x="336" y="54" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="500" fill="#8E96A6">PHOTOBOOTH · START</text>
+
+    <!-- Przycisk operatora: pełna pigułka/koło 48x48 (rx=24) -->
+    <rect x="1808" y="24" width="48" height="48" rx="24" fill="#162033" stroke="#D6BA73" stroke-opacity="0.28" stroke-width="1"/>
+    <line x1="1822" y1="40" x2="1842" y2="40" stroke="#B6B9C2" stroke-width="2" stroke-linecap="round"/>
+    <line x1="1822" y1="48" x2="1842" y2="48" stroke="#B6B9C2" stroke-width="2" stroke-linecap="round"/>
+    <line x1="1822" y1="56" x2="1842" y2="56" stroke="#B6B9C2" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="1828" cy="40" r="2.5" fill="#162033" stroke="#D6BA73" stroke-width="1.5"/>
+    <circle cx="1836" cy="48" r="2.5" fill="#162033" stroke="#D6BA73" stroke-width="1.5"/>
+    <circle cx="1826" cy="56" r="2.5" fill="#162033" stroke="#D6BA73" stroke-width="1.5"/>
+  </g>
+
+  <g id="layer-header">
+    <text x="960" y="128" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="44" font-weight="600" fill="#DFC88A">Wybierz układ wydruku</text>
+    <text x="960" y="166" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="400" fill="#B6B9C2">Dotknij wybranego formatu, a następnie naciśnij Start sesji</text>
+  </g>
+
+  <!-- Wybór formatu (szkic 1. WEJŚCIE: 10x15 pojedynczy prostokąt vs 5x15 x2 dwa paski) -->
+  <g id="layer-format-cards">
+    <!-- Karta 1: Portret 10x15 -->
+    <g id="card-format-10x15">
+      <rect x="300" y="200" width="640" height="440" rx="16" fill="#162033" stroke="#F1EFEA" stroke-opacity="0.12" stroke-width="1.5"/>
+      <rect x="804" y="224" width="108" height="32" rx="16" fill="#1F2B42"/>
+      <text x="858" y="245" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#B6B9C2">1 ujęcie</text>
+
+      <!-- Ikona pojedynczego arkusza 10x15 (2:3) -->
+      <rect x="526" y="236" width="188" height="280" rx="4" fill="#F1EFEA"/>
+      <rect x="538" y="248" width="164" height="256" rx="2" fill="#1F2B42"/>
+      <circle cx="620" cy="350" r="28" fill="#2A3957"/>
+      <path d="M572 444 C572 410 668 410 668 444" fill="#2A3957"/>
+
+      <text x="336" y="556" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="26" font-weight="600" fill="#F1EFEA">Portret 10×15</text>
+      <text x="336" y="588" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="400" fill="#B6B9C2">1 duże zdjęcie na pełnym arkuszu 10×15 cm</text>
+      <text x="336" y="618" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#8E96A6">1240 × 1844 px · 4x6 Default · bez cięcia</text>
+    </g>
+
+    <!-- Karta 2: Dwa paski 5x15 (x2) -->
+    <g id="card-format-2x6">
+      <rect x="980" y="200" width="640" height="440" rx="16" fill="#162033" stroke="#D6BA73" stroke-width="2.5"/>
+      <rect x="1484" y="224" width="108" height="32" rx="16" fill="#D6BA73"/>
+      <text x="1538" y="245" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#0E1729">3 ujęcia</text>
+      <circle cx="1024" cy="240" r="12" fill="#D6BA73"/>
+      <path d="M1018 240 L1022 244 L1030 236" fill="none" stroke="#0E1729" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+      <!-- Ikona dwóch pasków 5x15 obok siebie -->
+      <rect x="1206" y="236" width="188" height="280" rx="4" fill="#F1EFEA"/>
+      <rect x="1216" y="246" width="78" height="72" rx="2" fill="#1F2B42"/>
+      <rect x="1216" y="326" width="78" height="72" rx="2" fill="#1F2B42"/>
+      <rect x="1216" y="406" width="78" height="72" rx="2" fill="#1F2B42"/>
+      <rect x="1216" y="486" width="78" height="18" rx="2" fill="#D8D4CA"/>
+
+      <rect x="1306" y="246" width="78" height="72" rx="2" fill="#1F2B42"/>
+      <rect x="1306" y="326" width="78" height="72" rx="2" fill="#1F2B42"/>
+      <rect x="1306" y="406" width="78" height="72" rx="2" fill="#1F2B42"/>
+      <rect x="1306" y="486" width="78" height="18" rx="2" fill="#D8D4CA"/>
+
+      <line x1="1300" y1="226" x2="1300" y2="526" stroke="#D6BA73" stroke-width="2" stroke-dasharray="6 4"/>
+
+      <text x="1016" y="556" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="26" font-weight="600" fill="#F1EFEA">Dwa paski 5×15 (x2)</text>
+      <text x="1016" y="588" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="400" fill="#B6B9C2">3 ujęcia w kolumnie, dwa identyczne paski</text>
+      <text x="1016" y="618" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#D6BA73">1240 × 1844 px · 2x6 Default (DriverCut)</text>
+    </g>
+  </g>
+
+  <!-- Sekcja ze szkicu 1. WEJŚCIE: FOTO BEZ RAMKI (MVP) + slot po-MVP 2x2 -->
+  <g id="layer-frame-mode">
+    <rect x="300" y="668" width="1320" height="128" rx="16" fill="#162033" stroke="#D6BA73" stroke-opacity="0.16" stroke-width="1"/>
+
+    <!-- Aktywny tryb MVP: FOTO BEZ RAMKI (pigułka wyboru) -->
+    <rect x="320" y="684" width="620" height="96" rx="48" fill="#1F2B42" stroke="#D6BA73" stroke-width="1.5"/>
+    <circle cx="364" cy="732" r="12" fill="#D6BA73"/>
+    <path d="M359 732 L363 736 L370 728" fill="none" stroke="#0E1729" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="392" y="726" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="20" font-weight="600" fill="#F1EFEA">FOTO BEZ RAMKI</text>
+    <text x="392" y="752" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#B6B9C2">Domyślny czysty tryb MVP (bezpieczny margines 36 px)</text>
+
+    <!-- Zarezerwowana siatka 2x2 ze szkicu (poza zakresem MVP Snapshot v8) -->
+    <g opacity="0.48">
+      <rect x="960" y="684" width="640" height="96" rx="48" fill="#0E1729" stroke="#F1EFEA" stroke-opacity="0.16" stroke-width="1" stroke-dasharray="5 4"/>
+      <rect x="998" y="704" width="24" height="22" rx="3" fill="none" stroke="#8E96A6" stroke-width="1.5"/>
+      <rect x="1030" y="704" width="24" height="22" rx="3" fill="none" stroke="#8E96A6" stroke-width="1.5"/>
+      <rect x="998" y="734" width="24" height="22" rx="3" fill="none" stroke="#8E96A6" stroke-width="1.5"/>
+      <rect x="1030" y="734" width="24" height="22" rx="3" fill="none" stroke="#8E96A6" stroke-width="1.5"/>
+      <text x="1076" y="726" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="500" fill="#B6B9C2">Presety i ramki 2×2 (punkt rozszerzenia po MVP)</text>
+      <text x="1076" y="750" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="400" fill="#8E96A6">Niedostępne w MVP Snapshot v8</text>
+    </g>
+  </g>
+
+  <!-- Główny przycisk Start sesji: pełna pigułka (rx=42 dla h=84) -->
+  <g id="layer-cta">
+    <rect x="680" y="832" width="560" height="84" rx="42" fill="#D6BA73"/>
+    <text x="960" y="884" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="28" font-weight="600" fill="#0E1729">Start sesji</text>
+    <text x="960" y="950" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="400" fill="#B6B9C2">Wybrano: Dwa paski 5×15 (x2) · Foto bez ramki</text>
+  </g>
+
+  <g id="layer-status-bar">
+    <rect x="0" y="1020" width="1920" height="60" fill="#0B1220"/>
+    <line x1="0" y1="1020" x2="1920" y2="1020" stroke="#D6BA73" stroke-opacity="0.16" stroke-width="1"/>
+    <text x="64" y="1056" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#B6B9C2">Canon EOS 1300D gotowy (localhost:5513)</text>
+    <text x="960" y="1056" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#B6B9C2">Drukarka DNP DS-RX1HS · Hot Folder Print aktywny</text>
+    <text x="1856" y="1056" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#8E96A6">Pilot LAN http://192.168.1.42:3000</text>
+  </g>
+</svg>

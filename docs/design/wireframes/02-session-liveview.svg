@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <g id="layer-background">
+    <rect x="0" y="0" width="1920" height="1080" fill="#0E1729"/>
+  </g>
+
+  <g id="layer-header">
+    <text x="48" y="50" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="28" font-weight="600" fill="#DFC88A">SessionView — Dwa podstany sesji (2A: Odliczanie ukrywa GUI → 2B: Recenzja 2-kolumnowa)</text>
+    <text x="1872" y="50" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="400" fill="#B6B9C2">Wszystkie przyciski pigułkowe (rounded-full)</text>
+    <line x1="48" y1="72" x2="1872" y2="72" stroke="#D6BA73" stroke-opacity="0.18" stroke-width="1"/>
+  </g>
+
+  <!-- LEWY PANEL: STAN 2A — AKTYWNE ODLICZANIE (GUI UKRYTE) + TIMELINE PRZESŁONY -->
+  <g id="layer-state-2a">
+    <text x="48" y="106" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="20" font-weight="600" fill="#D6BA73">STAN 2A — Odliczanie i migawka (otaczające GUI ukryte)</text>
+
+    <!-- Pełnoekranowy podgląd 16:9 w skali (896 x 504) -->
+    <rect x="48" y="124" width="896" height="504" rx="16" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.35" stroke-width="1.5"/>
+    <!-- Maksymalnie powiększony kadr Live View (/liveview.jpg, proporcja 3:2: 756 x 504) -->
+    <rect x="118" y="124" width="756" height="504" fill="#141D30"/>
+
+    <!-- Sylwetki gości -->
+    <circle cx="430" cy="316" r="44" fill="#1F2B42"/>
+    <path d="M354 500 C354 412 506 412 506 500" fill="#1F2B42"/>
+    <circle cx="566" cy="328" r="40" fill="#253450"/>
+    <path d="M496 500 C496 422 636 422 636 500" fill="#253450"/>
+
+    <!-- Narożne znaczniki kadru -->
+    <path d="M136 164 L136 142 L158 142" fill="none" stroke="#D6BA73" stroke-width="2.5"/>
+    <path d="M856 164 L856 142 L834 142" fill="none" stroke="#D6BA73" stroke-width="2.5"/>
+    <path d="M136 588 L136 610 L158 610" fill="none" stroke="#D6BA73" stroke-width="2.5"/>
+    <path d="M856 588 L856 610 L834 610" fill="none" stroke="#D6BA73" stroke-width="2.5"/>
+
+    <!-- Jedyne elementy na ekranie w czasie odliczania: mała pigułka postępu + baner UWAGA TU PATRZYMY ↑ + wielkie 4..1 -->
+    <rect x="68" y="142" width="128" height="34" rx="17" fill="#0E1729" fill-opacity="0.86" stroke="#D6BA73" stroke-opacity="0.35" stroke-width="1"/>
+    <text x="132" y="164" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#F1EFEA">Ujęcie 2/3</text>
+
+    <rect x="316" y="140" width="360" height="50" rx="25" fill="#162033" fill-opacity="0.92" stroke="#D6BA73" stroke-width="2"/>
+    <path d="M350 174 L350 156 M342 164 L350 156 L358 164" fill="none" stroke="#D6BA73" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="506" y="172" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="600" fill="#DFC88A">UWAGA TU PATRZYMY</text>
+
+    <!-- Wielkoformatowa cyfra odliczania (tabular-nums) -->
+    <circle cx="496" cy="382" r="88" fill="#0E1729" fill-opacity="0.86" stroke="#D6BA73" stroke-width="3"/>
+    <text x="496" y="426" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="128" font-weight="700" fill="#F1EFEA">3</text>
+
+    <!-- Dolna karta wyjaśniająca przebieg 4 -> 3 -> 2 -> 1 -> Shutter Iris -->
+    <rect x="48" y="656" width="896" height="384" rx="16" fill="#162033" stroke="#D6BA73" stroke-opacity="0.16" stroke-width="1"/>
+    <text x="80" y="700" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="600" fill="#DFC88A">Przebieg odliczania i animacji przesłony (Stan 2A)</text>
+    <text x="80" y="730" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="400" fill="#B6B9C2">Podczas odliczania panel A/B oraz przyciski są ukryte — pełne skupienie na obiektywie</text>
+
+    <!-- 4 etapy wizualne + przesłona -->
+    <rect x="80" y="764" width="120" height="76" rx="38" fill="#1F2B42"/>
+    <text x="140" y="812" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="28" font-weight="600" fill="#8E96A6">4</text>
+
+    <rect x="218" y="764" width="120" height="76" rx="38" fill="#1F2B42" stroke="#D6BA73" stroke-width="2"/>
+    <text x="278" y="812" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="28" font-weight="600" fill="#D6BA73">3</text>
+
+    <rect x="356" y="764" width="120" height="76" rx="38" fill="#0E1729" stroke="#F1EFEA" stroke-opacity="0.14"/>
+    <text x="416" y="812" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="28" font-weight="600" fill="#8E96A6">2</text>
+
+    <rect x="494" y="764" width="120" height="76" rx="38" fill="#0E1729" stroke="#F1EFEA" stroke-opacity="0.14"/>
+    <text x="554" y="812" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="28" font-weight="600" fill="#8E96A6">1</text>
+
+    <rect x="634" y="764" width="278" height="76" rx="38" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.45"/>
+    <circle cx="678" cy="802" r="20" fill="none" stroke="#D6BA73" stroke-width="2"/>
+    <line x1="678" y1="782" x2="692" y2="808" stroke="#D6BA73" stroke-width="1.5"/>
+    <line x1="696" y1="794" x2="668" y2="810" stroke="#D6BA73" stroke-width="1.5"/>
+    <line x1="688" y1="820" x2="662" y2="796" stroke="#D6BA73" stroke-width="1.5"/>
+    <circle cx="678" cy="802" r="6" fill="#0E1729" stroke="#D6BA73" stroke-width="1.5"/>
+    <text x="794" y="798" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">Przesłona migawki</text>
+    <text x="794" y="820" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="400" fill="#B6B9C2">opóźnienie: 450 ms</text>
+
+    <rect x="80" y="876" width="832" height="128" rx="14" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.14"/>
+    <text x="104" y="914" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">Zasada przejścia między podstanami:</text>
+    <text x="104" y="944" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="400" fill="#B6B9C2">1. Kliknięcie Start sesji / KOLEJNE ZDJĘCIE uruchamia Stan 2A (ukrywa GUI, zostawia Live View).</text>
+    <text x="104" y="972" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="400" fill="#B6B9C2">2. W punkcie 0 animacja przesłony zamyka kadr i płynnie odsłania Stan 2B z pobranym /preview.jpg.</text>
+  </g>
+
+  <!-- PRAWY PANEL: STAN 2B — PO ZROBIENIU ZDJĘCIA (UKŁAD 2-KOLUMNOWY A + B) -->
+  <g id="layer-state-2b">
+    <text x="976" y="106" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="20" font-weight="600" fill="#D6BA73">STAN 2B — Po strzale: Recenzja i seria (pojawia się GUI 2-kolumnowe A/B)</text>
+
+    <!-- Kontener podglądu układu 16:9 w skali (896 x 504) -->
+    <rect x="976" y="124" width="896" height="504" rx="16" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.35" stroke-width="1.5"/>
+
+    <!-- Lewa kolumna w STAN 2B (PODGLĄD /preview.jpg) -->
+    <rect x="996" y="140" width="94" height="28" rx="14" fill="#1F2B42"/>
+    <text x="1043" y="159" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#B6B9C2">PODGLĄD</text>
+
+    <rect x="1376" y="140" width="96" height="28" rx="14" fill="#162033" stroke="#F1EFEA" stroke-opacity="0.16"/>
+    <text x="1424" y="159" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#F1EFEA">Anuluj</text>
+
+    <rect x="996" y="182" width="476" height="396" rx="12" fill="#141D30" stroke="#D6BA73" stroke-opacity="0.22"/>
+    <circle cx="1192" cy="340" r="34" fill="#1F2B42"/>
+    <path d="M1134 468 C1134 402 1250 402 1250 468" fill="#1F2B42"/>
+    <circle cx="1296" cy="352" r="30" fill="#253450"/>
+    <path d="M1244 468 C1244 410 1348 410 1348 468" fill="#253450"/>
+    <text x="1234" y="556" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="400" fill="#B6B9C2">Pobrane zdjęcie /preview.jpg (ujęcie 2/3)</text>
+
+    <!-- Oś podziału -->
+    <line x1="1488" y1="138" x2="1488" y2="614" stroke="#D6BA73" stroke-opacity="0.20" stroke-width="1.5"/>
+
+    <!-- Prawa kolumna w STAN 2B: Mini A i Mini B -->
+    <rect x="1504" y="140" width="348" height="114" rx="12" fill="#162033" stroke="#D6BA73" stroke-opacity="0.16"/>
+    <text x="1520" y="164" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#D6BA73">A) PARAMS AND VISUALS · ILOŚĆ</text>
+    <text x="1520" y="192" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#F1EFEA">Dwa paski 5×15 · Bez ramki</text>
+    <rect x="1720" y="176" width="32" height="32" rx="16" fill="#1F2B42"/>
+    <text x="1736" y="197" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" fill="#F1EFEA">−</text>
+    <text x="1772" y="198" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#F1EFEA">2</text>
+    <rect x="1792" y="176" width="32" height="32" rx="16" fill="#1F2B42"/>
+    <text x="1808" y="197" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" fill="#F1EFEA">+</text>
+    <text x="1520" y="236" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#8E96A6">Ilość zapamiętuje się z ostatnich ustawień</text>
+
+    <rect x="1504" y="266" width="348" height="346" rx="12" fill="#162033" stroke="#D6BA73" stroke-opacity="0.16"/>
+    <text x="1520" y="290" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#D6BA73">B) SERIA [3][2][1][PRZESŁONA]</text>
+
+    <!-- Kafelki X / ✓ i pasek -->
+    <rect x="1520" y="304" width="176" height="128" rx="10" fill="#0E1729"/>
+    <rect x="1532" y="314" width="152" height="72" rx="6" fill="#1F2B42"/>
+    <rect x="1532" y="394" width="70" height="30" rx="15" fill="#2A1520" stroke="#E5484D"/>
+    <text x="1567" y="414" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#E5484D">X</text>
+    <rect x="1614" y="394" width="70" height="30" rx="15" fill="#4CC38A"/>
+    <text x="1649" y="414" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#0E1729">✓</text>
+
+    <!-- Składany pasek 3 kafelków -->
+    <rect x="1712" y="304" width="124" height="128" rx="8" fill="#0B1220"/>
+    <rect x="1726" y="314" width="96" height="32" rx="4" fill="#1F2B42" stroke="#4CC38A"/>
+    <rect x="1726" y="352" width="96" height="32" rx="4" fill="#1F2B42" stroke="#D6BA73"/>
+    <rect x="1726" y="390" width="96" height="32" rx="4" fill="#0E1729" stroke="#F1EFEA" stroke-opacity="0.16" stroke-dasharray="3 3"/>
+
+    <text x="1520" y="456" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#B6B9C2">Kliknięcie kafelka = powtórka tego ujęcia</text>
+
+    <!-- Pigułki akcji w B -->
+    <rect x="1520" y="472" width="316" height="44" rx="22" fill="#D6BA73"/>
+    <text x="1678" y="499" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="600" fill="#0E1729">KOLEJNE ZDJĘCIE</text>
+
+    <rect x="1520" y="530" width="316" height="38" rx="19" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.22"/>
+    <text x="1678" y="554" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="500" fill="#F1EFEA">Powtórz całą serię</text>
+
+    <!-- DOLNA KARTA PO PRAWEJ: DETAL KONTROLEK DOTYKOWYCH A i B W SKALI 1:1 -->
+    <rect x="976" y="656" width="896" height="384" rx="16" fill="#162033" stroke="#D6BA73" stroke-opacity="0.16" stroke-width="1"/>
+    <text x="1008" y="700" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="600" fill="#DFC88A">Detal kontrolek dotykowych Sekcji A i B (skala 1:1, wszystkie pigułki)</text>
+
+    <!-- Przykładowy stepper ILOŚĆ 1:1 -->
+    <rect x="1008" y="732" width="360" height="84" rx="42" fill="#1F2B42"/>
+    <rect x="1020" y="744" width="60" height="60" rx="30" fill="#162033" stroke="#D6BA73" stroke-opacity="0.30"/>
+    <text x="1050" y="784" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="28" font-weight="500" fill="#F1EFEA">−</text>
+    <text x="1188" y="786" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="34" font-weight="600" fill="#F1EFEA">2</text>
+    <rect x="1296" y="744" width="60" height="60" rx="30" fill="#162033" stroke="#D6BA73" stroke-opacity="0.30"/>
+    <text x="1326" y="784" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="28" font-weight="500" fill="#F1EFEA">+</text>
+
+    <!-- Przykładowe pigułki X i ✓ 1:1 -->
+    <rect x="1400" y="738" width="204" height="72" rx="36" fill="#2A1520" stroke="#E5484D" stroke-width="1.5"/>
+    <text x="1502" y="782" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="20" font-weight="600" fill="#E5484D">X Powtórz</text>
+
+    <rect x="1624" y="738" width="216" height="72" rx="36" fill="#4CC38A"/>
+    <text x="1732" y="782" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="20" font-weight="600" fill="#0E1729">✓ Akceptuj</text>
+
+    <!-- Pigułki akcji dolnych 1:1 -->
+    <rect x="1008" y="852" width="440" height="80" rx="40" fill="#D6BA73"/>
+    <text x="1228" y="901" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="24" font-weight="600" fill="#0E1729">KOLEJNE ZDJĘCIE</text>
+
+    <rect x="1472" y="856" width="368" height="72" rx="36" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.25"/>
+    <text x="1656" y="900" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="20" font-weight="500" fill="#F1EFEA">Powtórz całą serię</text>
+
+    <text x="1008" y="982" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#B6B9C2">Ponowne wykonanie pojedynczego zdjęcia po kliknięciu wybranego kafelka na pasku uruchamia ponownie Stan 2A</text>
+    <text x="1008" y="1008" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#8E96A6">tylko dla tego jednego slotu, bez utraty pozostałych ujęć z serii.</text>
+  </g>
+</svg>

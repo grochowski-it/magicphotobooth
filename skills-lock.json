@@ -1,0 +1,40 @@
+{
+  "skills": {
+    "rust-skills": {
+      "commit": "0e94a9e517cb2539bfd30694f5d785f610c27374",
+      "computedHash": "b6f486972d704a07a85678ccf8f4a47b2a5a21d69e93eccc9caeb027dc8edadb",
+      "skillPath": "SKILL.md",
+      "source": "leonardomso/rust-skills",
+      "sourceType": "github"
+    },
+    "shadcn-vue": {
+      "commit": "834601f3d2dc8ac892d6a6966e00f1711051c706",
+      "computedHash": "a5a9b576670e98117b103e966dccb833386d4a616cd7e42d338ea8fa7c3f32fe",
+      "skillPath": "skills/shadcn-vue/SKILL.md",
+      "source": "unovue/shadcn-vue",
+      "sourceType": "github"
+    },
+    "tauri": {
+      "commit": "6e6b4c193053dcb6b933a66c8b86327e55c3ffcc",
+      "computedHash": "fbf5d297ef33aa85cbbee088f5fcb433b33653542b361f09dbf4e24f9e2e3b7c",
+      "skillPath": "skills/tauri/SKILL.md",
+      "source": "ericrisco/rsc-harness",
+      "sourceType": "github"
+    },
+    "vue-best-practices": {
+      "commit": "198f0cd8f7f9c0a3d9b566ccc16de6677519ee78",
+      "computedHash": "2b4ee45c8b9d77d99896c510ca1c0ecb56914b7bdda84dcbd872f3941d3b9f54",
+      "skillPath": "skills/vue-best-practices/SKILL.md",
+      "source": "vuejs-ai/skills",
+      "sourceType": "github"
+    },
+    "vue-pinia-best-practices": {
+      "commit": "198f0cd8f7f9c0a3d9b566ccc16de6677519ee78",
+      "computedHash": "3f7ab354e80570361571e9dbb6d90b9495d2d214c15fca788da6b8a181cd1cff",
+      "skillPath": "skills/vue-pinia-best-practices/SKILL.md",
+      "source": "vuejs-ai/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
