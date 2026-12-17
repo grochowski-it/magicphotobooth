@@ -1,5 +1,12 @@
 {
   "skills": {
+    "roast-me": {
+      "commit": "556dd6408375607da6eab72334514e0e1294ca56",
+      "computedHash": "dd169cce4d9101def99b8226dd9e9137bf6ab1352cce0632c3b613938682c390",
+      "skillPath": ".claude/skills/roast-me/SKILL.md",
+      "source": "mfranzon/roast-me",
+      "sourceType": "github"
+    },
     "rust-skills": {
       "commit": "0e94a9e517cb2539bfd30694f5d785f610c27374",
       "computedHash": "b6f486972d704a07a85678ccf8f4a47b2a5a21d69e93eccc9caeb027dc8edadb",
