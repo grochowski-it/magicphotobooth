@@ -3,13 +3,19 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Etap MVP:** Krok 1 (część dev/toolchain) i Krok 2 ukończone; pakiet designu `docs/design/` gotowy po wszystkich poprawkach (`Lora`, przyciski pill, ukryte GUI przy odliczaniu).
-- **Weryfikacja:** Wszystkie 5 makiet `Plain SVG` (`01-start.svg`..`05-mobile-remote.svg`) zwalidowane parserem `[xml]` (czcionka `Lora`, brak `Inter`/`JetBrains`/`Cormorant`/`Playfair`); `rustc 1.100.1`, `cargo 1.100.1`, `VS 2022 Build Tools`, `Inkscape 1.4.4`, `digiCamControl 2.1.6.0` obecne na dysku.
-- **Następny konkretny krok:** Lokalny commit kotwic/designu (opcjonalnie) i start Kroku 3 (inicjalizacja Tauri 2.0 + Vue 3 + Tailwind v4 + `shadcn-vue` + `.msi` `offlineInstaller`), równolegle do handoffu `digiCamControl :5513` i `DNP HFP`.
+- **Etap MVP:** Krok 1 (część dev/toolchain), Krok 2 (kotwice/skille/MCP) i pakiet designu (`docs/design/`) ukończone i zacommitowane (`9baa83e`, `49ee4c2`).
+- **Weryfikacja:** `git status` czyste na gałęzi `main`; zainstalowane skille w `.agents/skills/` (`tauri`, `rust-skills`, `vue-best-practices`, `vue-pinia-best-practices`, `shadcn-vue`, `roast`, `roast-prompts`, `roast-me`, `hardware-handoff`, `pr-reviewer`); `rustc 1.100.1`, `cargo 1.100.1`, `VS 2022 Build Tools`, `node v24.14.0`, `pnpm 10.32.1`, `WebView2 v159`, `Inkscape 1.4.4`, `digiCamControl 2.1.6.0` na dysku.
+- **Następny konkretny krok:** **Krok 3** — inicjalizacja aplikacji **Tauri 2.0 + Vue 3 + TypeScript + Tailwind CSS v4 + `shadcn-vue`** z konfiguracją `.msi` (`webviewInstallMode.type = "offlineInstaller"`), równolegle do ręcznego handoffu `digiCamControl :5513` i `DNP Hot Folder Print`.
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #6 — 2026-12-17 20:40 — Commity bazowe, pierwszy roast oraz instalacja `roast-prompts` i `roast-me`
+- **Co zrobiono:** Wykonano pierwszy audyt `roast` w `docs/roast-log.md`, zacommitowano kotwice i design (`9baa83e`), a następnie doinstalowano bez kolizji nazw `roast-prompts` (`ericrisco/rsc-harness --skill roast-me`) i `roast-me` (`mfranzon/roast-me`) w commicie `49ee4c2`.
+- **Zmienione pliki:** `docs/roast-log.md`, `.agents/skills/roast-prompts/*`, `.agents/skills/roast-me/*`, `skills-lock.json`, `history.md`.
+- **Weryfikacja:** `git log -n 2 --oneline` (`49ee4c2`, `9baa83e`), brak kolizji `name:` w frontmatterach skilli.
+- **Następny krok:** Start czystego wątku pod **Krok 3** (inicjalizacja Tauri 2.0 + Vue 3 + Tailwind v4 + `shadcn-vue`).
 
 ### Wpis #5 — 2026-12-17 19:45 — Poprawki UI: wyłącznie przyciski pill, ukryte GUI w odliczaniu, czcionka Lora
 - **Co zrobiono:** W `docs/design/UI_SPEC.md` oraz wszystkich 5 plikach `Plain SVG` (`01-start.svg`..`05-mobile-remote.svg`) ujednolicono przyciski do pełnego kształtu pill (`rounded-full` / `rx = h/2`), rozpisano tryb pełnego podglądu bez GUI w trakcie odliczania `4..1` (stan `2A` vs recenzja `2B`) oraz ujednolicono typografię do jednej czcionki `Lora, "Lora Fallback: Arial", sans-serif` (`tabular-nums`).
