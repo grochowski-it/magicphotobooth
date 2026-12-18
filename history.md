@@ -3,13 +3,19 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Etap MVP:** Snapshot po **Kroku 4** (`tag: snapshot-krok4-2026-12-18`); Kroki 2, 3 i 4 ukończone i zacommitowane (`548a0ec`, `0630486`, `6861cbd`). Krok 1 ma gotowy toolchain dev i czeka na fizyczny handoff sprzętu (`digiCamControl :5513`, `DNP HFP`, Canon EOS 1300D).
-- **Weryfikacja:** `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (**10 passed, 0 failed**), `pnpm exec vue-tsc --noEmit`, `pnpm run build`, czyste `git status`.
+- **Etap MVP:** Kroki 2, 3, 4 (`tag: snapshot-krok4-2026-12-18`) oraz rewizja designu **Editorial Atelier** (`UI_SPEC.md`, 5 makiet `Plain SVG`, pilot LAN w `src-tauri/src/remote.rs`) ukończone. Krok 1 ma gotowy toolchain dev i czeka na fizyczny handoff sprzętu (`digiCamControl :5513`, `DNP HFP`, Canon EOS 1300D).
+- **Weryfikacja:** `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (**10 passed, 0 failed**), wszystkie 5 makiet SVG zwalidowane `[xml]` (zero starych czcionek), `pnpm exec vue-tsc --noEmit` i `pnpm run build` z Kroku 4 bez zmian w `src/`.
 - **Następny konkretny krok:** **Krok 5** — funkcyjny kompozytor `1240 x 1844 px` (`SAFE_MARGIN = 36 px`) + maszyna stanów sesji + pole `opóźnienie odliczania (ms)` w `src/domain/` i Pinia Setup Stores (z testami Vitest).
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #10 — 2026-12-18 01:40 — Rewizja designu Editorial Atelier (UI_SPEC, 5 makiet SVG i pilot LAN w remote.rs)
+- **Co zrobiono:** Zrewidowano cały pakiet UI według `pencilplaybook`, `unslop` i `shadcn-vue`: w `src-tauri/src/remote.rs` i `05-mobile-remote.svg` zastąpiono pigułkowy wyzwalacz koncentrycznym spustem migawki (`184 / 148 / 122 px`) i segmented switcherem z miniaturami papieru; zaktualizowano `01-start.svg` (asymetryczny split `42/58`, bez martwego slotu `2×2`), `02-session-liveview.svg` (otwarty pierścień odliczania + recenzja `64/36`), `03-summary-print.svg` (język gości, kompaktowy stepper kopii), `04-operator-calibration.svg` (`Input` `rounded-lg`) oraz `docs/design/UI_SPEC.md` (Sentence case, znaczniki wizjera `1px` zamiast liści).
+- **Zmienione pliki:** `docs/design/UI_SPEC.md`, `docs/design/wireframes/01-start.svg`..`05-mobile-remote.svg`, `src-tauri/src/remote.rs`, `docs/STATUS.md`, `history.md`.
+- **Weryfikacja:** PowerShell `[xml]` na 5 plikach SVG (OK), brak obcych czcionek (tylko `Lora`), `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (10/10 ok).
+- **Następny krok:** Krok 5 — funkcyjny kompozytor TS (`1240 x 1844 px`), maszyna stanów sesji i konfiguracja `opóźnienie odliczania (ms)`.
 
 ### Wpis #9 — 2026-12-18 01:13 — Snapshot po Kroku 4 i dodaniu skilla `pencilplaybook`
 - **Co zrobiono:** Zapisano czysty snapshot stanu repozytorium po ukończeniu Kroku 4 (`0630486`) i instalacji skilla `pencilplaybook` (`6861cbd` w `.agents/skills/pencilplaybook/`), zaktualizowano `docs/STATUS.md` i `history.md` oraz oznaczono stan lokalnym tagiem Git `snapshot-krok4-2026-12-18`.

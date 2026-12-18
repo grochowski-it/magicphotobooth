@@ -226,7 +226,7 @@ fn current_unix_ms() -> u64 {
     u64::try_from(millis).unwrap_or(u64::MAX)
 }
 
-const MOBILE_REMOTE_HTML: &str = r#"<!doctype html>
+const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
 <html lang="pl">
 <head>
   <meta charset="utf-8" />
@@ -235,14 +235,20 @@ const MOBILE_REMOTE_HTML: &str = r#"<!doctype html>
   <style>
     :root {
       color-scheme: dark;
+      --surface-deep: #0B1220;
       --bg: #0E1729;
-      --surface: #162033;
-      --muted: #1F2B42;
-      --border: rgba(214, 186, 115, 0.2);
+      --panel: #111B2E;
+      --active: #1A263D;
+      --border: rgba(214, 186, 115, 0.16);
+      --border-active: rgba(214, 186, 115, 0.48);
       --gold: #D6BA73;
+      --gold-hover: #E2C988;
       --gold-heading: #DFC88A;
       --text: #F1EFEA;
-      --text-muted: #B6B9C2;
+      --text-secondary: #A9B0BE;
+      --text-meta: #7D8698;
+      --paper: #F7F5EF;
+      --paper-slot: #1F2B42;
       --ok: #4CC38A;
       --ok-bg: #102422;
       --err: #E5484D;
@@ -252,164 +258,390 @@ const MOBILE_REMOTE_HTML: &str = r#"<!doctype html>
     body {
       margin: 0;
       min-height: 100dvh;
-      background: var(--bg);
+      background: var(--surface-deep);
       color: var(--text);
       font-family: Lora, Georgia, "Times New Roman", serif;
       display: flex;
       justify-content: center;
-      padding: 20px;
+      padding: 20px 18px env(safe-area-inset-bottom, 20px);
+      -webkit-font-smoothing: antialiased;
     }
     main {
       width: 100%;
-      max-width: 420px;
+      max-width: 390px;
       display: flex;
       flex-direction: column;
       gap: 20px;
     }
     header {
       display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 4px;
+    }
+    .brand {
+      display: flex;
       flex-direction: column;
-      gap: 10px;
-      padding-top: 8px;
+      gap: 2px;
     }
     h1 {
       margin: 0;
-      font-size: 28px;
+      font-size: 21px;
       font-weight: 600;
+      letter-spacing: -0.015em;
       color: var(--gold-heading);
+      line-height: 1.2;
     }
     .meta {
       margin: 0;
-      font-size: 14px;
-      color: var(--text-muted);
+      font-size: 12px;
+      letter-spacing: 0.015em;
+      color: var(--text-meta);
       font-variant-numeric: tabular-nums;
     }
     .pill-status {
-      align-self: flex-start;
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      padding: 8px 16px;
+      gap: 7px;
+      padding: 6px 12px;
       border-radius: 9999px;
-      font-size: 14px;
-      font-weight: 600;
+      font-size: 12px;
+      font-weight: 500;
       border: 1px solid var(--border);
-      background: var(--surface);
-      color: var(--text-muted);
+      background: var(--panel);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .pill-status .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 9999px;
+      background: var(--text-meta);
     }
     .pill-status.ready {
       background: var(--ok-bg);
       color: var(--ok);
-      border-color: rgba(76, 195, 138, 0.35);
+      border-color: rgba(76, 195, 138, 0.3);
     }
+    .pill-status.ready .dot { background: var(--ok); }
     .pill-status.busy {
       background: var(--err-bg);
       color: var(--err);
       border-color: rgba(229, 72, 77, 0.35);
     }
-    .modes {
+    .pill-status.busy .dot { background: var(--err); }
+
+    .mode-block {
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 8px;
+    }
+    .mode-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 2px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .mode-head-label { color: var(--text-meta); }
+    .mode-head-meta { color: var(--text-secondary); }
+
+    .segmented {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 6px;
+      border-radius: 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
     }
     .mode-btn {
-      width: 100%;
-      min-height: 68px;
-      padding: 14px 24px;
-      border-radius: 9999px;
-      border: 1px solid var(--border);
-      background: var(--surface);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
       color: var(--text);
       font-family: inherit;
       text-align: left;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: 2px;
       cursor: pointer;
+      transition: background-color 180ms ease, border-color 180ms ease;
     }
     .mode-btn.active {
-      border-color: var(--gold);
-      background: var(--muted);
+      background: var(--active);
+      border-color: var(--border-active);
+    }
+    .mode-text {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
     }
     .mode-title {
-      font-size: 18px;
+      font-size: 14px;
       font-weight: 600;
       color: var(--text);
+      line-height: 1.25;
     }
+    .mode-btn.active .mode-title { color: var(--gold-heading); }
     .mode-desc {
-      font-size: 13px;
-      color: var(--text-muted);
+      font-size: 12px;
+      color: var(--text-meta);
       font-variant-numeric: tabular-nums;
     }
-    .trigger-btn {
-      width: 100%;
-      min-height: 128px;
-      border-radius: 9999px;
-      border: none;
-      background: var(--gold);
-      color: var(--bg);
-      font-family: inherit;
-      font-size: 26px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      cursor: pointer;
+    .mode-btn.active .mode-desc { color: var(--text-secondary); }
+
+    .paper-mini {
+      width: 26px;
+      height: 38px;
+      flex-shrink: 0;
+      border-radius: 3px;
+      background: var(--paper);
+      padding: 2.5px;
+      display: flex;
+      gap: 2px;
     }
-    .trigger-btn:disabled {
-      opacity: 0.45;
+    .paper-single {
+      width: 100%;
+      height: 100%;
+      border-radius: 1px;
+      background: var(--paper-slot);
+    }
+    .paper-col {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .paper-cell {
+      flex: 1;
+      border-radius: 1px;
+      background: var(--paper-slot);
+    }
+
+    .stage {
+      position: relative;
+      flex: 1;
+      min-height: 380px;
+      border-radius: 16px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 28px 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 22px;
+    }
+    .crop {
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      pointer-events: none;
+    }
+    .crop.tl { top: 14px; left: 14px; border-top: 1px solid rgba(214, 186, 115, 0.45); border-left: 1px solid rgba(214, 186, 115, 0.45); }
+    .crop.tr { top: 14px; right: 14px; border-top: 1px solid rgba(214, 186, 115, 0.45); border-right: 1px solid rgba(214, 186, 115, 0.45); }
+    .crop.bl { bottom: 14px; left: 14px; border-bottom: 1px solid rgba(214, 186, 115, 0.45); border-left: 1px solid rgba(214, 186, 115, 0.45); }
+    .crop.br { bottom: 14px; right: 14px; border-bottom: 1px solid rgba(214, 186, 115, 0.45); border-right: 1px solid rgba(214, 186, 115, 0.45); }
+
+    .stage-spec {
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      color: var(--text-meta);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .shutter-btn {
+      position: relative;
+      width: 184px;
+      height: 184px;
+      padding: 0;
+      border: none;
+      border-radius: 9999px;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .shutter-btn:disabled {
+      opacity: 0.42;
       cursor: not-allowed;
     }
-    .feedback {
-      min-height: 24px;
-      margin: 0;
-      text-align: center;
-      font-size: 15px;
-      color: var(--text-muted);
+    .shutter-dial-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
     }
-    .card-info {
-      margin-top: auto;
-      padding: 16px 20px;
-      border-radius: 20px;
-      background: var(--surface);
-      border: 1px solid var(--border);
+    .shutter-bezel {
+      width: 148px;
+      height: 148px;
+      border-radius: 9999px;
+      background: var(--surface-deep);
+      border: 1.5px solid rgba(214, 186, 115, 0.62);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: border-color 200ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .shutter-core {
+      width: 122px;
+      height: 122px;
+      border-radius: 9999px;
+      background: var(--gold);
+      color: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.32) inset, 0 10px 24px rgba(5, 9, 18, 0.58);
+      transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+    }
+    .shutter-btn:not(:disabled):hover .shutter-bezel {
+      border-color: rgba(214, 186, 115, 0.92);
+    }
+    .shutter-btn:not(:disabled):hover .shutter-core {
+      background: var(--gold-hover);
+    }
+    .shutter-btn:not(:disabled):active .shutter-core {
+      transform: scale(0.94);
+    }
+    .shutter-label {
+      font-family: inherit;
       font-size: 14px;
-      color: var(--text-muted);
-      line-height: 1.5;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .feedback-group {
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .feedback {
+      margin: 0;
+      min-height: 21px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text);
+    }
+    .feedback-hint {
+      margin: 0;
+      font-size: 12px;
+      color: var(--text-meta);
+      font-variant-numeric: tabular-nums;
+    }
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-meta);
+      font-variant-numeric: tabular-nums;
+      padding: 0 2px;
     }
   </style>
 </head>
 <body>
   <main>
     <header>
-      <h1>Magiczny Moment</h1>
-      <p class="meta">Pilot LAN · port 3000</p>
-      <div id="statusPill" class="pill-status">Sprawdzanie kiosku</div>
+      <div class="brand">
+        <h1>Magiczny Moment</h1>
+        <p class="meta">Pilot LAN · :3000</p>
+      </div>
+      <div id="statusPill" class="pill-status">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="statusText">Łączenie</span>
+      </div>
     </header>
 
-    <section class="modes" aria-label="Wybór formatu">
-      <button type="button" class="mode-btn active" data-layout="portrait_4x6">
-        <span class="mode-title">Portret 10×15</span>
-        <span class="mode-desc">1 ujęcie · 4x6 Default · bez cięcia</span>
-      </button>
-      <button type="button" class="mode-btn" data-layout="strips_2x6">
-        <span class="mode-title">Dwa paski 5×15 (x2)</span>
-        <span class="mode-desc">3 ujęcia · 2x6 Default (DriverCut)</span>
-      </button>
+    <section class="mode-block" aria-label="Format wydruku">
+      <div class="mode-head">
+        <span class="mode-head-label">Format wydruku</span>
+        <span id="formatMeta" class="mode-head-meta">1 ujęcie · 4×6 bez cięcia</span>
+      </div>
+      <div class="segmented">
+        <button type="button" class="mode-btn active" data-layout="portrait_4x6">
+          <span class="paper-mini" aria-hidden="true"><span class="paper-single"></span></span>
+          <span class="mode-text">
+            <span class="mode-title">Portret</span>
+            <span class="mode-desc">10×15 cm</span>
+          </span>
+        </button>
+        <button type="button" class="mode-btn" data-layout="strips_2x6">
+          <span class="paper-mini" aria-hidden="true">
+            <span class="paper-col"><span class="paper-cell"></span><span class="paper-cell"></span><span class="paper-cell"></span></span>
+            <span class="paper-col"><span class="paper-cell"></span><span class="paper-cell"></span><span class="paper-cell"></span></span>
+          </span>
+          <span class="mode-text">
+            <span class="mode-title">Dwa paski</span>
+            <span class="mode-desc">5×15 ×2</span>
+          </span>
+        </button>
+      </div>
     </section>
 
-    <button id="triggerBtn" type="button" class="trigger-btn">START SESJI</button>
-    <p id="feedback" class="feedback" role="status" aria-live="polite"></p>
+    <section class="stage">
+      <span class="crop tl" aria-hidden="true"></span>
+      <span class="crop tr" aria-hidden="true"></span>
+      <span class="crop bl" aria-hidden="true"></span>
+      <span class="crop br" aria-hidden="true"></span>
 
-    <section class="card-info">
-      Ustaw się przed obiektywem, wybierz format i naciśnij START SESJI. Kiosk natychmiast uruchomi podgląd i odliczanie.
+      <span class="stage-spec">EOS 1300D · 300 DPI</span>
+
+      <button id="triggerBtn" type="button" class="shutter-btn" aria-label="Zrób zdjęcie">
+        <svg class="shutter-dial-svg" viewBox="0 0 184 184" fill="none" aria-hidden="true">
+          <circle cx="92" cy="92" r="90" stroke="#D6BA73" stroke-opacity="0.22" stroke-width="1" />
+          <line x1="92" y1="2" x2="92" y2="9" stroke="#D6BA73" stroke-opacity="0.55" stroke-width="1.2" />
+          <line x1="92" y1="175" x2="92" y2="182" stroke="#D6BA73" stroke-opacity="0.55" stroke-width="1.2" />
+          <line x1="2" y1="92" x2="9" y2="92" stroke="#D6BA73" stroke-opacity="0.55" stroke-width="1.2" />
+          <line x1="175" y1="92" x2="182" y2="92" stroke="#D6BA73" stroke-opacity="0.55" stroke-width="1.2" />
+        </svg>
+        <span class="shutter-bezel">
+          <span class="shutter-core">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="14.31" y1="8" x2="20.05" y2="17.94" />
+              <line x1="9.69" y1="8" x2="21.17" y2="8" />
+              <line x1="7.38" y1="12" x2="13.12" y2="2.06" />
+              <line x1="9.69" y1="16" x2="3.95" y2="6.06" />
+              <line x1="14.31" y1="16" x2="2.83" y2="16" />
+              <line x1="16.62" y1="12" x2="10.88" y2="21.94" />
+            </svg>
+            <span id="shutterLabel" class="shutter-label">Zrób zdjęcie</span>
+          </span>
+        </span>
+      </button>
+
+      <div class="feedback-group">
+        <p id="feedback" class="feedback" role="status" aria-live="polite">Ustaw się przed obiektywem i dotknij spustu</p>
+        <p class="feedback-hint">Odliczanie 4 · 3 · 2 · 1 pojawi się na ekranie budki</p>
+      </div>
     </section>
+
+    <footer>
+      <span>Sieć lokalna Wi-Fi</span>
+      <span>Bez internetu</span>
+    </footer>
   </main>
 
   <script>
     let selectedLayout = "portrait_4x6";
     let kioskReady = false;
     const statusPill = document.getElementById("statusPill");
+    const statusText = document.getElementById("statusText");
+    const formatMeta = document.getElementById("formatMeta");
     const triggerBtn = document.getElementById("triggerBtn");
+    const shutterLabel = document.getElementById("shutterLabel");
     const feedback = document.getElementById("feedback");
     const modeButtons = Array.from(document.querySelectorAll(".mode-btn"));
 
@@ -417,6 +649,9 @@ const MOBILE_REMOTE_HTML: &str = r#"<!doctype html>
       modeButtons.forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.layout === selectedLayout);
       });
+      formatMeta.textContent = selectedLayout === "strips_2x6"
+        ? "3 ujęcia · 2×6 cięcie"
+        : "1 ujęcie · 4×6 bez cięcia";
     }
 
     modeButtons.forEach((btn) => {
@@ -432,13 +667,15 @@ const MOBILE_REMOTE_HTML: &str = r#"<!doctype html>
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         kioskReady = Boolean(data.ready);
-        statusPill.textContent = kioskReady ? "Kiosk gotowy" : "Sesja w toku";
+        statusText.textContent = kioskReady ? "Gotowy" : "W trakcie";
         statusPill.className = "pill-status " + (kioskReady ? "ready" : "busy");
+        shutterLabel.textContent = kioskReady ? "Zrób zdjęcie" : "Sesja trwa";
         triggerBtn.disabled = !kioskReady;
       } catch (_err) {
         kioskReady = false;
-        statusPill.textContent = "Brak połączenia z kioskiem";
+        statusText.textContent = "Offline";
         statusPill.className = "pill-status busy";
+        shutterLabel.textContent = "Brak połączenia";
         triggerBtn.disabled = true;
       }
     }
@@ -446,6 +683,7 @@ const MOBILE_REMOTE_HTML: &str = r#"<!doctype html>
     triggerBtn.addEventListener("click", async () => {
       if (!kioskReady) return;
       triggerBtn.disabled = true;
+      shutterLabel.textContent = "Start…";
       feedback.textContent = "Wysyłanie sygnału startu";
       try {
         const res = await fetch("/api/trigger", {
@@ -454,7 +692,7 @@ const MOBILE_REMOTE_HTML: &str = r#"<!doctype html>
           body: JSON.stringify({ layout: selectedLayout })
         });
         const data = await res.json();
-        feedback.textContent = data.message || (res.ok ? "Sesja uruchomiona" : "Nie można uruchomić sesji");
+        feedback.textContent = data.message || (res.ok ? "Spójrz w obiektyw" : "Nie można uruchomić sesji");
       } catch (_err) {
         feedback.textContent = "Błąd połączenia z serwerem LAN";
       } finally {
@@ -468,7 +706,7 @@ const MOBILE_REMOTE_HTML: &str = r#"<!doctype html>
   </script>
 </body>
 </html>
-"#;
+"##;
 
 #[cfg(test)]
 mod tests {
@@ -515,7 +753,7 @@ mod tests {
             .text()
             .await
             .expect("read html");
-        assert!(html.contains("START SESJI"));
+        assert!(html.contains("Zrób zdjęcie"));
         assert!(html.contains("Pilot LAN"));
 
         let status_body: RemoteApiStatus = serde_json::from_str(
