@@ -3,13 +3,19 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Etap MVP:** Kroki 2, 3 i **Krok 4** ukończone; Krok 1 ma gotowy toolchain dev i czeka na fizyczny handoff sprzętu (`digiCamControl :5513`, `DNP HFP`, Canon EOS 1300D).
-- **Weryfikacja:** `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (**10 passed, 0 failed**), `pnpm exec vue-tsc --noEmit`, `pnpm run build`, zero `.unwrap()` w Rust, czysta warstwa `src/domain/`.
-- **Następny konkretny krok:** Po akceptacji `TAK` przejście do **Kroku 5** — funkcyjny kompozytor `1240 x 1844 px` (`SAFE_MARGIN = 36 px`) + maszyna stanów sesji + pole `opóźnienie odliczania (ms)` w `src/domain/` i Pinia Setup Stores.
+- **Etap MVP:** Snapshot po **Kroku 4** (`tag: snapshot-krok4-2026-12-18`); Kroki 2, 3 i 4 ukończone i zacommitowane (`548a0ec`, `0630486`, `6861cbd`). Krok 1 ma gotowy toolchain dev i czeka na fizyczny handoff sprzętu (`digiCamControl :5513`, `DNP HFP`, Canon EOS 1300D).
+- **Weryfikacja:** `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (**10 passed, 0 failed**), `pnpm exec vue-tsc --noEmit`, `pnpm run build`, czyste `git status`.
+- **Następny konkretny krok:** **Krok 5** — funkcyjny kompozytor `1240 x 1844 px` (`SAFE_MARGIN = 36 px`) + maszyna stanów sesji + pole `opóźnienie odliczania (ms)` w `src/domain/` i Pinia Setup Stores (z testami Vitest).
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #9 — 2026-12-18 01:13 — Snapshot po Kroku 4 i dodaniu skilla `pencilplaybook`
+- **Co zrobiono:** Zapisano czysty snapshot stanu repozytorium po ukończeniu Kroku 4 (`0630486`) i instalacji skilla `pencilplaybook` (`6861cbd` w `.agents/skills/pencilplaybook/`), zaktualizowano `docs/STATUS.md` i `history.md` oraz oznaczono stan lokalnym tagiem Git `snapshot-krok4-2026-12-18`.
+- **Zmienione pliki:** `.agents/skills/pencilplaybook/*`, `skills-lock.json` (`6861cbd`), `docs/STATUS.md`, `history.md`.
+- **Weryfikacja:** Brak zmian w kodzie aplikacji od ostatniej zielonej weryfikacji Kroku 4 (`10/10` testów Rust, `0` błędów `vue-tsc`/`clippy`), czyste `git status --short`.
+- **Następny krok:** `roast` (jeśli zamykamy dzień) albo start **Kroku 5** (kompozytor TS `1240 x 1844 px` + maszyna stanów sesji).
 
 ### Wpis #8 — 2026-12-17 21:38 — Backend Rust: camera.rs, printer.rs, serwer LAN axum :3000 i ACL (Krok 4)
 - **Co zrobiono:** Zaimplementowano moduły Rust: `error.rs` (`CommandError` przez `thiserror`), `camera.rs` (wszystkie 7 endpointów `digiCamControl :5513`, walidacja JPEG, zero `.unwrap()`), `printer.rs` (`PrintLayout` `portrait_4x6`/`strips_2x6`, atomowy zapis `N` kopii `.part -> .jpg` w `spawn_blocking` do `4x6 Default` i `2x6 Default (DriverCut)`) oraz `remote.rs` (serwer LAN `axum :3000` z mobilnym HTML w palecie marki, `/api/status`, `/api/trigger` emitującym `remote-trigger`). Zarejestrowano 14 komend async w `lib.rs`, zaktualizowano `capabilities/default.json` i dodano adaptery `src/services/{ipc,camera,printer,remote}.ts`.
