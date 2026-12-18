@@ -5,11 +5,17 @@
 ## Aktualny punkt stopu
 - **Etap MVP:** Kroki 2, 3, 4 (`tag: snapshot-krok4-2026-12-18`) oraz rewizja designu **Editorial Atelier** (`UI_SPEC.md`, 5 makiet `Plain SVG`, pilot LAN w `src-tauri/src/remote.rs`) ukończone. Krok 1 ma gotowy toolchain dev i czeka na fizyczny handoff sprzętu (`digiCamControl :5513`, `DNP HFP`, Canon EOS 1300D).
 - **Weryfikacja:** `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (**10 passed, 0 failed**), wszystkie 5 makiet SVG zwalidowane `[xml]` (zero starych czcionek), `pnpm exec vue-tsc --noEmit` i `pnpm run build` z Kroku 4 bez zmian w `src/`.
-- **Następny konkretny krok:** **Krok 5** — funkcyjny kompozytor `1240 x 1844 px` (`SAFE_MARGIN = 36 px`) + maszyna stanów sesji + pole `opóźnienie odliczania (ms)` w `src/domain/` i Pinia Setup Stores (z testami Vitest).
+- **Następny konkretny krok:** **Krok 5** — funkcyjny kompozytor `1240 x 1844 px` (`SAFE_MARGIN = 36 px`) + maszyna stanów sesji + pole `opóźnienie odliczania (ms)` w `src/domain/` i Pinia Setup Stores (z testami Vitest) oraz fizyczny handoff sprzętu z Kroku 1 (`digiCamControl :5513` + `DNP HFP`).
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #11 — 2026-12-18 02:35 — Nocny audyt `roast` i zamknięcie czwartkowego checkpointu snu
+- **Co zrobiono:** Wykonano audyt `roast` po Krokach 3, 4 i rewizji *Editorial Atelier* (`093322f`), dopisano wpis do `docs/roast-log.md` oraz zamknięto czwartkowy bezpiecznik snu w `docs/STATUS.md`.
+- **Zmienione pliki:** `docs/roast-log.md`, `docs/STATUS.md`, `history.md`.
+- **Weryfikacja:** Statyczny skan potwierdził 0 wystąpień `.unwrap()` / `std::sync::Mutex` w `src-tauri/src/*.rs` i czystą granicę `src/domain/`; brak zmian w kodzie od zielonej weryfikacji `093322f`.
+- **Następny krok:** Sen, a w piątek rano fizyczny handoff sprzętu (Krok 1) + start **Kroku 5** (kompozytor TS `1240 x 1844 px` + maszyna stanów sesji + Vitest).
 
 ### Wpis #10 — 2026-12-18 01:40 — Rewizja designu Editorial Atelier (UI_SPEC, 5 makiet SVG i pilot LAN w remote.rs)
 - **Co zrobiono:** Zrewidowano cały pakiet UI według `pencilplaybook`, `unslop` i `shadcn-vue`: w `src-tauri/src/remote.rs` i `05-mobile-remote.svg` zastąpiono pigułkowy wyzwalacz koncentrycznym spustem migawki (`184 / 148 / 122 px`) i segmented switcherem z miniaturami papieru; zaktualizowano `01-start.svg` (asymetryczny split `42/58`, bez martwego slotu `2×2`), `02-session-liveview.svg` (otwarty pierścień odliczania + recenzja `64/36`), `03-summary-print.svg` (język gości, kompaktowy stepper kopii), `04-operator-calibration.svg` (`Input` `rounded-lg`) oraz `docs/design/UI_SPEC.md` (Sentence case, znaczniki wizjera `1px` zamiast liści).

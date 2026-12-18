@@ -15,7 +15,7 @@
 
 ## Twarde bezpieczniki snu i harmonogram
 
-- [ ] **Czwartek 17.12, `23:30`:** STOP kodowania -> lokalny commit -> `roast` -> aktualizacja `docs/STATUS.md` i `history.md` -> sen (min. 6–7 h).
+- [x] **Czwartek 17.12, `23:30`:** *(domknięto o `02:35` 18.12)* STOP kodowania -> lokalny commit -> `roast` (`docs/roast-log.md`) -> aktualizacja `docs/STATUS.md` i `history.md` -> sen (min. 6–7 h).
 - [ ] **Piątek 18.12, `23:30`:** STOP kodowania -> lokalny commit -> `roast` -> aktualizacja `docs/STATUS.md` i `history.md` -> sen (min. 6–7 h).
 - [ ] **Sobota 19.12, `07:00–12:00`:** Kalibracja stoperem (`opóźnienie odliczania (ms)`), pełne testy wydruku obu scenariuszy (`4x6 Default` i `2x6 Default (DriverCut)`), budowa finalnego `.msi`.
 
