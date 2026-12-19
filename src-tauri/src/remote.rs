@@ -725,6 +725,15 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     .row3 { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; }
 
     .stepper-val { font-size: 24px; font-weight: 700; text-align: center; min-width: 44px; font-variant-numeric: tabular-nums; }
+    .num-input { width: 100%; min-height: 48px; border-radius: 12px; border: 1px solid var(--border-active); background: #070C17; color: var(--gold-heading); font-family: inherit; font-size: 18px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; padding: 6px 8px; }
+    .notif-list { display: flex; flex-direction: column; gap: 8px; }
+    .notif-card { border-radius: 12px; border: 1px solid rgba(229,72,77,0.45); background: var(--err-bg); padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .notif-card.resolved { border-color: var(--border); background: #0A101D; opacity: 0.78; }
+    .notif-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; color: #FFB4B7; }
+    .notif-card.resolved .notif-head { color: var(--ok); }
+    .notif-msg { margin: 0; font-size: 13px; color: var(--text); }
+    .notif-inst { margin: 0; font-size: 12px; line-height: 1.4; color: var(--gold-heading); }
+    .notif-btn { align-self: flex-start; min-height: 36px; padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(76,195,138,0.5); background: var(--ok-bg); color: var(--ok); font-family: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
     .stopwatch { font-size: 46px; font-weight: 700; text-align: center; color: var(--gold-heading); font-variant-numeric: tabular-nums; padding: 14px; border-radius: 14px; background: #050912; border: 1px solid var(--border); }
     .test-img { width: 100%; border-radius: 12px; border: 1px solid var(--border); display: none; }
     .test-img.show { display: block; }
@@ -809,10 +818,10 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
         </div>
         <div class="row3">
           <button type="button" class="btn" data-delay="-50">−50 ms</button>
-          <div id="delayVal" class="stepper-val" style="font-size:18px;">450 ms</div>
+          <input id="delayInput" type="number" min="0" max="3000" step="50" value="550" class="num-input" aria-label="Opóźnienie w milisekundach" />
           <button type="button" class="btn" data-delay="50">+50 ms</button>
         </div>
-        <p class="meta">Pokaż uruchomiony stoper do obiektywu. Jeśli zdjęcie łapie czas po zerze, kliknij +50 ms.</p>
+        <p class="meta">Wpisz opóźnienie w ms lub użyj ±50 ms — zapisuje się automatycznie. Jeśli zdjęcie łapie czas po zerze, zwiększ wartość.</p>
       </div>
 
       <div class="card">
@@ -829,14 +838,19 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     <!-- TAB 3: DIAGNOSTYKA -->
     <section id="tab-diag" class="tab-pane">
       <div class="card">
-        <p class="card-title">Stan sprzętu</p>
+        <p class="card-title">Stan sprzętu i powiadomienia</p>
         <p id="hwSummary" class="meta">Ładowanie statusu…</p>
+        <div id="activeNotifs" class="notif-list"></div>
         <div class="row2">
           <button id="copyLogsBtn" type="button" class="btn primary">Kopiuj logi</button>
           <button id="waLogsBtn" type="button" class="btn">Wyślij WhatsApp</button>
         </div>
-        <div id="logBox" class="log-box">Ładowanie logów…</div>
         <button id="softRestartBtn" type="button" class="btn danger">Miękki restart sesji i aparatu</button>
+      </div>
+      <div class="card">
+        <p class="card-title">Wykonane / Archiwum powiadomień</p>
+        <div id="archivedNotifs" class="notif-list"></div>
+        <div id="logBox" class="log-box">Ładowanie logów…</div>
       </div>
     </section>
   </main>
@@ -861,10 +875,12 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     const reviewTitle = document.getElementById("reviewTitle");
     const printBox = document.getElementById("printBox");
     const copiesVal = document.getElementById("copiesVal");
-    const delayVal = document.getElementById("delayVal");
+    const delayInput = document.getElementById("delayInput");
     const testShotImg = document.getElementById("testShotImg");
     const testShotLabel = document.getElementById("testShotLabel");
     const hwSummary = document.getElementById("hwSummary");
+    const activeNotifs = document.getElementById("activeNotifs");
+    const archivedNotifs = document.getElementById("archivedNotifs");
     const logBox = document.getElementById("logBox");
 
     document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -900,6 +916,10 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     });
     document.querySelectorAll("[data-delay]").forEach((btn) => {
       btn.addEventListener("click", () => sendAction("adjust_delay", { deltaMs: Number(btn.dataset.delay) }));
+    });
+    delayInput.addEventListener("change", () => {
+      const val = Number(delayInput.value);
+      if (Number.isFinite(val)) sendAction("set_delay", { deltaMs: Math.round(val) });
     });
     document.getElementById("decCopiesBtn").addEventListener("click", () => {
       const next = Math.max(1, ((currentStatus && currentStatus.copies) || 1) - 1);
@@ -995,6 +1015,56 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
       sendAction("soft_restart_camera");
     });
 
+    async function resolveNotification(id) {
+      try {
+        await fetch("/api/diagnostics/resolve?token=" + encodeURIComponent(TOKEN), {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({ id }),
+        });
+        await refreshDiagnostics();
+        await refreshStatus();
+      } catch (_e) {}
+    }
+
+    function renderNotifList(container, items, isArchive) {
+      container.innerHTML = "";
+      if (!items.length) {
+        const empty = document.createElement("p");
+        empty.className = "meta";
+        empty.textContent = isArchive ? "Brak zarchiwizowanych powiadomień." : "Brak aktywnych alertów — wszystko działa prawidłowo.";
+        container.appendChild(empty);
+        return;
+      }
+      items.forEach((item) => {
+        const card = document.createElement("div");
+        card.className = "notif-card" + (item.resolved ? " resolved" : "");
+        const head = document.createElement("div");
+        head.className = "notif-head";
+        head.textContent = (item.resolved ? "✓ WYKONANE · " : "● AKTYWNE · ") + item.source;
+        const msg = document.createElement("p");
+        msg.className = "notif-msg";
+        msg.textContent = item.message;
+        card.appendChild(head);
+        card.appendChild(msg);
+        if (item.instruction) {
+          const inst = document.createElement("p");
+          inst.className = "notif-inst";
+          inst.textContent = item.instruction;
+          card.appendChild(inst);
+        }
+        if (!item.resolved) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "notif-btn";
+          btn.textContent = "✓ Oznacz jako wykonane";
+          btn.addEventListener("click", () => resolveNotification(item.id));
+          card.appendChild(btn);
+        }
+        container.appendChild(card);
+      });
+    }
+
     async function refreshDiagnostics() {
       try {
         const res = await fetch("/api/diagnostics?token=" + encodeURIComponent(TOKEN), { cache: "no-store" });
@@ -1002,6 +1072,9 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
         const data = await res.json();
         formattedLogs = data.formattedText || "";
         logBox.textContent = formattedLogs;
+        const entries = Array.isArray(data.entries) ? data.entries : [];
+        renderNotifList(activeNotifs, entries.filter((e) => !e.resolved), false);
+        renderNotifList(archivedNotifs, entries.filter((e) => e.resolved).slice(0, 15), true);
       } catch (_e) {}
     }
 
@@ -1027,7 +1100,9 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
         shutterLabel.textContent = data.ready ? "Zrób zdjęcie" : kind === "error" ? "Sprawdź alert" : "Sesja trwa";
         reviewTitle.textContent = "Podgląd zdjęcia (" + (data.shotIndex + 1) + "/" + data.totalShots + ")";
         copiesVal.textContent = String(data.copies || 1);
-        delayVal.textContent = String(data.countdownDelayMs) + " ms";
+        if (document.activeElement !== delayInput) {
+          delayInput.value = String(data.countdownDelayMs);
+        }
         hwSummary.textContent = "Aparat: " + (data.cameraConnected ? "Połączony" : "OFFLINE") + " · Drukarka: " + (data.printerReady ? "Gotowa" : data.printerDetail);
 
         if (data.lastAlert) {

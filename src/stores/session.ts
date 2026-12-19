@@ -19,8 +19,13 @@ import {
   stopCameraLiveView,
   triggerCameraCapture,
 } from '@/services/camera'
+import { pushDiagnosticLog } from '@/services/orchestrator'
 import { submitPrintSheet } from '@/services/printer'
-import { listenRemoteTrigger, setRemoteKioskReady } from '@/services/remote'
+import {
+  listenRemoteOperatorAction,
+  listenRemoteTrigger,
+  syncRemoteKioskState,
+} from '@/services/remote'
 import { renderPrintSheet, type ComposedSheet } from '@/services/sheetRenderer'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -33,6 +38,7 @@ const IMAGE_DUPLICATE_RETRY_COUNT = 3
 const IMAGE_DUPLICATE_RETRY_MS = 250
 const INACTIVITY_PRINTED_SECONDS = 20
 const INACTIVITY_REVIEW_SUMMARY_SECONDS = 90
+const INACTIVITY_ERROR_SECONDS = 30
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -54,7 +60,8 @@ function bufferFingerprint(buffer: ArrayBuffer): string {
 
 /**
  * Orchestrates live photobooth sessions, countdown timers synchronized with
- * `countdownDelayMs`, Live View polling, Canvas composition, and DNP HFP printing.
+ * `countdownDelayMs`, Live View polling, Canvas composition with custom wedding PNG frames,
+ * direct ZERO-GUI `DS-RX1` printing, and full operator phone pilot control.
  */
 export const useSessionStore = defineStore('session', () => {
   const settings = useSettingsStore()
@@ -74,7 +81,8 @@ export const useSessionStore = defineStore('session', () => {
   let liveViewBusy = false
   let lastCapturedFingerprint: string | null = null
   let pendingCapturePromise: Promise<ResultCaptureOutcome> | null = null
-  let unlistenRemote: (() => void) | null = null
+  let unlistenRemoteTrigger: (() => void) | null = null
+  let unlistenRemoteAction: (() => void) | null = null
 
   type ResultCaptureOutcome =
     | { readonly ok: true; readonly shot: CapturedShot }
@@ -82,6 +90,40 @@ export const useSessionStore = defineStore('session', () => {
 
   const isChromeHidden = computed(() => isSessionChromeHidden(state.value))
   const isRemoteReady = computed(() => isKioskReadyForRemote(state.value))
+
+  function syncPilotState(): void {
+    const cur = state.value
+    const layout = cur.kind === 'idle' ? settings.selectedLayout : cur.layout
+    const shotIndex =
+      cur.kind === 'countdown' ||
+      cur.kind === 'shutter_iris' ||
+      cur.kind === 'capturing' ||
+      cur.kind === 'review' ||
+      cur.kind === 'error'
+        ? cur.shotIndex
+        : 0
+    const totalShots =
+      cur.kind === 'countdown' ||
+      cur.kind === 'shutter_iris' ||
+      cur.kind === 'capturing' ||
+      cur.kind === 'review' ||
+      cur.kind === 'error'
+        ? cur.totalShots
+        : settings.activeLayoutSpec.shotCount
+
+    void syncRemoteKioskState({
+      ready: isKioskReadyForRemote(cur),
+      sessionKind: cur.kind,
+      selectedLayout: layout,
+      shotIndex,
+      totalShots,
+      copies: settings.copies,
+      countdownDelayMs: settings.countdownDelayMs,
+      cameraConnected: settings.isCameraConnected,
+      printerReady: settings.isPrinterReady,
+      printerDetail: settings.printerStatus?.detail ?? 'Sprawdzanie drukarki…',
+    })
+  }
 
   function clearInactivityTimer(): void {
     if (inactivityIntervalId !== null) {
@@ -117,6 +159,10 @@ export const useSessionStore = defineStore('session', () => {
       armInactivityTimer(INACTIVITY_REVIEW_SUMMARY_SECONDS)
       return
     }
+    if (nextState.kind === 'error') {
+      armInactivityTimer(INACTIVITY_ERROR_SECONDS)
+      return
+    }
     clearInactivityTimer()
   }
 
@@ -127,18 +173,21 @@ export const useSessionStore = defineStore('session', () => {
     }
     state.value = next.value
     syncInactivityTimer(next.value)
-    const layoutForRemote =
-      next.value.kind === 'idle' ? settings.selectedLayout : next.value.layout
-    void setRemoteKioskReady(isKioskReadyForRemote(next.value), layoutForRemote)
+    syncPilotState()
     return true
   }
 
   watch(
-    () => settings.selectedLayout,
-    (nextLayout) => {
-      if (state.value.kind === 'idle') {
-        void setRemoteKioskReady(true, nextLayout)
-      }
+    () => [
+      settings.selectedLayout,
+      settings.copies,
+      settings.countdownDelayMs,
+      settings.isCameraConnected,
+      settings.isPrinterReady,
+      settings.printerStatus?.detail,
+    ],
+    () => {
+      syncPilotState()
     },
   )
 
@@ -153,7 +202,6 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  /** Stops Live View polling without clearing the last displayed frame (freeze-frame during pre-trigger). */
   function pauseLiveViewLoop(): void {
     liveViewToken += 1
     if (liveViewTimerId !== null) {
@@ -163,7 +211,6 @@ export const useSessionStore = defineStore('session', () => {
     liveViewBusy = false
   }
 
-  /** Stops Live View polling AND revokes/clears the displayed frame. */
   function clearLiveViewFrame(): void {
     pauseLiveViewLoop()
     if (liveViewUrl.value) {
@@ -248,7 +295,6 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   async function firePhysicalCapture(token: number): Promise<ResultCaptureOutcome> {
-    // Keep the latest Live View frame frozen on screen instead of flashing a black screen.
     pauseLiveViewLoop()
 
     const prevNameRes = await getLastCapturedFilename()
@@ -265,6 +311,7 @@ export const useSessionStore = defineStore('session', () => {
       return { ok: false, message: 'Sesja została anulowana' }
     }
     if (!captureRes.ok) {
+      void pushDiagnosticLog('error', 'camera', captureRes.error.message)
       return { ok: false, message: captureRes.error.message }
     }
 
@@ -273,10 +320,9 @@ export const useSessionStore = defineStore('session', () => {
       return { ok: false, message: 'Sesja została anulowana' }
     }
     if (capturedName === null) {
-      return {
-        ok: false,
-        message: 'Aparat nie zapisał zdjęcia w limicie 8 s. Sprawdź połączenie USB i kartę SD.',
-      }
+      const msg = 'Aparat nie zapisał zdjęcia w limicie 8 s (sprawdź USB i uśpienie Canona)'
+      void pushDiagnosticLog('error', 'camera', msg)
+      return { ok: false, message: msg }
     }
 
     let imageBytes: ArrayBuffer | null = null
@@ -301,6 +347,7 @@ export const useSessionStore = defineStore('session', () => {
     }
 
     if (!imageBytes) {
+      void pushDiagnosticLog('error', 'camera', lastError)
       return { ok: false, message: lastError }
     }
 
@@ -385,7 +432,8 @@ export const useSessionStore = defineStore('session', () => {
     isComposing.value = true
 
     const photoUrls = state.value.capturedShots.map((shot) => shot.previewUrl)
-    const res = await renderPrintSheet(state.value.layout, photoUrls)
+    const frameOverlay = settings.getFrameForLayout(state.value.layout)
+    const res = await renderPrintSheet(state.value.layout, photoUrls, frameOverlay)
     if (token !== runToken || state.value.kind !== 'summary') {
       isComposing.value = false
       if (res.ok) {
@@ -396,6 +444,7 @@ export const useSessionStore = defineStore('session', () => {
     isComposing.value = false
 
     if (!res.ok) {
+      void pushDiagnosticLog('error', 'compositor', res.error)
       applyEvent({ type: 'print_failed', message: res.error })
       return
     }
@@ -466,7 +515,11 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   async function printCurrentSheet(): Promise<void> {
+    if (state.value.kind === 'error' && state.value.returnTo === 'summary') {
+      applyEvent({ type: 'dismiss_error' })
+    }
     if (state.value.kind !== 'summary' && state.value.kind !== 'printed') return
+
     if (!composedSheet.value) {
       await composeCurrentSummary()
     }
@@ -483,6 +536,7 @@ export const useSessionStore = defineStore('session', () => {
     })
 
     if (!res.ok) {
+      void pushDiagnosticLog('error', 'printer', res.error.message)
       applyEvent({ type: 'print_failed', message: res.error.message })
       return
     }
@@ -510,24 +564,95 @@ export const useSessionStore = defineStore('session', () => {
     applyEvent({ type: 'cancel_session' })
   }
 
-  async function initRemoteTriggerListener(): Promise<void> {
-    if (unlistenRemote) return
-    try {
-      unlistenRemote = await listenRemoteTrigger((payload) => {
-        if (state.value.kind === 'idle') {
-          startSession(payload.layout)
-        }
-      })
-    } catch {
-      // Running in plain Vite browser preview without Tauri runtime.
+  async function handleOperatorPilotAction(
+    action: string,
+    layout: PrintLayout | null,
+    copies: number | null,
+    deltaMs: number | null,
+  ): Promise<void> {
+    switch (action) {
+      case 'start_session':
+        startSession(layout ?? undefined)
+        break
+      case 'set_layout':
+        if (layout) settings.setSelectedLayout(layout)
+        break
+      case 'set_copies':
+        if (copies !== null) settings.setCopies(copies)
+        break
+      case 'accept_shot':
+        await acceptCurrentShot()
+        break
+      case 'retake_shot':
+        retakeCurrentShot()
+        break
+      case 'restart_series':
+        restartSeries()
+        break
+      case 'print_sheet':
+        await printCurrentSheet()
+        break
+      case 'cancel_session':
+        cancelSession()
+        break
+      case 'adjust_delay':
+        if (deltaMs !== null) settings.adjustCountdownDelay(deltaMs)
+        break
+      case 'set_delay':
+        if (deltaMs !== null) settings.setCountdownDelayMs(deltaMs)
+        break
+      case 'test_shot':
+        await settings.runStudioTestShot()
+        break
+      case 'test_print':
+        await settings.runStudioTestPrint()
+        break
+      case 'soft_restart_camera':
+        cancelSession()
+        await settings.softRestartCamera()
+        break
     }
+    syncPilotState()
+  }
+
+  async function initRemoteTriggerListener(): Promise<void> {
+    if (!unlistenRemoteTrigger) {
+      try {
+        unlistenRemoteTrigger = await listenRemoteTrigger((payload) => {
+          if (state.value.kind === 'idle') {
+            startSession(payload.layout)
+          }
+        })
+      } catch {
+        // Plain browser preview without Tauri runtime.
+      }
+    }
+    if (!unlistenRemoteAction) {
+      try {
+        unlistenRemoteAction = await listenRemoteOperatorAction((payload) => {
+          void handleOperatorPilotAction(
+            payload.action,
+            payload.layout,
+            payload.copies,
+            payload.deltaMs,
+          )
+        })
+      } catch {
+        // Plain browser preview without Tauri runtime.
+      }
+    }
+    syncPilotState()
   }
 
   function disposeRemoteTriggerListener(): void {
     clearInactivityTimer()
-    if (unlistenRemote) {
-      unlistenRemote()
-      unlistenRemote = null
+    if (unlistenRemoteTrigger) {
+      unlistenRemoteTrigger()
+      unlistenRemoteTrigger = null
+    }
+    if (unlistenRemoteAction) {
+      unlistenRemoteAction()
+      unlistenRemoteAction = null
     }
   }
 
