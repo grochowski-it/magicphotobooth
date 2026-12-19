@@ -150,4 +150,25 @@ describe('session state machine (src/domain/session.ts)', () => {
       leadBeforeZeroMs: 2000,
     })
   })
+
+  it('surfaces sheet composition failure from summary state and recovers back to summary on dismiss', () => {
+    const summaryState: SessionState = {
+      kind: 'summary',
+      layout: 'portrait_4x6',
+      capturedShots: [makeShot(1)],
+    }
+
+    const errored = step(summaryState, {
+      type: 'print_failed',
+      message: 'Canvas decode failed',
+    })
+    expect(errored.kind).toBe('error')
+    if (errored.kind === 'error') {
+      expect(errored.returnTo).toBe('summary')
+      expect(errored.message).toBe('Canvas decode failed')
+    }
+
+    const recovered = step(errored, { type: 'dismiss_error' })
+    expect(recovered).toEqual(summaryState)
+  })
 })

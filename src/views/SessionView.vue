@@ -73,6 +73,11 @@ const isLastShotInReview = computed(
     state.value.shotIndex + 1 >= state.value.totalShots,
 )
 
+const activeLayoutAspectClass = computed(() => {
+  if (state.value.kind === 'idle') return 'aspect-[548/534]'
+  return state.value.layout === 'portrait_4x6' ? 'aspect-[1240/1844]' : 'aspect-[548/534]'
+})
+
 const acceptLabel = computed(() => {
   if (state.value.kind !== 'review') return 'Kolejne zdjęcie'
   if (isLastShotInReview.value) {
@@ -88,18 +93,30 @@ const acceptLabel = computed(() => {
     v-if="isChromeHidden"
     class="relative flex h-screen w-screen items-center justify-center overflow-hidden bg-surface-deep text-foreground"
   >
-    <img
-      v-if="liveViewUrl"
-      :src="liveViewUrl"
-      alt="Podgląd na żywo z aparatu"
-      class="h-full w-full object-contain"
-    />
-    <div
-      v-else
-      class="flex flex-col items-center gap-3 text-muted-foreground"
-    >
-      <ApertureIcon class="size-12 text-primary/45" />
-      <span class="text-base">Łączenie z podglądem aparatu</span>
+    <div class="relative flex h-full w-full items-center justify-center">
+      <div
+        :class="
+          cn(
+            'relative flex max-h-full max-w-full items-center justify-center overflow-hidden border border-primary/50 bg-background/30',
+            activeLayoutAspectClass,
+            'h-full',
+          )
+        "
+      >
+        <img
+          v-if="liveViewUrl"
+          :src="liveViewUrl"
+          alt="Podgląd na żywo z aparatu"
+          class="h-full w-full object-cover"
+        />
+        <div
+          v-else
+          class="flex flex-col items-center gap-3 px-6 text-center text-muted-foreground"
+        >
+          <ApertureIcon class="size-12 text-primary/45" />
+          <span class="text-base">Łączenie z podglądem aparatu</span>
+        </div>
+      </div>
     </div>
 
     <ViewfinderCorners inset-class="inset-8" size-class="size-10" />
@@ -212,11 +229,20 @@ const acceptLabel = computed(() => {
       </div>
 
       <div class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl border border-border bg-background/40 p-4">
-        <img
-          :src="state.previewShot.previewUrl"
-          :alt="`Podgląd ujęcia ${state.shotIndex + 1}`"
-          class="max-h-full max-w-full rounded-xl object-contain"
-        />
+        <div
+          :class="
+            cn(
+              'relative flex h-full max-h-full max-w-full items-center justify-center overflow-hidden rounded-xl border border-primary/45',
+              activeLayoutAspectClass,
+            )
+          "
+        >
+          <img
+            :src="state.previewShot.previewUrl"
+            :alt="`Podgląd ujęcia ${state.shotIndex + 1}`"
+            class="h-full w-full object-cover"
+          />
+        </div>
       </div>
     </section>
 

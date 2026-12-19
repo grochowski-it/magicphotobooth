@@ -1,4 +1,4 @@
-use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -137,18 +137,78 @@ pub async fn run_server(shared: Arc<Mutex<RemoteState>>, port: u16, on_trigger: 
     }
 }
 
-/// Detects the preferred outbound LAN IPv4 address via OS routing table without sending packets.
+/// Detects a usable LAN IPv4 address even in an offline Wi-Fi network without an internet gateway.
 pub fn detect_local_ipv4() -> Ipv4Addr {
-    let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) else {
-        return Ipv4Addr::LOCALHOST;
-    };
-    if socket.connect("192.0.2.1:80").is_err() {
-        return Ipv4Addr::LOCALHOST;
+    if let Some(ip) = detect_ipv4_from_hostname() {
+        return ip;
     }
-    match socket.local_addr() {
-        Ok(SocketAddr::V4(v4)) if !v4.ip().is_unspecified() => *v4.ip(),
-        _ => Ipv4Addr::LOCALHOST,
+
+    const PROBE_TARGETS: [&str; 5] = [
+        "192.168.1.1:80",
+        "192.168.0.1:80",
+        "10.0.0.1:80",
+        "172.16.0.1:80",
+        "192.0.2.1:80",
+    ];
+
+    if let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
+        for target in PROBE_TARGETS {
+            if socket.connect(target).is_ok()
+                && let Ok(SocketAddr::V4(v4)) = socket.local_addr()
+            {
+                let ip = *v4.ip();
+                if is_usable_lan_ipv4(ip) {
+                    return ip;
+                }
+            }
+        }
     }
+
+    Ipv4Addr::LOCALHOST
+}
+
+fn detect_ipv4_from_hostname() -> Option<Ipv4Addr> {
+    let host = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()?;
+    let trimmed = host.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let addrs = (trimmed, 0_u16).to_socket_addrs().ok()?;
+    let mut best_private: Option<Ipv4Addr> = None;
+    let mut best_other: Option<Ipv4Addr> = None;
+
+    for addr in addrs {
+        if let SocketAddr::V4(v4) = addr {
+            let ip = *v4.ip();
+            if !is_usable_lan_ipv4(ip) {
+                continue;
+            }
+            if is_preferred_rfc1918(ip) {
+                if ip.octets()[0] == 192 && ip.octets()[1] == 168 {
+                    return Some(ip);
+                }
+                if best_private.is_none() {
+                    best_private = Some(ip);
+                }
+            } else if best_other.is_none() {
+                best_other = Some(ip);
+            }
+        }
+    }
+
+    best_private.or(best_other)
+}
+
+fn is_usable_lan_ipv4(ip: Ipv4Addr) -> bool {
+    !ip.is_unspecified() && !ip.is_loopback() && !ip.is_link_local() && !ip.is_multicast()
+}
+
+fn is_preferred_rfc1918(ip: Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    (a == 192 && b == 168) || a == 10 || (a == 172 && (16..=31).contains(&b))
 }
 
 async fn serve_mobile_page() -> Html<&'static str> {
@@ -177,8 +237,12 @@ async fn handle_trigger(
         let layout = requested_layout.unwrap_or(guard.selected_layout);
         if guard.kiosk_ready {
             guard.selected_layout = layout;
+            // Atomically claim the kiosk slot inside the lock to prevent double-tap races.
+            guard.kiosk_ready = false;
+            (true, layout)
+        } else {
+            (false, layout)
         }
-        (guard.kiosk_ready, layout)
     };
 
     if !ready {
@@ -207,14 +271,19 @@ async fn handle_trigger(
                 message: "Wysłano sygnał startu sesji".to_owned(),
             }),
         ),
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(TriggerResponse {
-                ok: false,
-                layout: effective_layout,
-                message: format!("Nie udało się uruchomić sesji: {err}"),
-            }),
-        ),
+        Err(err) => {
+            let mut guard = state.shared.lock().await;
+            guard.kiosk_ready = true;
+            drop(guard);
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(TriggerResponse {
+                    ok: false,
+                    layout: effective_layout,
+                    message: format!("Nie udało się uruchomić sesji: {err}"),
+                }),
+            )
+        }
     }
 }
 
@@ -782,6 +851,17 @@ mod tests {
         let events = captured.lock().await.clone();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].layout, PrintLayout::Strips2x6);
+
+        // Rapid double-tap must immediately receive 409 Conflict because kiosk_ready was claimed atomically.
+        let second_trigger = client
+            .post(format!("{base_url}/api/trigger"))
+            .header("content-type", "application/json")
+            .body(r#"{"layout":"strips_2x6"}"#)
+            .send()
+            .await
+            .expect("second POST /api/trigger");
+        assert_eq!(second_trigger.status(), StatusCode::CONFLICT);
+        assert_eq!(captured.lock().await.len(), 1);
     }
 
     #[tokio::test]

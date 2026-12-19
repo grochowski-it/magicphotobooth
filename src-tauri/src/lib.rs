@@ -81,6 +81,15 @@ async fn camera_preview_image(camera: State<'_, CameraClient>) -> Result<Respons
 }
 
 #[tauri::command]
+async fn camera_captured_image(
+    camera: State<'_, CameraClient>,
+    filename: String,
+) -> Result<Response, CommandError> {
+    let bytes = camera.fetch_captured_image(&filename).await?;
+    Ok(Response::new(bytes))
+}
+
+#[tauri::command]
 async fn camera_minimize_windows(camera: State<'_, CameraClient>) -> Result<(), CommandError> {
     camera.minimize_windows().await
 }
@@ -212,6 +221,7 @@ pub fn run() {
             camera_capture,
             camera_last_captured,
             camera_preview_image,
+            camera_captured_image,
             camera_minimize_windows,
             printer_get_folders,
             printer_set_folders,

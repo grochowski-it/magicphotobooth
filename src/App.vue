@@ -13,7 +13,7 @@ const settingsStore = useSettingsStore()
 
 const { state } = storeToRefs(sessionStore)
 const { initRemoteTriggerListener, disposeRemoteTriggerListener } = sessionStore
-const { refreshHardwareStatus } = settingsStore
+const { hydrateBackendFolders, refreshHardwareStatus } = settingsStore
 
 const isOperatorOpen = shallowRef(false)
 let statusPollId: number | null = null
@@ -41,7 +41,10 @@ function handleKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  void refreshHardwareStatus()
+  void (async () => {
+    await hydrateBackendFolders()
+    await refreshHardwareStatus()
+  })()
   void initRemoteTriggerListener()
   window.addEventListener('keydown', handleKeydown)
   statusPollId = window.setInterval(() => {

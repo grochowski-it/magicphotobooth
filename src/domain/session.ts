@@ -323,6 +323,18 @@ export function transitionSession(
           copies: clampCopies(event.copies),
         })
       }
+      if (event.type === 'print_failed') {
+        const spec = getLayoutSpec(state.layout)
+        return ok({
+          kind: 'error',
+          layout: state.layout,
+          message: event.message,
+          capturedShots: state.capturedShots,
+          shotIndex: state.capturedShots.length,
+          totalShots: spec.shotCount,
+          returnTo: 'summary',
+        })
+      }
       if (event.type === 'restart_series') {
         const spec = getLayoutSpec(state.layout)
         return ok({

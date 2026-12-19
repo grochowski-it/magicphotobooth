@@ -5,7 +5,7 @@
 
 ## Checklista 7 kroków MVP (`Snapshot v8`)
 
-- [ ] **Krok 1:** *(Canon EOS 1300D strzela po USB; URLACL `:5513` dodany; sterownik DNP DS-RX1HS + DNP Hot Folder Print v3.4.60 zainstalowane; trwają równoległe testy subagentów: diagnostyka `:5513` aparatu i test wydruku HFP)* — toolchain dev gotowy.
+- [ ] **Krok 1:** *(Diagnostyka zakończona: `digiCamControl :5513` działa bez uprawnień admina po ~6 s startu — log `Unable to start webserver` to tylko wewnętrzny `ngrok.exe`; `DS-RX1` na `USB001` online i gotowy; obraz kalibracyjny `1240×1844 @ 300 DPI` gotowy w scratch. Wymagana akcja operatora: uruchomienie HFP v3.4.60 + EULA oraz włączenie/podłączenie Canon EOS 1300D)* — toolchain dev gotowy.
 - [x] **Krok 2:** Utworzenie plików kotwiczących (`GEMINI.md`, `AGENTS.md`, `history.md`, `docs/STATUS.md`, `docs/adr/0001-*.md`, `docs/adr/0002-*.md`, `docs/roast-log.md`), reguł `.agents/rules/*`, MCP `.agents/mcp_config.json` oraz skilli projektowych (`roast`, `hardware-handoff`, `pr-reviewer`) i zewnętrznych (`tauri`, `rust-skills`, `vue-best-practices`, `vue-pinia-best-practices`, `shadcn-vue`, `pencilplaybook`).
 - [x] **Krok 3:** Inicjalizacja Tauri 2.0 + Vue 3 + TypeScript + Tailwind v4 + `shadcn-vue` (`reka-nova`, `Lora` offline, paleta Midnight Navy + Champagne Gold, `targets: ["msi"]`, `webviewInstallMode.type = "offlineInstaller"`).
 - [x] **Krok 4:** Backend Rust (`camera.rs` dla `digiCamControl :5513`, `printer.rs` z atomowym zapisem `N` kopii do `4x6 Default` / `2x6 Default (DriverCut)`, `remote.rs` z serwerem LAN `axum :3000`, `capabilities/default.json` least-privilege ACL oraz typowane adaptery `src/services/*`).
@@ -17,9 +17,9 @@
 
 - [x] **Czwartek 17.12, `23:30`:** *(domknięto o `02:35` 18.12)* STOP kodowania -> lokalny commit -> `roast` (`docs/roast-log.md`) -> aktualizacja `docs/STATUS.md` i `history.md` -> sen (min. 6–7 h).
 - [x] **Piątek 18.12:** Push repo + taga `snapshot-krok4-2026-12-18` na GitHub (`3e55133`), pierwszy fizyczny strzał Canon EOS 1300D (EXIF `1920×1280` sRGB), diagnoza `HTTP.sys URLACL` dla `:5513`.
-- [ ] **Sobota 19.12 (bufor `12:00–18:00`):** Krok 6 ukończony; aktywne testy sprzętowe (Canon `:5513`, DNP HFP v3.4.60) + audyt `roast-me` -> poprawki P0 -> Krok 7 (finalny build `.msi` `offlineInstaller`).
+- [ ] **Sobota 19.12 (bufor `12:00–18:00`):** Krok 6 + wszystkie 5 poprawek P0 z audytu `roast-me` i diagnostyki aparatu ukończone; czeka 2-minutowy test fizyczny (HFP v3.4.60 + Canon 1300D) -> decyzja dot. domyślnych folderów `s4x6` / `s6x2_2` -> Krok 7 (build `.msi` `offlineInstaller`).
 
 ## Bieżący status techniczny
-- **Działa:** Kompletny backend Tauri 2.0 (`10/10` testów Rust), czysta domena TS (`13/13` testów Vitest), Pinia Setup Stores oraz pełny interfejs *Editorial Atelier* (`StartView`, `SessionView` 2A/2B z pętlą Live View i migawką, `PrintView` z podglądem arkusza/gilotyny i stepperem kopii, `OperatorDrawer` `Ctrl+Shift+O` z kalibracją `opóźnienie odliczania (ms)`).
-- **Zweryfikowano:** `pnpm test` (`13 passed`), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (OK, lokalny `@fontsource/lora` bez CDN), czystość `src/domain/`, zero `any` w `src/`.
-- **Następny konkretny krok:** Odebrać raporty 3 równoległych subagentów (diagnostyka Canon `:5513`, test drukarki DNP DS-RX1HS / HFP v3.4.60, audyt `roast-me`), wdrożyć ewentualne poprawki P0 (np. ścieżki HFP lub pobranie pełnego pliku z aparatu) i przejść do **Kroku 7** (build `.msi`).
+- **Działa:** Pełny backend Tauri 2.0 (`10/10` testów Rust, pełno-rozdzielczy `/image/<basename>` z fallbackiem `/preview.jpg`, atomowy lock `kiosk_ready` przeciw double-tap, offline wykrywanie LAN IPv4), czysta domena TS (`14/14` testów Vitest), Pinia Setup Stores (twardy błąd po timeout 8 s + filtr `?`/`-`, freeze-frame w pre-triggerze, hydracja folderów HFP przy starcie, auto-reset sesji `20 s` / `90 s`, reset kopii do `1`, limit `MAX_COPIES = 6`) oraz interfejs *Editorial Atelier* (tryb kiosku `fullscreen: true`, 3-sekundowy przycisk operatora, ramka kadru na Live View/Recenzji).
+- **Zweryfikowano:** `pnpm test` (`14/14`), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (1.27 s), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`10/10`).
+- **Następny konkretny krok:** `[WYMAGANA AKCJA FIZYCZNA]` — uruchomić `HotFolderPrint.exe` (zaakceptować EULA), podłączyć/włączyć Canon EOS 1300D i potwierdzić aktualizację domyślnych ścieżek HFP pod v3.4.60 (`s4x6` i `s6x2_2`), następnie 1 próbny wydruk kalibracyjny + budowa finalnego `.msi` (Krok 7).

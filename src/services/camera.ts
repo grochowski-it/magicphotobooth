@@ -63,6 +63,16 @@ export function fetchCameraPreviewImage(): Promise<Result<ArrayBuffer, BackendEr
   )
 }
 
+export function fetchCameraCapturedImage(
+  filename: string,
+): Promise<Result<ArrayBuffer, BackendError>> {
+  return invokeResult<ArrayBuffer>(
+    'camera_captured_image',
+    { filename },
+    'Nie udało się pobrać pełnego zdjęcia z aparatu',
+  )
+}
+
 export function minimizeCameraWindows(): Promise<Result<void, BackendError>> {
   return invokeResult<void>(
     'camera_minimize_windows',

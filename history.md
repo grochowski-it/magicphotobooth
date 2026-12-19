@@ -3,13 +3,19 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Etap MVP:** Kroki 2, 3, 4, 5 i **Krok 6** ukończone; zainstalowano sterownik DNP DS-RX1HS + DNP Hot Folder Print v3.4.60, dodano URLACL `:5513`, zapisano raport komercjalizacji `docs/COMMERCIAL_EVALUATION.md`. W tle działają 3 subagenty: diagnostyka Canon `:5513`, test drukarki DNP HFP i audyt `roast-me`.
-- **Weryfikacja:** `pnpm test` (**13 passed, 0 failed**), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (OK, `@fontsource/lora` offline, 0 CDN), 0 importów Vue/Pinia/Tauri w `src/domain/`, 0 `any` w `src/`.
-- **Następny konkretny krok:** Zebrać wyniki 3 subagentów (Canon, DNP, `roast-me`), wdrożyć poprawki P0 i przejść do **Kroku 7** (build `.msi` `offlineInstaller` + testy E2E).
+- **Etap MVP:** Kroki 2–6 ukończone + wdrożono wszystkie 5 poprawek P0 z audytu `roast-me` i raportu diagnostyki aparatu; wykryto rozbieżność nazw folderów HFP v3.4.60 (`s4x6` / `s6x2_2` zamiast v2.x `4x6 Default` / `2x6 Default (DriverCut)`).
+- **Weryfikacja:** `pnpm test` (**14/14**), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (1.27 s), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (**10/10**).
+- **Następny konkretny krok:** `[WYMAGANA AKCJA FIZYCZNA]` — start `HotFolderPrint.exe` (EULA) + włączenie Canon EOS 1300D + zgoda na aktualizację domyślnych ścieżek HFP (`s4x6` / `s6x2_2`), potem 1 próbny wydruk kalibracyjny i build `.msi` (Krok 7).
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #14 — 2026-12-19 16:26 — Poprawki P0 po audycie `roast-me` i raportach diagnostycznych (Canon + DNP)
+- **Co zrobiono:** Wdrożono wszystkie 5 poprawek P0: pełno-rozdzielcze pobieranie `/image/<basename>` (z fallbackiem `/preview.jpg`), filtr `?`/`-` i twardy błąd po timeout 8 s + guard duplikatu bajtów, hydrację ścieżek HFP do Rusta przy starcie, tryb kiosku `fullscreen: true`/`decorations: false`, 3-sekundowe przytrzymanie przycisku operatora, auto-reset sesji (`20 s` po druku / `90 s` bezczynności), reset kopii do `1` i cap `MAX_COPIES = 6`, freeze-frame w pre-triggerze, atomowy lock `kiosk_ready` w `remote.rs`, offline wykrywanie LAN IPv4, obsługę `print_failed` w stanie `summary` oraz ramkę kadru proporcji arkusza w `SessionView`.
+- **Zmienione pliki:** `src-tauri/src/{camera,printer,remote,lib}.rs`, `src-tauri/tauri.conf.json`, `src/domain/{types,session,session.test,compositor.test}.ts`, `src/services/camera.ts`, `src/stores/{settings,session}.ts`, `src/App.vue`, `src/views/{StartView,SessionView,PrintView}.vue`, `docs/STATUS.md`, `history.md`.
+- **Weryfikacja:** `pnpm test` (`14/14`), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (1.27 s), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`10/10`).
+- **Następny krok:** Akcja fizyczna (uruchomienie HFP v3.4.60 + EULA, włączenie Canon EOS 1300D), zgoda na domyślne ścieżki HFP `s4x6`/`s6x2_2`, 1 próbny wydruk kalibracyjny i Krok 7 (build `.msi`).
 
 ### Wpis #13 — 2026-12-19 16:21 — Widoki Editorial Atelier (Vue 3 + shadcn-vue) i raport komercjalizacji (Krok 6)
 - **Co zrobiono:** Dodano komponenty `shadcn-vue` (`Sheet`, `Slider`, `Input`, `Separator`, `Alert`) bez CDN, wdrożono 4 widoki *Editorial Atelier* (`StartView.vue`, `SessionView.vue` 2A/2B z pełnoekranowym Live View i ukrytym GUI w odliczaniu, `PrintView.vue` z podglądem arkusza i stepperem kopii, `OperatorDrawer.vue` pod `Ctrl+Shift+O`, `ViewfinderCorners.vue`, `App.vue`) oraz utrwalono audyt licencji OSS/komercyjnych w `docs/COMMERCIAL_EVALUATION.md`.

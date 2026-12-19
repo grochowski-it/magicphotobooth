@@ -19,7 +19,6 @@ import {
 } from '@/services/printer'
 import {
   getRemoteServerInfo,
-  setRemoteKioskReady,
   type RemoteServerInfo,
 } from '@/services/remote'
 
@@ -27,7 +26,6 @@ const STORAGE_KEY = 'magicphotobooth.settings.v1'
 
 interface PersistedSettings {
   readonly countdownDelayMs?: number
-  readonly copies?: number
   readonly selectedLayout?: PrintLayout
   readonly folder4x6?: string
   readonly folder2x6?: string
@@ -43,7 +41,6 @@ function readPersistedSettings(): PersistedSettings {
     return {
       countdownDelayMs:
         typeof rec.countdownDelayMs === 'number' ? rec.countdownDelayMs : undefined,
-      copies: typeof rec.copies === 'number' ? rec.copies : undefined,
       selectedLayout:
         rec.selectedLayout === 'portrait_4x6' || rec.selectedLayout === 'strips_2x6'
           ? rec.selectedLayout
@@ -74,9 +71,7 @@ export const useSettingsStore = defineStore('settings', () => {
     ),
   )
   const countdownSeconds = shallowRef<number>(DEFAULT_CALIBRATION_SETTINGS.countdownSeconds)
-  const copies = shallowRef<number>(
-    clampCopies(initial.copies ?? DEFAULT_CALIBRATION_SETTINGS.copies),
-  )
+  const copies = shallowRef<number>(DEFAULT_CALIBRATION_SETTINGS.copies)
   const selectedLayout = shallowRef<PrintLayout>(
     initial.selectedLayout ?? DEFAULT_CALIBRATION_SETTINGS.selectedLayout,
   )
@@ -108,7 +103,6 @@ export const useSettingsStore = defineStore('settings', () => {
   function persist(): void {
     writePersistedSettings({
       countdownDelayMs: countdownDelayMs.value,
-      copies: copies.value,
       selectedLayout: selectedLayout.value,
       folder4x6: folder4x6.value,
       folder2x6: folder2x6.value,
@@ -126,7 +120,6 @@ export const useSettingsStore = defineStore('settings', () => {
 
   function setCopies(nextCopies: number): void {
     copies.value = clampCopies(nextCopies)
-    persist()
   }
 
   function incrementCopies(): void {
@@ -140,7 +133,19 @@ export const useSettingsStore = defineStore('settings', () => {
   function setSelectedLayout(layout: PrintLayout): void {
     selectedLayout.value = layout
     persist()
-    void setRemoteKioskReady(true, layout)
+  }
+
+  /** Pushes persisted operator HFP folder paths into Rust before polling hardware status. */
+  async function hydrateBackendFolders(): Promise<void> {
+    const f4 = folder4x6.value.trim()
+    const f2 = folder2x6.value.trim()
+    if (!f4 || !f2) return
+    const res = await setHfpFolders(f4, f2)
+    if (res.ok) {
+      hfpStatus.value = res.value
+      folder4x6.value = res.value.folder4x6
+      folder2x6.value = res.value.folder2x6
+    }
   }
 
   async function refreshHardwareStatus(): Promise<void> {
@@ -213,6 +218,7 @@ export const useSettingsStore = defineStore('settings', () => {
     incrementCopies,
     decrementCopies,
     setSelectedLayout,
+    hydrateBackendFolders,
     refreshHardwareStatus,
     saveHfpFolders,
     minimizeCameraApp,

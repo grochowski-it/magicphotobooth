@@ -148,9 +148,9 @@ describe('calibration & copy clamping helpers', () => {
     expect(clampCountdownDelayMs(Number.NaN)).toBe(450)
   })
 
-  it('clamps copies within [1, 20]', () => {
+  it('clamps copies within [1, 6]', () => {
     expect(clampCopies(0)).toBe(1)
     expect(clampCopies(4)).toBe(4)
-    expect(clampCopies(99)).toBe(20)
+    expect(clampCopies(99)).toBe(6)
   })
 })

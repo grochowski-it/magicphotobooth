@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::error::CommandError;
 
 /// Maximum number of copies allowed in a single print submission.
-pub const MAX_COPIES: u8 = 20;
+pub const MAX_COPIES: u8 = 6;
 
 /// Default Windows DNP Hot Folder Print path for Scenario 1 (`10x15` portrait, no cut).
 pub const DEFAULT_HFP_4X6_DIR: &str = r"C:\DNP\HotFolderPrint\Prints\4x6 Default";

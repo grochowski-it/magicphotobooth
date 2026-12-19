@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onUnmounted, shallowRef } from 'vue'
 import { storeToRefs } from 'pinia'
 import { ApertureIcon, SlidersHorizontalIcon } from '@lucide/vue'
 import { cn } from 'cn'
@@ -35,6 +35,31 @@ const remoteDisplayUrl = computed(
   () => remoteInfo.value?.url ?? 'http://localhost:3000',
 )
 
+const OPERATOR_HOLD_MS = 3000
+const isHoldingOperator = shallowRef(false)
+let operatorHoldTimer: number | null = null
+
+function cancelOperatorHold(): void {
+  isHoldingOperator.value = false
+  if (operatorHoldTimer !== null) {
+    window.clearTimeout(operatorHoldTimer)
+    operatorHoldTimer = null
+  }
+}
+
+function startOperatorHold(): void {
+  cancelOperatorHold()
+  isHoldingOperator.value = true
+  operatorHoldTimer = window.setTimeout(() => {
+    cancelOperatorHold()
+    emit('openOperator')
+  }, OPERATOR_HOLD_MS)
+}
+
+onUnmounted(() => {
+  cancelOperatorHold()
+})
+
 function selectFormat(layout: PrintLayout): void {
   setSelectedLayout(layout)
 }
@@ -65,8 +90,13 @@ function handleStart(): void {
       <Button
         variant="outline"
         size="icon-lg"
-        aria-label="Otwórz panel operatora"
-        @click="emit('openOperator')"
+        aria-label="Przytrzymaj 3 sekundy, aby otworzyć panel operatora"
+        title="Przytrzymaj 3 s (lub Ctrl+Shift+O)"
+        :class="cn(isHoldingOperator && 'border-primary bg-primary/20 text-primary')"
+        @pointerdown="startOperatorHold"
+        @pointerup="cancelOperatorHold"
+        @pointerleave="cancelOperatorHold"
+        @pointercancel="cancelOperatorHold"
       >
         <SlidersHorizontalIcon />
       </Button>

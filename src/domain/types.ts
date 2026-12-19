@@ -42,7 +42,7 @@ export const COUNTDOWN_DELAY_STEP_MS = 50
 
 export const DEFAULT_COPIES = 1
 export const MIN_COPIES = 1
-export const MAX_COPIES = 20
+export const MAX_COPIES = 6
 
 export const DEFAULT_HFP_4X6_DIR = 'C:\\DNP\\HotFolderPrint\\Prints\\4x6 Default'
 export const DEFAULT_HFP_2X6_DIR = 'C:\\DNP\\HotFolderPrint\\Prints\\2x6 Default (DriverCut)'

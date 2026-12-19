@@ -20,7 +20,7 @@ import { useSettingsStore } from '@/stores/settings'
 const sessionStore = useSessionStore()
 const settingsStore = useSettingsStore()
 
-const { state, composedSheet, isComposing } = storeToRefs(sessionStore)
+const { state, composedSheet, isComposing, inactivitySecondsRemaining } = storeToRefs(sessionStore)
 const { copies, isActiveHfpFolderReady } = storeToRefs(settingsStore)
 const { incrementCopies, decrementCopies } = settingsStore
 const { printCurrentSheet, restartSeries, cancelSession, dismissError } = sessionStore
@@ -157,8 +157,13 @@ const copiesSummaryText = computed(() => {
         >
           <CheckCircle2Icon />
           <AlertTitle>Wysłano do drukarki</AlertTitle>
-          <AlertDescription class="text-status-ok/90">
-            Zapisano {{ state.copiesPrinted }} {{ state.copiesPrinted === 1 ? 'plik' : 'pliki' }} JPEG w kolejce wydruku.
+          <AlertDescription class="flex flex-col gap-1 text-status-ok/90">
+            <span>
+              Zapisano {{ state.copiesPrinted }} {{ state.copiesPrinted === 1 ? 'plik' : 'pliki' }} JPEG w kolejce wydruku.
+            </span>
+            <span v-if="inactivitySecondsRemaining !== null" class="text-xs text-status-ok/75 tabular-nums">
+              Automatyczny powrót na ekran startowy za {{ inactivitySecondsRemaining }} s
+            </span>
           </AlertDescription>
         </Alert>
 

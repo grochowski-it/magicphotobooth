@@ -52,7 +52,7 @@ impl CameraClient {
         {
             Ok(raw) => {
                 let trimmed = raw.trim();
-                let last_captured = if trimmed.is_empty() {
+                let last_captured = if trimmed.is_empty() || trimmed == "-" || trimmed == "?" {
                     None
                 } else {
                     Some(trimmed.to_owned())
@@ -109,6 +109,18 @@ impl CameraClient {
     /// Fetches the last captured preview JPEG (`/preview.jpg`).
     pub async fn fetch_preview(&self) -> Result<Vec<u8>, CommandError> {
         self.get_jpeg("/preview.jpg", COMMAND_TIMEOUT).await
+    }
+
+    /// Fetches the full-resolution captured JPEG (`/image/<basename>`) directly from
+    /// digiCamControl's session directory, falling back to `/preview.jpg` if unavailable.
+    pub async fn fetch_captured_image(&self, filename: &str) -> Result<Vec<u8>, CommandError> {
+        if let Some(encoded) = sanitize_and_encode_filename(filename) {
+            let path = format!("/image/{encoded}");
+            if let Ok(bytes) = self.get_jpeg(&path, CAPTURE_TIMEOUT).await {
+                return Ok(bytes);
+            }
+        }
+        self.fetch_preview().await
     }
 
     /// Minimizes digiCamControl windows (`/?CMD=All_Minimize`).
@@ -175,6 +187,28 @@ impl CameraClient {
     }
 }
 
+fn sanitize_and_encode_filename(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "-" || trimmed == "?" {
+        return None;
+    }
+    let basename = trimmed.rsplit(['/', '\\']).next()?.trim();
+    if basename.is_empty() || basename == "." || basename == ".." {
+        return None;
+    }
+
+    let mut encoded = String::with_capacity(basename.len());
+    for byte in basename.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut encoded, "%{byte:02X}");
+        }
+    }
+    Some(encoded)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -211,6 +245,15 @@ mod tests {
             )
             .route("/liveview.jpg", get(|| async { (StatusCode::OK, MINIMAL_JPEG) }))
             .route("/preview.jpg", get(|| async { (StatusCode::OK, MINIMAL_JPEG) }))
+            .route(
+                "/image/DSC_0042.JPG",
+                get(|| async {
+                    (
+                        StatusCode::OK,
+                        &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0xAA, 0xBB, 0xFF, 0xD9][..],
+                    )
+                }),
+            )
             .with_state(state);
 
         let listener = TcpListener::bind("127.0.0.1:0")
@@ -251,6 +294,18 @@ mod tests {
 
         let preview = client.fetch_preview().await.expect("preview jpeg ok");
         assert_eq!(preview, MINIMAL_JPEG);
+
+        let full_res = client
+            .fetch_captured_image(r"C:\Photos\DSC_0042.JPG")
+            .await
+            .expect("full-res /image/<basename> ok");
+        assert_eq!(full_res.len(), 10);
+
+        let fallback = client
+            .fetch_captured_image("MISSING_FILE.JPG")
+            .await
+            .expect("fallback to /preview.jpg ok");
+        assert_eq!(fallback, MINIMAL_JPEG);
 
         client
             .minimize_windows()

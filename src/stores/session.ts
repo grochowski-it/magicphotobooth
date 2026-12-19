@@ -1,4 +1,4 @@
-import { computed, shallowRef } from 'vue'
+import { computed, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   computeCaptureTiming,
@@ -10,10 +10,10 @@ import {
   type SessionEvent,
   type SessionState,
 } from '@/domain/session'
-import type { PrintLayout } from '@/domain/types'
+import { DEFAULT_COPIES, type PrintLayout } from '@/domain/types'
 import {
+  fetchCameraCapturedImage,
   fetchCameraLiveViewFrame,
-  fetchCameraPreviewImage,
   getLastCapturedFilename,
   startCameraLiveView,
   stopCameraLiveView,
@@ -29,6 +29,10 @@ const COUNTDOWN_TICK_MS = 1000
 const SHUTTER_IRIS_DURATION_MS = 220
 const CAPTURE_POLL_INTERVAL_MS = 200
 const CAPTURE_POLL_MAX_ATTEMPTS = 40 // up to 8s waiting for USB transfer
+const IMAGE_DUPLICATE_RETRY_COUNT = 3
+const IMAGE_DUPLICATE_RETRY_MS = 250
+const INACTIVITY_PRINTED_SECONDS = 20
+const INACTIVITY_REVIEW_SUMMARY_SECONDS = 90
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -38,6 +42,14 @@ function delay(ms: number): Promise<void> {
 
 function arrayBufferToJpegUrl(buffer: ArrayBuffer): string {
   return URL.createObjectURL(new Blob([buffer], { type: 'image/jpeg' }))
+}
+
+function bufferFingerprint(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  const len = bytes.length
+  const head = Array.from(bytes.slice(0, Math.min(32, len))).join(',')
+  const tail = Array.from(bytes.slice(Math.max(0, len - 32))).join(',')
+  return `${len}:${head}:${tail}`
 }
 
 /**
@@ -51,12 +63,16 @@ export const useSessionStore = defineStore('session', () => {
   const liveViewUrl = shallowRef<string | null>(null)
   const composedSheet = shallowRef<ComposedSheet | null>(null)
   const isComposing = shallowRef<boolean>(false)
+  const inactivitySecondsRemaining = shallowRef<number | null>(null)
 
   let runToken = 0
+  let liveViewToken = 0
   let countdownTimerId: number | null = null
   let preTriggerTimerId: number | null = null
   let liveViewTimerId: number | null = null
+  let inactivityIntervalId: number | null = null
   let liveViewBusy = false
+  let lastCapturedFingerprint: string | null = null
   let pendingCapturePromise: Promise<ResultCaptureOutcome> | null = null
   let unlistenRemote: (() => void) | null = null
 
@@ -67,17 +83,64 @@ export const useSessionStore = defineStore('session', () => {
   const isChromeHidden = computed(() => isSessionChromeHidden(state.value))
   const isRemoteReady = computed(() => isKioskReadyForRemote(state.value))
 
+  function clearInactivityTimer(): void {
+    if (inactivityIntervalId !== null) {
+      window.clearInterval(inactivityIntervalId)
+      inactivityIntervalId = null
+    }
+    inactivitySecondsRemaining.value = null
+  }
+
+  function armInactivityTimer(seconds: number): void {
+    clearInactivityTimer()
+    inactivitySecondsRemaining.value = seconds
+    inactivityIntervalId = window.setInterval(() => {
+      if (inactivitySecondsRemaining.value === null) {
+        clearInactivityTimer()
+        return
+      }
+      if (inactivitySecondsRemaining.value <= 1) {
+        clearInactivityTimer()
+        cancelSession()
+        return
+      }
+      inactivitySecondsRemaining.value -= 1
+    }, 1000)
+  }
+
+  function syncInactivityTimer(nextState: SessionState): void {
+    if (nextState.kind === 'printed') {
+      armInactivityTimer(INACTIVITY_PRINTED_SECONDS)
+      return
+    }
+    if (nextState.kind === 'review' || nextState.kind === 'summary') {
+      armInactivityTimer(INACTIVITY_REVIEW_SUMMARY_SECONDS)
+      return
+    }
+    clearInactivityTimer()
+  }
+
   function applyEvent(event: SessionEvent): boolean {
     const next = transitionSession(state.value, event)
     if (!next.ok) {
       return false
     }
     state.value = next.value
+    syncInactivityTimer(next.value)
     const layoutForRemote =
       next.value.kind === 'idle' ? settings.selectedLayout : next.value.layout
     void setRemoteKioskReady(isKioskReadyForRemote(next.value), layoutForRemote)
     return true
   }
+
+  watch(
+    () => settings.selectedLayout,
+    (nextLayout) => {
+      if (state.value.kind === 'idle') {
+        void setRemoteKioskReady(true, nextLayout)
+      }
+    },
+  )
 
   function clearTimers(): void {
     if (countdownTimerId !== null) {
@@ -90,12 +153,19 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  function stopLiveViewLoop(): void {
+  /** Stops Live View polling without clearing the last displayed frame (freeze-frame during pre-trigger). */
+  function pauseLiveViewLoop(): void {
+    liveViewToken += 1
     if (liveViewTimerId !== null) {
       window.clearInterval(liveViewTimerId)
       liveViewTimerId = null
     }
     liveViewBusy = false
+  }
+
+  /** Stops Live View polling AND revokes/clears the displayed frame. */
+  function clearLiveViewFrame(): void {
+    pauseLiveViewLoop()
     if (liveViewUrl.value) {
       URL.revokeObjectURL(liveViewUrl.value)
       liveViewUrl.value = null
@@ -128,16 +198,17 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   async function startLiveViewLoop(token: number): Promise<void> {
-    stopLiveViewLoop()
+    clearLiveViewFrame()
+    const lvToken = liveViewToken
     await startCameraLiveView()
-    if (token !== runToken) return
+    if (token !== runToken || lvToken !== liveViewToken) return
 
     const pullFrame = async (): Promise<void> => {
-      if (liveViewBusy || token !== runToken) return
+      if (liveViewBusy || token !== runToken || lvToken !== liveViewToken) return
       liveViewBusy = true
       const res = await fetchCameraLiveViewFrame()
       liveViewBusy = false
-      if (!res.ok || token !== runToken) return
+      if (!res.ok || token !== runToken || lvToken !== liveViewToken) return
 
       const nextUrl = arrayBufferToJpegUrl(res.value)
       const prevUrl = liveViewUrl.value
@@ -162,7 +233,12 @@ export const useSessionStore = defineStore('session', () => {
       const res = await getLastCapturedFilename()
       if (res.ok) {
         const candidate = res.value.trim()
-        if (candidate.length > 0 && candidate !== '-' && candidate !== previousFilename) {
+        if (
+          candidate.length > 0 &&
+          candidate !== '-' &&
+          candidate !== '?' &&
+          candidate !== previousFilename
+        ) {
           return candidate
         }
       }
@@ -172,10 +248,12 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   async function firePhysicalCapture(token: number): Promise<ResultCaptureOutcome> {
-    stopLiveViewLoop()
+    // Keep the latest Live View frame frozen on screen instead of flashing a black screen.
+    pauseLiveViewLoop()
 
     const prevNameRes = await getLastCapturedFilename()
-    const previousFilename = prevNameRes.ok ? prevNameRes.value.trim() : ''
+    const rawPrev = prevNameRes.ok ? prevNameRes.value.trim() : ''
+    const previousFilename = rawPrev === '-' || rawPrev === '?' ? '' : rawPrev
 
     await stopCameraLiveView()
     if (token !== runToken) {
@@ -194,21 +272,44 @@ export const useSessionStore = defineStore('session', () => {
     if (token !== runToken) {
       return { ok: false, message: 'Sesja została anulowana' }
     }
-
-    const previewRes = await fetchCameraPreviewImage()
-    if (token !== runToken) {
-      return { ok: false, message: 'Sesja została anulowana' }
+    if (capturedName === null) {
+      return {
+        ok: false,
+        message: 'Aparat nie zapisał zdjęcia w limicie 8 s. Sprawdź połączenie USB i kartę SD.',
+      }
     }
-    if (!previewRes.ok) {
-      return { ok: false, message: previewRes.error.message }
+
+    let imageBytes: ArrayBuffer | null = null
+    let lastError = 'Nie udało się pobrać pliku zdjęcia z aparatu'
+
+    for (let attempt = 0; attempt <= IMAGE_DUPLICATE_RETRY_COUNT; attempt++) {
+      const imageRes = await fetchCameraCapturedImage(capturedName)
+      if (token !== runToken) {
+        return { ok: false, message: 'Sesja została anulowana' }
+      }
+      if (!imageRes.ok) {
+        lastError = imageRes.error.message
+      } else {
+        const fp = bufferFingerprint(imageRes.value)
+        if (fp !== lastCapturedFingerprint || attempt === IMAGE_DUPLICATE_RETRY_COUNT) {
+          imageBytes = imageRes.value
+          lastCapturedFingerprint = fp
+          break
+        }
+      }
+      await delay(IMAGE_DUPLICATE_RETRY_MS)
+    }
+
+    if (!imageBytes) {
+      return { ok: false, message: lastError }
     }
 
     return {
       ok: true,
       shot: {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        filename: capturedName ?? `capture_${Date.now()}.jpg`,
-        previewUrl: arrayBufferToJpegUrl(previewRes.value),
+        filename: capturedName,
+        previewUrl: arrayBufferToJpegUrl(imageBytes),
         capturedAtMs: Date.now(),
       },
     }
@@ -231,6 +332,7 @@ export const useSessionStore = defineStore('session', () => {
       return
     }
 
+    clearLiveViewFrame()
     if (outcome.ok) {
       applyEvent({ type: 'capture_succeeded', shot: outcome.shot })
     } else {
@@ -278,11 +380,19 @@ export const useSessionStore = defineStore('session', () => {
 
   async function composeCurrentSummary(): Promise<void> {
     if (state.value.kind !== 'summary') return
+    const token = runToken
     revokeComposedSheet()
     isComposing.value = true
 
     const photoUrls = state.value.capturedShots.map((shot) => shot.previewUrl)
     const res = await renderPrintSheet(state.value.layout, photoUrls)
+    if (token !== runToken || state.value.kind !== 'summary') {
+      isComposing.value = false
+      if (res.ok) {
+        URL.revokeObjectURL(res.value.previewUrl)
+      }
+      return
+    }
     isComposing.value = false
 
     if (!res.ok) {
@@ -300,6 +410,8 @@ export const useSessionStore = defineStore('session', () => {
     }
 
     if (state.value.kind !== 'idle') return
+
+    settings.setCopies(DEFAULT_COPIES)
 
     const okStart = applyEvent({
       type: 'start_session',
@@ -341,7 +453,7 @@ export const useSessionStore = defineStore('session', () => {
 
   function restartSeries(): void {
     clearTimers()
-    stopLiveViewLoop()
+    clearLiveViewFrame()
     revokeStateAssets(state.value)
 
     const applied = applyEvent({
@@ -389,10 +501,12 @@ export const useSessionStore = defineStore('session', () => {
   function cancelSession(): void {
     runToken += 1
     clearTimers()
+    clearInactivityTimer()
     pendingCapturePromise = null
-    stopLiveViewLoop()
+    clearLiveViewFrame()
     void stopCameraLiveView()
     revokeStateAssets(state.value)
+    settings.setCopies(DEFAULT_COPIES)
     applyEvent({ type: 'cancel_session' })
   }
 
@@ -410,6 +524,7 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   function disposeRemoteTriggerListener(): void {
+    clearInactivityTimer()
     if (unlistenRemote) {
       unlistenRemote()
       unlistenRemote = null
@@ -421,6 +536,7 @@ export const useSessionStore = defineStore('session', () => {
     liveViewUrl,
     composedSheet,
     isComposing,
+    inactivitySecondsRemaining,
     isChromeHidden,
     isRemoteReady,
     startSession,
