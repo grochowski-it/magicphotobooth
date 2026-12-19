@@ -6,7 +6,7 @@ export interface LayoutSpec {
   readonly shortLabel: string
   readonly shotCount: 1 | 3
   readonly physicalPiecesPerSheet: 1 | 2
-  readonly hfpFolderName: '4x6 Default' | '2x6 Default (DriverCut)'
+  readonly hfpFolderName: 's4x6' | 's6x2_2'
   readonly autoCut: boolean
   readonly description: string
 }
@@ -18,9 +18,9 @@ export const LAYOUT_SPECS: Readonly<Record<PrintLayout, LayoutSpec>> = {
     shortLabel: '10×15',
     shotCount: 1,
     physicalPiecesPerSheet: 1,
-    hfpFolderName: '4x6 Default',
+    hfpFolderName: 's4x6',
     autoCut: false,
-    description: '1 pełne ujęcie · bez cięcia · 4x6 Default',
+    description: '1 pełne ujęcie · bez cięcia · folder s4x6',
   },
   strips_2x6: {
     id: 'strips_2x6',
@@ -28,9 +28,9 @@ export const LAYOUT_SPECS: Readonly<Record<PrintLayout, LayoutSpec>> = {
     shortLabel: '5×15 ×2',
     shotCount: 3,
     physicalPiecesPerSheet: 2,
-    hfpFolderName: '2x6 Default (DriverCut)',
+    hfpFolderName: 's6x2_2',
     autoCut: true,
-    description: '3 ujęcia w serii · automatyczne cięcie ×2 · 2x6 DriverCut',
+    description: '3 ujęcia w serii · automatyczne cięcie ×2 · folder s6x2_2',
   },
 } as const
 
@@ -44,8 +44,8 @@ export const DEFAULT_COPIES = 1
 export const MIN_COPIES = 1
 export const MAX_COPIES = 6
 
-export const DEFAULT_HFP_4X6_DIR = 'C:\\DNP\\HotFolderPrint\\Prints\\4x6 Default'
-export const DEFAULT_HFP_2X6_DIR = 'C:\\DNP\\HotFolderPrint\\Prints\\2x6 Default (DriverCut)'
+export const DEFAULT_HFP_4X6_DIR = 'C:\\DNP\\HotFolderPrint\\Prints\\s4x6'
+export const DEFAULT_HFP_2X6_DIR = 'C:\\DNP\\HotFolderPrint\\Prints\\s6x2_2'
 
 export interface CalibrationSettings {
   readonly countdownDelayMs: number

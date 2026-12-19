@@ -227,7 +227,7 @@ async function handleMinimizeCamera(): Promise<void> {
 
           <div class="flex flex-col gap-1.5">
             <div class="flex items-center justify-between text-xs">
-              <label for="hfp-4x6" class="text-muted-foreground">Portret 10×15 (4x6 Default)</label>
+              <label for="hfp-4x6" class="text-muted-foreground">Portret 10×15 (folder s4x6)</label>
               <span
                 :class="
                   hfpStatus?.folder4x6Ready ? 'text-status-ok' : 'text-destructive'
@@ -245,7 +245,7 @@ async function handleMinimizeCamera(): Promise<void> {
 
           <div class="flex flex-col gap-1.5">
             <div class="flex items-center justify-between text-xs">
-              <label for="hfp-2x6" class="text-muted-foreground">Dwa paski 5×15 (2x6 DriverCut)</label>
+              <label for="hfp-2x6" class="text-muted-foreground">Dwa paski 5×15 (folder s6x2_2 · cięcie)</label>
               <span
                 :class="
                   hfpStatus?.folder2x6Ready ? 'text-status-ok' : 'text-destructive'

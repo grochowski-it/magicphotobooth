@@ -13,11 +13,11 @@ use crate::error::CommandError;
 /// Maximum number of copies allowed in a single print submission.
 pub const MAX_COPIES: u8 = 6;
 
-/// Default Windows DNP Hot Folder Print path for Scenario 1 (`10x15` portrait, no cut).
-pub const DEFAULT_HFP_4X6_DIR: &str = r"C:\DNP\HotFolderPrint\Prints\4x6 Default";
+/// Default Windows DNP Hot Folder Print v3.4.60 path for Scenario 1 (`10x15` portrait, no cut).
+pub const DEFAULT_HFP_4X6_DIR: &str = r"C:\DNP\HotFolderPrint\Prints\s4x6";
 
-/// Default Windows DNP Hot Folder Print path for Scenario 2 (`5x15` dual strips, auto-cut).
-pub const DEFAULT_HFP_2X6_DIR: &str = r"C:\DNP\HotFolderPrint\Prints\2x6 Default (DriverCut)";
+/// Default Windows DNP Hot Folder Print v3.4.60 path for Scenario 2 (`5x15` dual strips, auto-cut `CutterMode: 120`).
+pub const DEFAULT_HFP_2X6_DIR: &str = r"C:\DNP\HotFolderPrint\Prints\s6x2_2";
 
 const JPEG_MAGIC_PREFIX: [u8; 3] = [0xFF, 0xD8, 0xFF];
 
