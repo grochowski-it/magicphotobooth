@@ -35,6 +35,10 @@ use crate::remote::{
     RemoteServerInfo, RemoteState, TriggerHandler, run_server,
 };
 
+/// Distinct managed state wrappers (Tauri keys state by concrete Rust type).
+struct PrinterQueueState(Mutex<String>);
+struct ArchiveEventState(Mutex<String>);
+
 /// Minimal backend readiness payload for Tauri IPC verification.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,13 +93,29 @@ async fn camera_stop_live_view(camera: State<'_, CameraClient>) -> Result<(), Co
 async fn camera_capture(
     camera: State<'_, CameraClient>,
     diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
+    use_autofocus: Option<bool>,
 ) -> Result<(), CommandError> {
-    let res = camera.capture().await;
+    let res = camera.capture_with_af(use_autofocus.unwrap_or(true)).await;
     if let Err(ref err) = res {
         diagnostics
             .lock()
             .await
             .push(DiagnosticLevel::Error, "camera", err.to_string());
+    }
+    res
+}
+
+#[tauri::command]
+async fn camera_autofocus(
+    camera: State<'_, CameraClient>,
+    diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
+) -> Result<(), CommandError> {
+    let res = camera.autofocus().await;
+    if let Err(ref err) = res {
+        diagnostics
+            .lock()
+            .await
+            .push(DiagnosticLevel::Warn, "camera-af", err.to_string());
     }
     res
 }
@@ -114,11 +134,11 @@ async fn camera_preview_image(camera: State<'_, CameraClient>) -> Result<Respons
 #[tauri::command]
 async fn camera_captured_image(
     camera: State<'_, CameraClient>,
-    archive_event: State<'_, Mutex<String>>,
+    archive_event: State<'_, ArchiveEventState>,
     filename: String,
 ) -> Result<Response, CommandError> {
     let bytes = camera.fetch_captured_image(&filename).await?;
-    let event_name = archive_event.lock().await.clone();
+    let event_name = archive_event.0.lock().await.clone();
     let paths = resolve_archive_paths(
         &PathBuf::from(DEFAULT_ARCHIVE_ROOT),
         &today_date_prefix(),
@@ -141,15 +161,15 @@ async fn camera_minimize_windows(camera: State<'_, CameraClient>) -> Result<(), 
 
 #[tauri::command]
 async fn printer_get_status(
-    queue_name: State<'_, Mutex<String>>,
+    queue_name: State<'_, PrinterQueueState>,
 ) -> Result<DirectPrinterStatus, CommandError> {
-    let name = queue_name.lock().await.clone();
+    let name = queue_name.0.lock().await.clone();
     inspect_direct_printer(name).await
 }
 
 #[tauri::command]
 async fn printer_set_queue_name(
-    queue_name: State<'_, Mutex<String>>,
+    queue_name: State<'_, PrinterQueueState>,
     name: String,
 ) -> Result<DirectPrinterStatus, CommandError> {
     let trimmed = name.trim();
@@ -159,7 +179,7 @@ async fn printer_set_queue_name(
         ));
     }
     {
-        let mut guard = queue_name.lock().await;
+        let mut guard = queue_name.0.lock().await;
         *guard = trimmed.to_owned();
     }
     inspect_direct_printer(trimmed.to_owned()).await
@@ -205,15 +225,15 @@ async fn printer_set_folders(
 /// + automatic archival of composed framed sheet into `C:\Zapisy z fotobudki\<date>\Wydruki\`.
 #[tauri::command]
 async fn printer_submit_sheet(
-    queue_name: State<'_, Mutex<String>>,
-    archive_event: State<'_, Mutex<String>>,
+    queue_name: State<'_, PrinterQueueState>,
+    archive_event: State<'_, ArchiveEventState>,
     diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
     layout: PrintLayout,
     copies: u8,
     sheet_jpeg_base64: String,
 ) -> Result<PrintJobResult, CommandError> {
-    let queue = queue_name.lock().await.clone();
-    let event_name = archive_event.lock().await.clone();
+    let queue = queue_name.0.lock().await.clone();
+    let event_name = archive_event.0.lock().await.clone();
     let jpeg_bytes = decode_sheet_jpeg(&sheet_jpeg_base64)?;
 
     let paths = resolve_archive_paths(
@@ -437,9 +457,9 @@ async fn orchestrator_set_autostart(enabled: bool) -> Result<bool, CommandError>
 
 #[tauri::command]
 async fn archive_get_paths(
-    archive_event: State<'_, Mutex<String>>,
+    archive_event: State<'_, ArchiveEventState>,
 ) -> Result<ArchivePaths, CommandError> {
-    let event_name = archive_event.lock().await.clone();
+    let event_name = archive_event.0.lock().await.clone();
     ensure_archive_dirs(
         PathBuf::from(DEFAULT_ARCHIVE_ROOT),
         today_date_prefix(),
@@ -450,11 +470,11 @@ async fn archive_get_paths(
 
 #[tauri::command]
 async fn archive_set_event_name(
-    archive_event: State<'_, Mutex<String>>,
+    archive_event: State<'_, ArchiveEventState>,
     event_name: String,
 ) -> Result<ArchivePaths, CommandError> {
     {
-        let mut guard = archive_event.lock().await;
+        let mut guard = archive_event.0.lock().await;
         *guard = event_name.clone();
     }
     ensure_archive_dirs(
@@ -482,8 +502,8 @@ pub fn run() {
     };
 
     let camera_for_boot = camera_client.clone();
-    let printer_queue = Mutex::new(DEFAULT_PRINTER_QUEUE_NAME.to_owned());
-    let archive_event = Mutex::new(String::new());
+    let printer_queue = PrinterQueueState(Mutex::new(DEFAULT_PRINTER_QUEUE_NAME.to_owned()));
+    let archive_event = ArchiveEventState(Mutex::new(String::new()));
     let printer_folders = Mutex::new(HfpFolders::default());
     let remote_state = Arc::new(Mutex::new(RemoteState::new(REMOTE_PORT)));
     let remote_state_for_setup = Arc::clone(&remote_state);
@@ -556,6 +576,7 @@ pub fn run() {
             camera_live_view_frame,
             camera_stop_live_view,
             camera_capture,
+            camera_autofocus,
             camera_last_captured,
             camera_preview_image,
             camera_captured_image,

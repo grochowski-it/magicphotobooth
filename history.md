@@ -3,13 +3,37 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Etap MVP (kod `ADR-0004` w 100% ukończony!):** Dokończono lokalnie cały zakres `ADR-0004`: `session.ts` (pełne sterowanie pilotem + ramki PNG + auto-recovery błędów), HTML pilota (pole liczbowe ms bez suwaka + centrum powiadomień z ptaszkiem „Wykonane”) oraz wszystkie widoki Vue (`App.vue` z globalnym gestem 3 s i kołowym postępem, `StartView`/`SessionView` z lustrzanym `scale-x-[-1]`/`PrintView` bez dotyku gości i żargonu, `OperatorDrawer` z kodem QR offline, ramkami PNG, `CanonAutoPowerOffGuide`, próbnym zdjęciem/wydrukiem, archiwum `C:\Zapisy z fotobudki` i centrum powiadomień).
-- **Weryfikacja:** `pnpm test` (`14/14`), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (`1.22 s`), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14`).
-- **Następny konkretny krok:** Za zgodą Mateusza (uprzedzenie przed ruchem sprzętu!) fizyczny test 1 wydruku `2×6` bezpośrednio na `DS-RX1` (`CUT_2INCH`) + uruchomienie na żywo aplikacji `pnpm tauri dev`, a budowa `.msi` na koniec.
+- **Etap MVP (Pilot PWA + re-parowanie QR „Zatwierdzam” gotowe!):** Do pilota operatora (`src-tauri/src/remote.rs`) dodano pełne wsparcie **PWA** (`/manifest.webmanifest`, `/sw.js`, `/icon.svg`, `apple-mobile-web-app-capable`, przycisk `Zainstaluj PWA` + auto-wznowienie tokena z `localStorage`) oraz monit **„Zatwierdzam — otwórz czytnik QR”** z wbudowanym czytnikiem QR z kamery telefonu (`getUserMedia` + `BarcodeDetector` + fallback `capture="environment"`), odpalany automatycznie przy odświeżeniu lub wygaśnięciu tokena (`401`).
+- **Weryfikacja:** `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14` z nowymi asercjami dla PWA i „Zatwierdzam” QR), `pnpm exec vue-tsc --noEmit` (0), `pnpm test` (`14/14`).
+- **Następny konkretny krok:** Audyt `PR Reviewer` → commit + push na GitHub → budowa finalnego instalatora `.msi` (`offlineInstaller`).
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #21 — 2026-12-19 21:08 — Pilot jako PWA + monit „Zatwierdzam” z czytnikiem QR z kamery
+- **Co zrobiono:** Dodano publiczne endpointy PWA (`/manifest.webmanifest`, `/sw.js`, `/icon.svg`) oraz przycisk `Zainstaluj PWA` w pilocie operatora (`src-tauri/src/remote.rs`); zapisano token w `localStorage` dla płynnego odświeżania i startu z ikony PWA; przy wygaśnięciu/odświeżeniu nieważnego tokena (`401`) wyświetlany jest monit z przyciskiem **„Zatwierdzam — otwórz czytnik QR”**, który uruchamia kamerę telefonu (`getUserMedia` + `BarcodeDetector` + fallback aparat `capture="environment"`) i automatycznie ponownie paruje pilota.
+- **Zmienione pliki:** `src-tauri/src/remote.rs`, `history.md`.
+- **Weryfikacja:** `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14`).
+- **Następny krok:** Test na żywo lub audyt `PR Reviewer` → commit + push → finalny `.msi`.
+
+### Wpis #20 — 2026-12-19 21:06 — Gałązki w ramkach Mock, domyślny AF ON i 1-przyciskowa kalibracja z korektą reakcji 200 ms
+- **Co zrobiono:** Zaktualizowano obie ramki Mock PNG (`1844×1240` i `1240×1844` @ 300 DPI) o złote botaniczne gałązki najeżdżające na zdjęcie w lewym górnym i prawym dolnym rogu (symetrycznie na obu paskach `2× 5×15`); ustawiono domyślny autofokus `useAutofocus = true` w `settings.ts` i `lib.rs` (z opcją wyłączenia w `OperatorDrawer.vue`); scalono stoper i wyzwolenie strzału kalibracyjnego w `remote.rs` pod jednym przyciskiem z automatycznym odjęciem `200 ms` czasu reakcji człowieka i natychmiastowym zapisem opóźnienia.
+- **Zmienione pliki:** `public/frames/mock-wedding-{4x6,2x6}.png`, `src/stores/settings.ts`, `src/components/OperatorDrawer.vue`, `src-tauri/src/{lib,remote}.rs`, `history.md`.
+- **Weryfikacja:** `pnpm exec vue-tsc --noEmit`, `pnpm test` (`14/14`), `pnpm run build`, `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14`).
+- **Następny krok:** Akceptacja Mateusza -> `PR Reviewer` -> commit/push i budowa finalnego instalatora `.msi`.
+
+### Wpis #19 — 2026-12-19 20:56 — Poziome `15×10` (`1844×1240`), czysty QR, klikalny ekran 32", ramki Mock PNG i sterowanie AF
+- **Co zrobiono:** Zmieniono `portrait_4x6` w `compositor.ts` na poziom `1844×1240 px` (i `PC` w `printer.rs` `CUT=0`) usuwając pionowe przycinanie twarzy z poziomej matrycy Canona; naprawiono kod QR (`QRCode.toDataURL` + `<img>` z marginesem); przywrócono pełną klikalność i powiększono napisy pod ekran 32" (2 m) w `StartView`, `SessionView` i `PrintView`; wygenerowano dwie 300-DPI ramki weselne PNG z przezroczystymi oknami (`public/frames/mock-wedding-{4x6,2x6}.png`) z przyciskami `Mock` w `OperatorDrawer.vue`; dodano `camera_autofocus` (`LiveView_Focus`) i opcję `useAutofocus` (`Capture` vs `CaptureNoAf`).
+- **Zmienione/utworzone pliki:** `src-tauri/src/{camera,lib,printer}.rs`, `src/domain/{compositor,compositor.test}.ts`, `src/services/camera.ts`, `src/stores/{settings,session}.ts`, `src/views/{StartView,SessionView,PrintView}.vue`, `src/components/OperatorDrawer.vue`, `public/frames/mock-wedding-{4x6,2x6}.png`, `history.md`.
+- **Weryfikacja:** `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm test` (`14/14`), `pnpm run build` (`894 ms`), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14`).
+- **Następny krok:** Live test na `pnpm tauri dev` (wszystkie punkty), następnie commit/push i finalny `.msi`.
+
+### Wpis #18 — 2026-12-19 20:44 — Naprawa gilotyny DS-RX1 (`TFSM+0x78`), poprawki UI `OperatorDrawer` i `README.md`
+- **Co zrobiono:** Wykryto w `DSRX1RN.DLL` i `CSJCYLM.DLL`, dlaczego `XpsDocumentWriter` nie uruchamiał gilotyny (Unidrv nie aktualizował `TFSM+0x78` w prywatnym `OEMDEV`), przepisano `print_direct_to_queue` w `src-tauri/src/printer.rs` na natywne Win32 `CreateDCW` + `PTConvertPrintTicketToDevMode` + `TFSM+0x78 = 1/0` (potwierdzono w `.prn` bit `0x10` i dokładny raster `1240×1844`), naprawiono panic Tauri przez newtype `PrinterQueueState`/`ArchiveEventState` w `lib.rs`, przeprojektowano `OperatorDrawer.vue` (szerokość `640px`, brak poziomego scrolla, format `Pełne zdjęcie 10×15` / `Dwa paski 5×15` i start sesji na górze, stabilne przyciski `Wgraj PNG` pod WebView2, stały przycisk `Wyjdź z aplikacji` w stopce) oraz spisano `README.md`.
+- **Zmienione pliki:** `src-tauri/src/{printer,lib}.rs`, `src/components/OperatorDrawer.vue`, `README.md`, `docs/STATUS.md`, `history.md`.
+- **Weryfikacja:** `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm test` (`14/14`), `pnpm run build` (`1.26 s`), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14`).
+- **Następny krok:** Za zgodą Mateusza uruchomić `pnpm tauri dev`, potwierdzić fizyczne cięcie gilotyną na 1 kartce i wyklikać nowy `OperatorDrawer`, potem commit i finalny `.msi`.
 
 ### Wpis #17 — 2026-12-19 20:24 — Dokończenie frontendu ADR-0004: tryb bez dotyku gości, lustrzane Live View, QR, ramki PNG i Centrum Powiadomień
 - **Co zrobiono:** Podpięto pełne sterowanie pilota operatora i nakładanie ramek PNG w `src/stores/session.ts`; zaktualizowano HTML pilota w `src-tauri/src/remote.rs` (pole liczbowe ms bez suwaka + lista aktywnych powiadomień z przyciskiem `✓ Wykonane` i archiwum na dole); przepisano `App.vue`, `StartView.vue`, `SessionView.vue`, `PrintView.vue` (tryb wyłącznie operatorski bez przycisków gości i żargonu, lustrzane `scale-x-[-1]` tylko w Live View, spokojna plansza przerwy, globalny gest 3 s z pierścieniem postępu) oraz `OperatorDrawer.vue` (QR SVG offline, pole liczbowe ms bez suwaka i bez przycisku Zapisz, toast auto-zapisu, próbne zdjęcie+wydruk, archiwum `C:\Zapisy z fotobudki`, ramki PNG `1240×1844`, `CanonAutoPowerOffGuide`, centrum powiadomień, autostart i wyjście do pulpitu).

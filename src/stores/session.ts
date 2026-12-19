@@ -306,7 +306,7 @@ export const useSessionStore = defineStore('session', () => {
       return { ok: false, message: 'Sesja została anulowana' }
     }
 
-    const captureRes = await triggerCameraCapture()
+    const captureRes = await triggerCameraCapture(settings.useAutofocus)
     if (token !== runToken) {
       return { ok: false, message: 'Sesja została anulowana' }
     }

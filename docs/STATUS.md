@@ -20,5 +20,10 @@
 - [x] **Sobota 19.12 (20:24):** Cały kod `ADR-0004` (backend Rust + frontend Vue + pilot QR+token + archiwum `C:\Zapisy z fotobudki` + ramki PNG + centrum powiadomień) ukończony i zweryfikowany.
 
 ## Bieżący status techniczny
-- **Działa:** Kompletny system `ADR-0004` gotowy do fizycznego testu E2E na żywym sprzęcie: ZERO-GUI bezpośredni druk `DS-RX1` (`PrintTicket` `CUT_STANDARD` / `CUT_2INCH`), Canon EOS 1300D (`127.0.0.1:5513`, `CaptureNoAf` 550 ms, 17,9 MP, `scale-x-[-1]` Live View), archiwum `C:\Zapisy z fotobudki\<YYYY-MM-DD Nazwa>\RAW` & `Wydruki`, customowe ramki PNG `1240×1844`, pilot operatora QR+token bez suwaka ze stoperem/test-shotem/centrum powiadomień z ptaszkiem „Wykonane”, oraz tryb bez dotyku gości z globalnym przyciskiem operatora (3 s).
-- **Następny konkretny krok:** Po zgodzie Mateusza (uprzedzenie przed ruchem sprzętu!) 1 fizyczny test druku `2×6` bezpośrednio przez `DS-RX1` (sprawdzenie osi noża `CUT_2INCH` i kolorów) + start aplikacji na żywo (`pnpm tauri dev`), a `.msi` na koniec.
+- **Działa:** Pełny zestaw MVP gotowy do finałowej ścieżki testowej i kompilacji `.msi`:
+  - Druk bezpośredni ZERO-GUI `DS-RX1` (`CreateDCW` + `PTConvertPrintTicketToDevMode` + `TFSM+0x78`): pełne poziome `15×10 cm` (`PC`, `1844×1240`, bez cięcia, bez ucinania twarzy) oraz `2× 5×15 cm` (`PR_4x6`, `1240×1844`, gilotyna `TFSM+0x78=1`).
+  - Aparat Canon EOS 1300D (`127.0.0.1:5513`): domyślny autofokus (`useAutofocus = true`, opcja wyłączenia dla MF + `Ustaw ostrość (AF)`), cichy start w trayu, lustrzane Live View (`scale-x-[-1]`), recenzja bez lustra, archiwum `C:\Zapisy z fotobudki\<YYYY-MM-DD Nazwa>\RAW` & `Wydruki`.
+  - Klikalny główny ekran 32" (duże napisy pod 2 m), naprawiony Panel Operatora (`660 px`, pełny QR `toDataURL`, stałe `Wyjdź z aplikacji` w stopce), 2 botaniczne ramki weselne Mock PNG 300 DPI (`public/frames/mock-wedding-{4x6,2x6}.png`) + upload `Wgraj PNG`.
+  - Pilot na telefon (`axum :3000`): 1-przyciskowa kalibracja (`Start kalibracji (Stoper + Strzał)` → `STOP` odejmuje `200 ms`), pełne PWA (Safari iOS + Android PNG ikony, `display: "fullscreen"`, `100dvh` pod Brave, WebAuthn biometria na HTTPS, `AbortController` 3 s + offline SW, `overscroll-behavior-y: contain`) oraz monit **`Zatwierdzam`** z czytnikiem QR po wygaśnięciu tokena.
+  - Dokumentacja: `README.md` oraz 32 scenariusze + 15-krokowa ścieżka „Przeklikaj po kolei” w `docs/TEST_SCENARIOS.md`.
+- **Następny konkretny krok:** Przeklikać 15 kroków z `docs/TEST_SCENARIOS.md` na żywo i zbudować finalny instalator `.msi` (`offlineInstaller`).

@@ -39,11 +39,21 @@ export function stopCameraLiveView(): Promise<Result<void, BackendError>> {
   )
 }
 
-export function triggerCameraCapture(): Promise<Result<void, BackendError>> {
+export function triggerCameraCapture(
+  useAutofocus = false,
+): Promise<Result<void, BackendError>> {
   return invokeResult<void>(
     'camera_capture',
-    undefined,
+    { useAutofocus },
     'Nie udało się wyzwolić migawki aparatu',
+  )
+}
+
+export function triggerCameraAutofocus(): Promise<Result<void, BackendError>> {
+  return invokeResult<void>(
+    'camera_autofocus',
+    undefined,
+    'Nie udało się uruchomić autofokusu (sprawdź, czy obiektyw jest przełączony na AF)',
   )
 }
 

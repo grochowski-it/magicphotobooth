@@ -4,6 +4,9 @@ import { getLayoutSpec, type PrintLayout } from './types'
 /** Frozen DNP DS-RX1HS full-bleed 4x6 sheet geometry @ 300 DPI (Snapshot v8). */
 export const SHEET_WIDTH_PX = 1240
 export const SHEET_HEIGHT_PX = 1844
+/** Landscape 15x10 cm sheet matching Canon EOS 1300D horizontal 3:2 sensor without face cropping. */
+export const SHEET_LANDSCAPE_WIDTH_PX = 1844
+export const SHEET_LANDSCAPE_HEIGHT_PX = 1240
 export const SHEET_DPI = 300
 
 /** Protects outer overprint bleed (~20 px) and central guillotine cut tolerance. */
@@ -129,8 +132,8 @@ export function buildSheetPlan(
   if (layout === 'portrait_4x6') {
     return ok({
       layout,
-      width: SHEET_WIDTH_PX,
-      height: SHEET_HEIGHT_PX,
+      width: SHEET_LANDSCAPE_WIDTH_PX,
+      height: SHEET_LANDSCAPE_HEIGHT_PX,
       dpi: SHEET_DPI,
       backgroundColor: SHEET_PAPER_COLOR,
       safeMargin: SAFE_MARGIN_PX,
@@ -138,7 +141,12 @@ export function buildSheetPlan(
       slots: [
         {
           shotIndex: 0,
-          dest: { x: 0, y: 0, width: SHEET_WIDTH_PX, height: SHEET_HEIGHT_PX },
+          dest: {
+            x: 0,
+            y: 0,
+            width: SHEET_LANDSCAPE_WIDTH_PX,
+            height: SHEET_LANDSCAPE_HEIGHT_PX,
+          },
         },
       ],
       footers: [],

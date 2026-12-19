@@ -6,26 +6,28 @@ import {
   SAFE_MARGIN_PX,
   SHEET_DPI,
   SHEET_HEIGHT_PX,
+  SHEET_LANDSCAPE_HEIGHT_PX,
+  SHEET_LANDSCAPE_WIDTH_PX,
   SHEET_WIDTH_PX,
   STRIP_CUT_X_PX,
 } from './compositor'
 import { clampCopies, clampCountdownDelayMs } from './types'
 
 describe('compositor geometry (Snapshot v8: 1240 x 1844 px @ 300 DPI)', () => {
-  it('builds full-bleed portrait_4x6 plan for 1 shot without cut line', () => {
+  it('builds full-bleed landscape 15x10 (1844x1240) portrait_4x6 plan for 1 shot without cut line', () => {
     const res = buildSheetPlan('portrait_4x6', 1)
     expect(res.ok).toBe(true)
     if (!res.ok) return
 
     const plan = res.value
-    expect(plan.width).toBe(SHEET_WIDTH_PX)
-    expect(plan.height).toBe(SHEET_HEIGHT_PX)
+    expect(plan.width).toBe(SHEET_LANDSCAPE_WIDTH_PX)
+    expect(plan.height).toBe(SHEET_LANDSCAPE_HEIGHT_PX)
     expect(plan.dpi).toBe(SHEET_DPI)
     expect(plan.cutLineX).toBeNull()
     expect(plan.slots).toHaveLength(1)
     expect(plan.slots[0]).toEqual({
       shotIndex: 0,
-      dest: { x: 0, y: 0, width: 1240, height: 1844 },
+      dest: { x: 0, y: 0, width: 1844, height: 1240 },
     })
   })
 

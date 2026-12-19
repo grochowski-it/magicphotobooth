@@ -1,16 +1,22 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue'
+import { computed, shallowRef, useTemplateRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import QRCode from 'qrcode'
 import {
   BellIcon,
   CameraIcon,
   CheckIcon,
+  Columns2Icon,
+  FocusIcon,
   FolderArchiveIcon,
+  ImageIcon,
   ImagePlusIcon,
   LogOutIcon,
+  PlayIcon,
   PrinterIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
+  SparklesIcon,
   Trash2Icon,
   WifiIcon,
 } from '@lucide/vue'
@@ -34,15 +40,20 @@ import {
   type PrintLayout,
 } from '@/domain/types'
 import { resolveDiagnosticEntry } from '@/services/orchestrator'
+import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 
 const open = defineModel<boolean>('open', { required: true })
 
 const settingsStore = useSettingsStore()
+const sessionStore = useSessionStore()
+
 const {
+  selectedLayout,
   countdownDelayMs,
   eventName,
   autoPowerOffConfirmed,
+  useAutofocus,
   frame4x6DataUrl,
   frame2x6DataUrl,
   printerStatus,
@@ -59,11 +70,16 @@ const {
   isRunningTestShot,
   isRunningTestPrint,
   isRestartingCamera,
+  isFocusingCamera,
 } = storeToRefs(settingsStore)
 const {
+  setSelectedLayout,
   setCountdownDelayMs,
   adjustCountdownDelay,
   setAutoPowerOffConfirmed,
+  setUseAutofocus,
+  runCameraAutofocus,
+  loadMockFrameForLayout,
   setFrameForLayout,
   updateEventName,
   refreshHardwareStatus,
@@ -76,10 +92,19 @@ const {
   runStudioTestPrint,
 } = settingsStore
 
-const qrSvgHtml = shallowRef<string>('')
+const { state: sessionState } = storeToRefs(sessionStore)
+const { startSession, cancelSession } = sessionStore
+
+const frame4x6Input = useTemplateRef<HTMLInputElement>('frame4x6Input')
+const frame2x6Input = useTemplateRef<HTMLInputElement>('frame2x6Input')
+
+const qrDataUrl = shallowRef<string>('')
+const frameNotice = shallowRef<string | null>(null)
 const frameWarning = shallowRef<string | null>(null)
 const exitArmed = shallowRef(false)
 let exitTimer: number | null = null
+
+const isSessionIdle = computed(() => sessionState.value.kind === 'idle')
 
 const activeNotifications = computed(() =>
   diagnosticLogs.value.filter((entry) => !entry.resolved),
@@ -102,27 +127,26 @@ const eventNameInput = computed<string>({
   },
 })
 
-async function renderQrSvg(url: string | undefined): Promise<void> {
+async function renderQrImage(url: string | undefined): Promise<void> {
   if (!url) {
-    qrSvgHtml.value = ''
+    qrDataUrl.value = ''
     return
   }
   try {
-    qrSvgHtml.value = await QRCode.toString(url, {
-      type: 'svg',
-      margin: 1,
-      width: 152,
+    qrDataUrl.value = await QRCode.toDataURL(url, {
+      margin: 2,
+      width: 280,
       color: { dark: '#0E1729', light: '#F7F5EF' },
     })
   } catch {
-    qrSvgHtml.value = ''
+    qrDataUrl.value = ''
   }
 }
 
 watch(
   () => remoteInfo.value?.operatorUrl,
   (url) => {
-    void renderQrSvg(url)
+    void renderQrImage(url)
   },
   { immediate: true },
 )
@@ -130,18 +154,53 @@ watch(
 watch(open, (isOpen) => {
   if (isOpen) {
     frameWarning.value = null
+    frameNotice.value = null
     exitArmed.value = false
     void refreshHardwareStatus()
     void refreshDiagnostics()
-    void renderQrSvg(remoteInfo.value?.operatorUrl)
+    void renderQrImage(remoteInfo.value?.operatorUrl)
   }
 })
+
+function handleSelectLayout(layout: PrintLayout): void {
+  setSelectedLayout(layout)
+}
+
+async function handleStartSessionFromPanel(): Promise<void> {
+  open.value = false
+  await startSession(selectedLayout.value)
+}
+
+function handleCancelSessionFromPanel(): void {
+  cancelSession()
+}
+
+function openFramePicker(layout: PrintLayout): void {
+  const input = layout === 'portrait_4x6' ? frame4x6Input.value : frame2x6Input.value
+  input?.click()
+}
+
+async function handleLoadMockFrame(layout: PrintLayout): Promise<void> {
+  frameWarning.value = null
+  frameNotice.value = null
+  const ok = await loadMockFrameForLayout(layout)
+  if (ok) {
+    frameNotice.value =
+      layout === 'portrait_4x6'
+        ? 'Załadowano ramkę testową (Mock) 15×10 cm (1844×1240 px @ 300 DPI).'
+        : 'Załadowano ramkę testową (Mock) 2× 5×15 cm (1240×1844 px @ 300 DPI).'
+  }
+}
 
 function handleFrameFileChange(layout: PrintLayout, event: Event): void {
   const input = event.target as HTMLInputElement | null
   const file = input?.files?.[0]
   if (!file) return
   frameWarning.value = null
+  frameNotice.value = null
+
+  const expectedW = layout === 'portrait_4x6' ? 1844 : 1240
+  const expectedH = layout === 'portrait_4x6' ? 1240 : 1844
 
   const reader = new FileReader()
   reader.onload = () => {
@@ -150,10 +209,15 @@ function handleFrameFileChange(layout: PrintLayout, event: Event): void {
 
     const probe = new Image()
     probe.onload = () => {
-      if (probe.naturalWidth !== 1240 || probe.naturalHeight !== 1844) {
-        frameWarning.value = `Wgrana ramka ma wymiary ${probe.naturalWidth}×${probe.naturalHeight} px (zalecane 1240×1844 px @ 300 DPI — sprawdź docs/design/FRAME_GUIDELINE.md).`
+      if (probe.naturalWidth !== expectedW || probe.naturalHeight !== expectedH) {
+        frameWarning.value = `Wgrana ramka ma wymiary ${probe.naturalWidth}×${probe.naturalHeight} px (zalecane ${expectedW}×${expectedH} px @ 300 DPI).`
+      } else {
+        frameNotice.value = `Ramka „${file.name}” (${probe.naturalWidth}×${probe.naturalHeight} px) aktywna.`
       }
       setFrameForLayout(layout, dataUrl)
+    }
+    probe.onerror = () => {
+      frameWarning.value = 'Nie udało się odczytać wybranego pliku PNG.'
     }
     probe.src = dataUrl
   }
@@ -185,11 +249,11 @@ async function handleExitToDesktop(): Promise<void> {
   <Sheet v-model:open="open">
     <SheetContent
       side="right"
-      class="flex w-full flex-col justify-between border-l border-border bg-card p-6 sm:max-w-[600px]"
+      class="flex h-full w-[min(94vw,660px)] flex-col justify-between border-l border-border bg-card p-6 data-[side=right]:w-[min(94vw,660px)] data-[side=right]:sm:max-w-[660px]"
     >
-      <div class="flex flex-col gap-5 overflow-y-auto pr-1">
+      <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto pr-2">
         <SheetHeader class="p-0">
-          <div class="flex items-center justify-between gap-3 pr-8">
+          <div class="flex flex-wrap items-center justify-between gap-2 pr-8">
             <SheetTitle class="text-2xl font-medium tracking-[-0.02em] text-display-gold">
               Panel operatora
             </SheetTitle>
@@ -199,20 +263,219 @@ async function handleExitToDesktop(): Promise<void> {
             </Badge>
           </div>
           <SheetDescription class="text-xs text-muted-foreground">
-            Wszystkie zmiany zapisują się automatycznie · tryb ZERO-GUI
+            Wszystkie zmiany zapisują się automatycznie · tryb ZERO-GUI · skrót Ctrl+Shift+O
           </SheetDescription>
         </SheetHeader>
 
-        <p v-if="lastSettingsError" class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs text-destructive">
+        <p
+          v-if="lastSettingsError"
+          class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs text-destructive"
+        >
           {{ lastSettingsError }}
         </p>
 
         <Separator />
 
-        <!-- 1. Pilot operatora (QR + token offline) -->
-        <section class="flex items-center justify-between gap-4 rounded-xl border border-border bg-surface-deep p-4">
-          <div class="flex flex-col gap-2">
-            <div class="flex items-center gap-2">
+        <!-- 1. Format wydruku (15x10 poziom / 2x 5x15 paski) + szybki start sesji -->
+        <section class="flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-base font-medium text-foreground">Format wydruku i sesja</span>
+            <span class="text-xs text-text-meta">
+              {{ selectedLayout === 'portrait_4x6' ? 'Poziom 15×10 (bez cięcia)' : 'Pion 2× 5×15 (gilotyna)' }}
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              :class="[
+                'flex cursor-pointer flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition',
+                selectedLayout === 'portrait_4x6'
+                  ? 'border-primary bg-primary/15 text-foreground shadow-sm'
+                  : 'border-border bg-surface-deep text-muted-foreground hover:border-primary/40 hover:text-foreground',
+              ]"
+              @click="handleSelectLayout('portrait_4x6')"
+            >
+              <div class="flex items-center gap-2 text-sm font-semibold">
+                <ImageIcon class="size-4 text-primary" />
+                <span>Pełne zdjęcie 15×10</span>
+              </div>
+              <span class="text-xs opacity-80">1 kadr · poziom 1844×1240</span>
+            </button>
+
+            <button
+              type="button"
+              :class="[
+                'flex cursor-pointer flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition',
+                selectedLayout === 'strips_2x6'
+                  ? 'border-primary bg-primary/15 text-foreground shadow-sm'
+                  : 'border-border bg-surface-deep text-muted-foreground hover:border-primary/40 hover:text-foreground',
+              ]"
+              @click="handleSelectLayout('strips_2x6')"
+            >
+              <div class="flex items-center gap-2 text-sm font-semibold">
+                <Columns2Icon class="size-4 text-primary" />
+                <span>Dwa paski 5×15</span>
+              </div>
+              <span class="text-xs opacity-80">3 kadry · pion 1240×1844 · cięcie</span>
+            </button>
+          </div>
+
+          <div class="flex flex-wrap gap-2">
+            <Button
+              v-if="isSessionIdle"
+              class="h-11 flex-1"
+              @click="handleStartSessionFromPanel"
+            >
+              <PlayIcon data-icon="inline-start" />
+              Rozpocznij sesję ({{ selectedLayout === 'portrait_4x6' ? '15×10' : '2× 5×15' }})
+            </Button>
+            <Button
+              v-else
+              variant="secondary"
+              class="h-11 flex-1"
+              @click="handleCancelSessionFromPanel"
+            >
+              <RotateCcwIcon data-icon="inline-start" />
+              Przerwij bieżącą sesję i wróć do startu
+            </Button>
+          </div>
+        </section>
+
+        <Separator />
+
+        <!-- 2. Customowe ramki weselne PNG + przycisk Mock -->
+        <section class="flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-base font-medium text-foreground">Ramki weselne PNG</span>
+            <span class="text-xs text-text-meta">300 DPI · przezroczyste okna</span>
+          </div>
+
+          <p v-if="frameWarning" class="rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-xs text-primary">
+            {{ frameWarning }}
+          </p>
+          <p v-else-if="frameNotice" class="rounded-lg border border-status-ok/40 bg-status-ok/10 px-3 py-2 text-xs text-status-ok">
+            {{ frameNotice }}
+          </p>
+
+          <input
+            ref="frame4x6Input"
+            type="file"
+            accept="image/png"
+            class="hidden"
+            @change="(e) => handleFrameFileChange('portrait_4x6', e)"
+          />
+          <input
+            ref="frame2x6Input"
+            type="file"
+            accept="image/png"
+            class="hidden"
+            @change="(e) => handleFrameFileChange('strips_2x6', e)"
+          />
+
+          <div class="grid grid-cols-2 gap-3">
+            <div class="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3">
+              <div class="flex items-center justify-between gap-1">
+                <span class="truncate text-xs font-medium text-foreground">Zdjęcie 15×10 (1844×1240)</span>
+                <Badge :variant="frame4x6DataUrl ? 'success' : 'secondary'" class="shrink-0 text-[10px]">
+                  {{ frame4x6DataUrl ? 'Wgrana' : 'Brak' }}
+                </Badge>
+              </div>
+              <img
+                v-if="frame4x6DataUrl"
+                :src="frame4x6DataUrl"
+                alt="Ramka 15x10"
+                class="h-24 w-full rounded border border-border bg-card object-contain"
+              />
+              <div class="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  class="h-9 flex-1 px-2 text-xs"
+                  @click="openFramePicker('portrait_4x6')"
+                >
+                  <ImagePlusIcon data-icon="inline-start" />
+                  Wgraj PNG
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="h-9 px-2.5 text-xs"
+                  @click="handleLoadMockFrame('portrait_4x6')"
+                >
+                  <SparklesIcon data-icon="inline-start" />
+                  Mock
+                </Button>
+                <Button
+                  v-if="frame4x6DataUrl"
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Usuń ramkę 15×10"
+                  @click="setFrameForLayout('portrait_4x6', null)"
+                >
+                  <Trash2Icon class="size-4" />
+                </Button>
+              </div>
+            </div>
+
+            <div class="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3">
+              <div class="flex items-center justify-between gap-1">
+                <span class="truncate text-xs font-medium text-foreground">2 paski 5×15 (1240×1844)</span>
+                <Badge :variant="frame2x6DataUrl ? 'success' : 'secondary'" class="shrink-0 text-[10px]">
+                  {{ frame2x6DataUrl ? 'Wgrana' : 'Brak' }}
+                </Badge>
+              </div>
+              <img
+                v-if="frame2x6DataUrl"
+                :src="frame2x6DataUrl"
+                alt="Ramka 5x15"
+                class="h-24 w-full rounded border border-border bg-card object-contain"
+              />
+              <div class="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  class="h-9 flex-1 px-2 text-xs"
+                  @click="openFramePicker('strips_2x6')"
+                >
+                  <ImagePlusIcon data-icon="inline-start" />
+                  Wgraj PNG
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  class="h-9 px-2.5 text-xs"
+                  @click="handleLoadMockFrame('strips_2x6')"
+                >
+                  <SparklesIcon data-icon="inline-start" />
+                  Mock
+                </Button>
+                <Button
+                  v-if="frame2x6DataUrl"
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Usuń ramkę 5×15"
+                  @click="setFrameForLayout('strips_2x6', null)"
+                >
+                  <Trash2Icon class="size-4" />
+                </Button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <Separator />
+
+        <!-- 3. Pilot operatora (QR dataURL bez ucinania + token offline) -->
+        <section class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-surface-deep p-4 sm:flex-nowrap">
+          <div class="flex min-w-0 flex-1 flex-col gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <span class="text-base font-medium text-foreground">Pilot na telefon</span>
               <Badge :variant="remoteInfo?.active && remoteInfo?.lanAvailable ? 'success' : 'destructive'">
                 <WifiIcon data-icon="inline-start" />
@@ -226,7 +489,7 @@ async function handleExitToDesktop(): Promise<void> {
             <p class="text-xs leading-relaxed text-muted-foreground">
               Zeskanuj kod QR aparatem telefonu. Dostęp zabezpieczony tokenem (wyłącznie dla operatora).
             </p>
-            <span class="text-xs text-text-meta tabular-nums">
+            <span class="truncate text-xs text-text-meta tabular-nums">
               {{ remoteInfo?.url ?? 'http://127.0.0.1:3000' }}
             </span>
             <Button variant="secondary" size="sm" class="self-start" @click="regeneratePilotQr">
@@ -236,13 +499,18 @@ async function handleExitToDesktop(): Promise<void> {
           </div>
 
           <div
-            v-if="qrSvgHtml"
-            class="size-[152px] shrink-0 overflow-hidden rounded-xl border border-primary/35 bg-[#F7F5EF] p-1.5"
-            v-html="qrSvgHtml"
-          />
+            v-if="qrDataUrl"
+            class="flex size-[156px] shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-[#F7F5EF] p-2"
+          >
+            <img
+              :src="qrDataUrl"
+              alt="Kod QR pilota operatora"
+              class="size-full object-contain"
+            />
+          </div>
         </section>
 
-        <!-- 2. Opóźnienie odliczania (BEZ SUWAKA — pole liczbowe + ±50 ms!) -->
+        <!-- 4. Opóźnienie odliczania (BEZ SUWAKA — pole liczbowe + ±50 ms!) -->
         <section class="flex flex-col gap-3">
           <div class="flex items-center justify-between">
             <span class="text-base font-medium text-foreground">Opóźnienie migawki (ms)</span>
@@ -254,7 +522,7 @@ async function handleExitToDesktop(): Promise<void> {
           <div class="grid grid-cols-[auto_1fr_auto] items-center gap-3">
             <Button
               variant="secondary"
-              class="h-12 px-5 tabular-nums"
+              class="h-11 px-4 tabular-nums"
               @click="adjustCountdownDelay(-COUNTDOWN_DELAY_STEP_MS)"
             >
               −50 ms
@@ -265,12 +533,12 @@ async function handleExitToDesktop(): Promise<void> {
               :min="MIN_COUNTDOWN_DELAY_MS"
               :max="MAX_COUNTDOWN_DELAY_MS"
               :step="COUNTDOWN_DELAY_STEP_MS"
-              class="h-12 bg-surface-deep text-center text-lg font-semibold text-display-gold tabular-nums"
+              class="h-11 bg-surface-deep text-center text-lg font-semibold text-display-gold tabular-nums"
               aria-label="Opóźnienie odliczania w milisekundach"
             />
             <Button
               variant="secondary"
-              class="h-12 px-5 tabular-nums"
+              class="h-11 px-4 tabular-nums"
               @click="adjustCountdownDelay(COUNTDOWN_DELAY_STEP_MS)"
             >
               +50 ms
@@ -284,10 +552,10 @@ async function handleExitToDesktop(): Promise<void> {
 
         <Separator />
 
-        <!-- 3. Próbne zdjęcie + próbny wydruk (Chmurka 5-1: ocena światła i tła) -->
+        <!-- 5. Test światła, ostrości AF i druku -->
         <section class="flex flex-col gap-3">
-          <div class="flex items-center justify-between">
-            <span class="text-base font-medium text-foreground">Test światła, kadru i druku</span>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-base font-medium text-foreground">Test światła, ostrości i druku</span>
             <div class="flex items-center gap-2">
               <Badge :variant="isCameraConnected ? 'success' : 'destructive'">
                 Aparat: {{ isCameraConnected ? 'OK' : 'Brak' }}
@@ -298,18 +566,41 @@ async function handleExitToDesktop(): Promise<void> {
             </div>
           </div>
 
+          <!-- Sterowanie autofokusem Canon -->
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-deep px-3.5 py-2.5">
+            <label class="flex cursor-pointer items-center gap-2.5 text-xs text-foreground">
+              <input
+                type="checkbox"
+                :checked="useAutofocus"
+                class="size-4 shrink-0 accent-[#D6BA73]"
+                @change="(e) => setUseAutofocus((e.target as HTMLInputElement).checked)"
+              />
+              <span>Autofokus (AF) przed każdym zdjęciem (domyślnie włączony; odznacz dla MF)</span>
+            </label>
+            <Button
+              variant="outline"
+              size="sm"
+              class="h-8 shrink-0 text-xs"
+              :disabled="isFocusingCamera"
+              @click="runCameraAutofocus"
+            >
+              <FocusIcon data-icon="inline-start" />
+              {{ isFocusingCamera ? 'Ostrzenie…' : 'Ustaw ostrość (AF)' }}
+            </Button>
+          </div>
+
           <div class="grid grid-cols-2 gap-3">
             <Button
-              class="h-12"
+              class="h-11 w-full px-3 text-xs sm:text-sm"
               :disabled="isRunningTestShot"
               @click="runStudioTestShot"
             >
               <CameraIcon data-icon="inline-start" />
-              {{ isRunningTestShot ? 'Robię zdjęcie…' : 'Zrób próbne zdjęcie' }}
+              {{ isRunningTestShot ? 'Robię zdjęcie…' : 'Próbne zdjęcie' }}
             </Button>
             <Button
               variant="secondary"
-              class="h-12"
+              class="h-11 w-full px-3 text-xs sm:text-sm"
               :disabled="isRunningTestPrint"
               @click="runStudioTestPrint"
             >
@@ -335,7 +626,7 @@ async function handleExitToDesktop(): Promise<void> {
 
         <Separator />
 
-        <!-- 4. Archiwum imprezy (Chmurka 5-2: C:\Zapisy z fotobudki\<data nazwa>\RAW & Wydruki) -->
+        <!-- 6. Archiwum imprezy (Chmurka 5-2) -->
         <section class="flex flex-col gap-3">
           <div class="flex items-center gap-2">
             <FolderArchiveIcon class="size-4 text-primary" />
@@ -344,91 +635,17 @@ async function handleExitToDesktop(): Promise<void> {
           <Input
             v-model="eventNameInput"
             placeholder="Opcjonalna nazwa imprezy (np. Wesele Ani i Tomka)"
-            class="h-12 bg-surface-deep text-sm"
+            class="h-11 bg-surface-deep text-sm"
             aria-label="Nazwa imprezy do folderu archiwum"
           />
-          <p class="text-xs text-text-meta tabular-nums">
+          <p class="break-all text-xs text-text-meta tabular-nums">
             Folder: {{ archivePaths?.eventDir ?? 'C:\\Zapisy z fotobudki\\<data>' }} (podfoldery RAW i Wydruki)
           </p>
         </section>
 
         <Separator />
 
-        <!-- 5. Customowe ramki weselne PNG (1240 x 1844 px) -->
-        <section class="flex flex-col gap-3">
-          <span class="text-base font-medium text-foreground">Ramki weselne PNG (1240×1844 px)</span>
-          <p v-if="frameWarning" class="text-xs text-primary">
-            {{ frameWarning }}
-          </p>
-
-          <div class="grid grid-cols-2 gap-3">
-            <div class="flex flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3">
-              <span class="text-xs font-medium text-foreground">Portret 10×15 cm</span>
-              <img
-                v-if="frame4x6DataUrl"
-                :src="frame4x6DataUrl"
-                alt="Ramka 10x15"
-                class="h-24 w-full rounded border border-border bg-card object-contain"
-              />
-              <div class="flex items-center gap-2">
-                <label class="inline-flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-primary/40 bg-card px-3 text-xs font-medium text-foreground hover:bg-secondary">
-                  <ImagePlusIcon class="size-3.5" />
-                  <span>{{ frame4x6DataUrl ? 'Zmień PNG' : 'Wgraj PNG' }}</span>
-                  <input
-                    type="file"
-                    accept="image/png"
-                    class="hidden"
-                    @change="(e) => handleFrameFileChange('portrait_4x6', e)"
-                  />
-                </label>
-                <Button
-                  v-if="frame4x6DataUrl"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Usuń ramkę 10×15"
-                  @click="setFrameForLayout('portrait_4x6', null)"
-                >
-                  <Trash2Icon class="size-4" />
-                </Button>
-              </div>
-            </div>
-
-            <div class="flex flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3">
-              <span class="text-xs font-medium text-foreground">Dwa paski 5×15 cm</span>
-              <img
-                v-if="frame2x6DataUrl"
-                :src="frame2x6DataUrl"
-                alt="Ramka 5x15"
-                class="h-24 w-full rounded border border-border bg-card object-contain"
-              />
-              <div class="flex items-center gap-2">
-                <label class="inline-flex h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-primary/40 bg-card px-3 text-xs font-medium text-foreground hover:bg-secondary">
-                  <ImagePlusIcon class="size-3.5" />
-                  <span>{{ frame2x6DataUrl ? 'Zmień PNG' : 'Wgraj PNG' }}</span>
-                  <input
-                    type="file"
-                    accept="image/png"
-                    class="hidden"
-                    @change="(e) => handleFrameFileChange('strips_2x6', e)"
-                  />
-                </label>
-                <Button
-                  v-if="frame2x6DataUrl"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Usuń ramkę 5×15"
-                  @click="setFrameForLayout('strips_2x6', null)"
-                >
-                  <Trash2Icon class="size-4" />
-                </Button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <Separator />
-
-        <!-- 6. Instrukcja Canon Auto Power Off + miękki restart -->
+        <!-- 7. Instrukcja Canon Auto Power Off + miękki restart + Autostart -->
         <section class="flex flex-col gap-3">
           <CanonAutoPowerOffGuide />
 
@@ -436,10 +653,20 @@ async function handleExitToDesktop(): Promise<void> {
             <input
               type="checkbox"
               :checked="autoPowerOffConfirmed"
-              class="size-4 accent-[#D6BA73]"
+              class="size-4 shrink-0 accent-[#D6BA73]"
               @change="(e) => setAutoPowerOffConfirmed((e.target as HTMLInputElement).checked)"
             />
             <span>Potwierdzam: wyłączyłem Auto Power Off w aparacie Canon</span>
+          </label>
+
+          <label class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-surface-deep px-4 py-3 text-sm text-foreground">
+            <span>Uruchamiaj MagicPhotobooth przy starcie Windowsa</span>
+            <input
+              type="checkbox"
+              :checked="autostartEnabled"
+              class="size-4 shrink-0 accent-[#D6BA73]"
+              @change="(e) => toggleAutostart((e.target as HTMLInputElement).checked)"
+            />
           </label>
 
           <Button
@@ -455,8 +682,8 @@ async function handleExitToDesktop(): Promise<void> {
 
         <Separator />
 
-        <!-- 7. Centrum Powiadomień i Historii Błędów (Chmurka 5-3: ptaszek -> spada do archiwum) -->
-        <section class="flex flex-col gap-3">
+        <!-- 8. Centrum Powiadomień i Historii Błędów -->
+        <section class="flex flex-col gap-3 pb-2">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
               <BellIcon class="size-4 text-primary" />
@@ -507,34 +734,20 @@ async function handleExitToDesktop(): Promise<void> {
             </div>
           </div>
         </section>
-
-        <Separator />
-
-        <!-- 8. System: Autostart Windows + awaryjne wyjście do pulpitu -->
-        <section class="flex flex-col gap-3">
-          <label class="flex cursor-pointer items-center justify-between rounded-xl border border-border bg-surface-deep px-4 py-3 text-sm text-foreground">
-            <span>Uruchamiaj MagicPhotobooth przy starcie Windowsa</span>
-            <input
-              type="checkbox"
-              :checked="autostartEnabled"
-              class="size-4 accent-[#D6BA73]"
-              @change="(e) => toggleAutostart((e.target as HTMLInputElement).checked)"
-            />
-          </label>
-
-          <Button
-            variant="destructive"
-            class="h-11"
-            @click="handleExitToDesktop"
-          >
-            <LogOutIcon data-icon="inline-start" />
-            {{ exitArmed ? 'Kliknij ponownie, aby zamknąć aplikację' : 'Wyjdź do pulpitu Windowsa' }}
-          </Button>
-        </section>
       </div>
 
-      <SheetFooter class="flex flex-row items-center justify-end border-t border-border p-0 pt-4">
-        <Button variant="secondary" class="h-12 px-8" @click="open = false">
+      <!-- Stała stopka: Wyjście z aplikacji zawsze widoczne bez przewijania -->
+      <SheetFooter class="flex flex-row items-center justify-between gap-3 border-t border-border p-0 pt-4">
+        <Button
+          variant="destructive"
+          class="h-11 px-4 text-xs sm:text-sm"
+          @click="handleExitToDesktop"
+        >
+          <LogOutIcon data-icon="inline-start" />
+          {{ exitArmed ? 'Potwierdź wyjście z apki' : 'Wyjdź z aplikacji' }}
+        </Button>
+
+        <Button variant="secondary" class="h-11 px-6" @click="open = false">
           Zamknij panel
         </Button>
       </SheetFooter>

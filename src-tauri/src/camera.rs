@@ -95,10 +95,24 @@ impl CameraClient {
         Ok(())
     }
 
-    /// Triggers shutter capture without blocking on autofocus (`/?CMD=CaptureNoAf`),
-    /// avoiding silent AF hangs in dim wedding halls (Canon EOS 1300D measured ~550 ms).
-    pub async fn capture(&self) -> Result<(), CommandError> {
-        let _ = self.get_text("/?CMD=CaptureNoAf", CAPTURE_TIMEOUT).await?;
+    /// Triggers shutter capture with optional native camera autofocus (`/?CMD=Capture` vs `CaptureNoAf`).
+    /// Default (`false`) avoids silent AF hangs in dim wedding halls (Canon EOS 1300D ~550 ms);
+    /// setting `true` requires the physical Canon lens switch to be set to `AF`.
+    pub async fn capture_with_af(&self, use_autofocus: bool) -> Result<(), CommandError> {
+        let cmd = if use_autofocus {
+            "/?CMD=Capture"
+        } else {
+            "/?CMD=CaptureNoAf"
+        };
+        let _ = self.get_text(cmd, CAPTURE_TIMEOUT).await?;
+        Ok(())
+    }
+
+    /// Triggers native Live View autofocus (`/?CMD=LiveView_Focus`) when lens switch is on `AF`.
+    pub async fn autofocus(&self) -> Result<(), CommandError> {
+        let _ = self
+            .get_text("/?CMD=LiveView_Focus", COMMAND_TIMEOUT)
+            .await?;
         Ok(())
     }
 
@@ -302,7 +316,7 @@ mod tests {
         assert_eq!(lv, MINIMAL_JPEG);
 
         client.stop_live_view().await.expect("stop_live_view ok");
-        client.capture().await.expect("capture ok");
+        client.capture_with_af(false).await.expect("capture ok");
 
         let last = client.last_captured().await.expect("last_captured ok");
         assert_eq!(last, "DSC_0042.JPG");

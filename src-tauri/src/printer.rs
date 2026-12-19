@@ -163,8 +163,16 @@ pub async fn inspect_direct_printer(
              $obj | ConvertTo-Json -Compress"
         );
 
+        let encoded = encode_ps_utf16le_base64(&script);
         let mut cmd = Command::new("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script]);
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-EncodedCommand",
+            &encoded,
+        ]);
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
@@ -257,16 +265,22 @@ pub async fn print_direct_to_queue(
             })?;
         }
 
-        let cutter_option = match layout {
-            PrintLayout::Portrait4x6 => "CUT_STANDARD",
-            PrintLayout::Strips2x6 => "CUT_2INCH",
+        let (media_size, cutter_option, cutter_flag) = match layout {
+            // 15x10 cm landscape (1844x1240 @ 300 DPI) -> matches Canon 3:2 horizontal sensor without cropping faces
+            PrintLayout::Portrait4x6 => ("PC", "CUT_STANDARD", 0u8),
+            // 2x 5x15 cm dual strips (1240x1844 @ 300 DPI) -> guillotine 2-inch cut enabled via TFSM+0x78=1
+            PrintLayout::Strips2x6 => ("PR_4x6", "CUT_2INCH", 1u8),
         };
         let safe_queue = sanitize_ps_single_quoted(&queue_name);
         let safe_path = sanitize_ps_single_quoted(&temp_jpg.to_string_lossy());
 
+        // Native Win32 GDI print with PTConvertPrintTicketToDevMode + DNP TFSM OEMDEV cutter flag
+        // (offset +0x78 inside the 0x7C-byte 'TFSM' OEMDEV struct). Setting TFSM+0x78=1 instructs
+        // DSRX1RN.DLL to set bit 4 (0x10) of the 12-byte job header so CSJCYLM.DLL sends
+        // `ESC P CNTRL CUTTER 00000120` (2-inch guillotine cut) on DS-RX1 with zero GUI.
         let script = format!(
             "$ErrorActionPreference='Stop'; \
-             Add-Type -AssemblyName System.Printing, ReachFramework, PresentationCore, WindowsBase; \
+             Add-Type -AssemblyName System.Printing, System.Drawing; \
              $srv = New-Object System.Printing.LocalPrintServer; \
              $q = $srv.GetPrintQueue('{safe_queue}'); \
              $q.Refresh(); \
@@ -278,30 +292,120 @@ pub async fn print_direct_to_queue(
              $oemMatch = [regex]::Match($capsXml, 'xmlns:ns0000=\"([^\"]+)\"'); \
              if (-not $oemMatch.Success) {{ throw 'Sterownik drukarki nie zwrócił przestrzeni nazw OEM (DS-RX1)'; }}; \
              $oemNs = $oemMatch.Groups[1].Value; \
-             $ticketXml = '<?xml version=\"1.0\" encoding=\"UTF-8\"?><psf:PrintTicket xmlns:psf=\"http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework\" xmlns:psk=\"http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords\" xmlns:ns0000=\"' + $oemNs + '\" version=\"1\"><psf:Feature name=\"psk:PageMediaSize\"><psf:Option name=\"ns0000:PR_4x6\" /></psf:Feature><psf:Feature name=\"psk:PageOrientation\"><psf:Option name=\"psk:Portrait\" /></psf:Feature><psf:Feature name=\"ns0000:DocumentPrintMargin\"><psf:Option name=\"ns0000:MarginOff\" /></psf:Feature><psf:Feature name=\"ns0000:DocumentCUTTERCONTROL\"><psf:Option name=\"ns0000:{cutter_option}\" /></psf:Feature></psf:PrintTicket>'; \
-             $ms = New-Object System.IO.MemoryStream (,[System.Text.Encoding]::UTF8.GetBytes($ticketXml)); \
-             $delta = New-Object System.Printing.PrintTicket $ms; \
-             $validated = $q.MergeAndValidatePrintTicket($q.DefaultPrintTicket, $delta).ValidatedPrintTicket; \
-             $caps = $q.GetPrintCapabilities($validated); \
-             $w = $caps.PageImageableArea.ExtentWidth; \
-             $h = $caps.PageImageableArea.ExtentHeight; \
-             $bmp = New-Object System.Windows.Media.Imaging.BitmapImage; \
-             $bmp.BeginInit(); \
-             $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad; \
-             $bmp.UriSource = New-Object System.Uri('{safe_path}'); \
-             $bmp.EndInit(); \
-             $bmp.Freeze(); \
-             for ($i = 1; $i -le {copies}; $i++) {{ \
-               $vis = New-Object System.Windows.Media.DrawingVisual; \
-               $dc = $vis.RenderOpen(); \
-               $dc.DrawImage($bmp, (New-Object System.Windows.Rect(0, 0, $w, $h))); \
-               $dc.Close(); \
-               $writer = [System.Printing.PrintQueue]::CreateXpsDocumentWriter($q); \
-               $writer.Write($vis, $validated); \
-             }}; \
+             $ticketXml = '<?xml version=\"1.0\" encoding=\"UTF-8\"?><psf:PrintTicket xmlns:psf=\"http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework\" xmlns:psk=\"http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords\" xmlns:ns0000=\"' + $oemNs + '\" version=\"1\"><psf:Feature name=\"psk:PageMediaSize\"><psf:Option name=\"ns0000:{media_size}\" /></psf:Feature><psf:Feature name=\"psk:PageOrientation\"><psf:Option name=\"psk:Portrait\" /></psf:Feature><psf:Feature name=\"ns0000:DocumentPrintMargin\"><psf:Option name=\"ns0000:MarginOff\" /></psf:Feature><psf:Feature name=\"ns0000:DocumentCUTTERCONTROL\"><psf:Option name=\"ns0000:{cutter_option}\" /></psf:Feature></psf:PrintTicket>'; \
+             $cs = @'\n\
+using System;\n\
+using System.Drawing;\n\
+using System.Drawing.Drawing2D;\n\
+using System.Runtime.InteropServices;\n\
+using System.Text;\n\
+public static class DnpDirectGdi {{\n\
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]\n\
+    struct DOCINFOW {{\n\
+        public int cbSize;\n\
+        public string lpszDocName;\n\
+        public string lpszOutput;\n\
+        public string lpszDatatype;\n\
+        public uint fwType;\n\
+    }}\n\
+    [DllImport(\"prntvpt.dll\", CharSet = CharSet.Unicode)]\n\
+    static extern int PTOpenProvider(string pszPrinterName, uint dwVersion, out IntPtr phProvider);\n\
+    [DllImport(\"prntvpt.dll\")]\n\
+    static extern int PTCloseProvider(IntPtr hProvider);\n\
+    [DllImport(\"prntvpt.dll\", CharSet = CharSet.Unicode)]\n\
+    static extern int PTConvertPrintTicketToDevMode(IntPtr hProvider, System.Runtime.InteropServices.ComTypes.IStream pPrintTicket, uint baseDevmodeType, uint scope, out uint pcbDevmode, out IntPtr ppDevmode, out string pbstrErrorMessage);\n\
+    [DllImport(\"prntvpt.dll\")]\n\
+    static extern int PTReleaseMemory(IntPtr pBuffer);\n\
+    [DllImport(\"ole32.dll\")]\n\
+    static extern int CreateStreamOnHGlobal(IntPtr hGlobal, bool fDeleteOnRelease, out System.Runtime.InteropServices.ComTypes.IStream ppstm);\n\
+    [DllImport(\"gdi32.dll\", CharSet = CharSet.Unicode)]\n\
+    static extern IntPtr CreateDCW(string pwszDriver, string pwszDevice, string pszPort, IntPtr pdm);\n\
+    [DllImport(\"gdi32.dll\")]\n\
+    static extern bool DeleteDC(IntPtr hdc);\n\
+    [DllImport(\"gdi32.dll\", CharSet = CharSet.Unicode)]\n\
+    static extern int StartDocW(IntPtr hdc, ref DOCINFOW lpdi);\n\
+    [DllImport(\"gdi32.dll\")]\n\
+    static extern int EndDoc(IntPtr hdc);\n\
+    [DllImport(\"gdi32.dll\")]\n\
+    static extern int StartPage(IntPtr hdc);\n\
+    [DllImport(\"gdi32.dll\")]\n\
+    static extern int EndPage(IntPtr hdc);\n\
+    [DllImport(\"gdi32.dll\")]\n\
+    static extern int GetDeviceCaps(IntPtr hdc, int nIndex);\n\
+    public static void PrintCopies(string printer, string xml, string imagePath, byte cutterFlag, int copies) {{\n\
+        IntPtr prov;\n\
+        int hr = PTOpenProvider(printer, 1, out prov);\n\
+        if (hr != 0) throw new Exception(\"PTOpenProvider failed: \" + hr);\n\
+        try {{\n\
+            byte[] xmlBytes = Encoding.UTF8.GetBytes(xml);\n\
+            IntPtr hMem = Marshal.AllocHGlobal(xmlBytes.Length);\n\
+            Marshal.Copy(xmlBytes, 0, hMem, xmlBytes.Length);\n\
+            System.Runtime.InteropServices.ComTypes.IStream stm;\n\
+            CreateStreamOnHGlobal(hMem, true, out stm);\n\
+            uint cb; IntPtr pDm; string err;\n\
+            hr = PTConvertPrintTicketToDevMode(prov, stm, 1, 2, out cb, out pDm, out err);\n\
+            if (hr != 0) throw new Exception(\"PTConvertPrintTicketToDevMode failed: \" + hr + \" \" + err);\n\
+            byte[] dm = new byte[cb];\n\
+            Marshal.Copy(pDm, dm, 0, (int)cb);\n\
+            PTReleaseMemory(pDm);\n\
+            int tfsmBase = -1;\n\
+            for (int i = 0; i <= dm.Length - 124; i++) {{\n\
+                if (dm[i] == 0x7C && dm[i+1] == 0x00 && dm[i+2] == 0x00 && dm[i+3] == 0x00 &&\n\
+                    dm[i+4] == 0x54 && dm[i+5] == 0x46 && dm[i+6] == 0x53 && dm[i+7] == 0x4D) {{\n\
+                    tfsmBase = i; break;\n\
+                }}\n\
+            }}\n\
+            if (tfsmBase >= 0) {{\n\
+                dm[tfsmBase + 0x78] = cutterFlag;\n\
+                dm[tfsmBase + 0x79] = 0;\n\
+                dm[tfsmBase + 0x7A] = 0;\n\
+                dm[tfsmBase + 0x7B] = 0;\n\
+            }}\n\
+            IntPtr pMod = Marshal.AllocHGlobal(dm.Length);\n\
+            try {{\n\
+                Marshal.Copy(dm, 0, pMod, dm.Length);\n\
+                using (Image img = Image.FromFile(imagePath)) {{\n\
+                    for (int c = 1; c <= copies; c++) {{\n\
+                        IntPtr hdc = CreateDCW(\"WINSPOOL\", printer, null, pMod);\n\
+                        if (hdc == IntPtr.Zero) throw new Exception(\"CreateDCW failed for \" + printer);\n\
+                        try {{\n\
+                            int w = GetDeviceCaps(hdc, 8);\n\
+                            int h = GetDeviceCaps(hdc, 10);\n\
+                            var di = new DOCINFOW {{ cbSize = Marshal.SizeOf(typeof(DOCINFOW)), lpszDocName = \"MagicPhotobooth_\" + c }};\n\
+                            if (StartDocW(hdc, ref di) <= 0) throw new Exception(\"StartDocW failed\");\n\
+                            try {{\n\
+                                if (StartPage(hdc) <= 0) throw new Exception(\"StartPage failed\");\n\
+                                using (Graphics g = Graphics.FromHdc(hdc)) {{\n\
+                                    g.PageUnit = GraphicsUnit.Pixel;\n\
+                                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;\n\
+                                    g.SmoothingMode = SmoothingMode.HighQuality;\n\
+                                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;\n\
+                                    g.DrawImage(img, new Rectangle(0, 0, w, h), new Rectangle(0, 0, img.Width, img.Height), GraphicsUnit.Pixel);\n\
+                                }}\n\
+                                EndPage(hdc);\n\
+                            }} finally {{\n\
+                                EndDoc(hdc);\n\
+                            }}\n\
+                        }} finally {{\n\
+                            DeleteDC(hdc);\n\
+                        }}\n\
+                    }}\n\
+                }}\n\
+            }} finally {{\n\
+                Marshal.FreeHGlobal(pMod);\n\
+            }}\n\
+        }} finally {{\n\
+            PTCloseProvider(prov);\n\
+        }}\n\
+    }}\n\
+}}\n\
+'@; \
+             Add-Type -TypeDefinition $cs -ReferencedAssemblies System.Drawing, System.Printing; \
+             [DnpDirectGdi]::PrintCopies('{safe_queue}', $ticketXml, '{safe_path}', {cutter_flag}, {copies}); \
              Write-Output 'DIRECT_PRINT_OK'"
         );
 
+        let encoded = encode_ps_utf16le_base64(&script);
         let mut cmd = Command::new("powershell.exe");
         cmd.args([
             "-STA",
@@ -309,8 +413,8 @@ pub async fn print_direct_to_queue(
             "-NonInteractive",
             "-WindowStyle",
             "Hidden",
-            "-Command",
-            &script,
+            "-EncodedCommand",
+            &encoded,
         ]);
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
@@ -349,6 +453,14 @@ pub async fn print_direct_to_queue(
 
 fn sanitize_ps_single_quoted(input: &str) -> String {
     input.replace('\'', "''")
+}
+
+fn encode_ps_utf16le_base64(script: &str) -> String {
+    let mut bytes = Vec::with_capacity(script.len() * 2);
+    for unit in script.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    STANDARD.encode(&bytes)
 }
 
 /// Checks whether both configured HFP folders exist on disk without blocking the async runtime.

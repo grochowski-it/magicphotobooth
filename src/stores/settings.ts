@@ -13,6 +13,7 @@ import {
   getLastCapturedFilename,
   minimizeCameraWindows,
   stopCameraLiveView,
+  triggerCameraAutofocus,
   triggerCameraCapture,
   type CameraStatus,
 } from '@/services/camera'
@@ -52,6 +53,7 @@ interface PersistedSettings {
   readonly selectedLayout?: PrintLayout
   readonly eventName?: string
   readonly autoPowerOffConfirmed?: boolean
+  readonly useAutofocus?: boolean
   readonly frame4x6DataUrl?: string | null
   readonly frame2x6DataUrl?: string | null
 }
@@ -73,6 +75,8 @@ function readPersistedSettings(): PersistedSettings {
       eventName: typeof rec.eventName === 'string' ? rec.eventName : undefined,
       autoPowerOffConfirmed:
         typeof rec.autoPowerOffConfirmed === 'boolean' ? rec.autoPowerOffConfirmed : undefined,
+      useAutofocus:
+        typeof rec.useAutofocus === 'boolean' ? rec.useAutofocus : undefined,
       frame4x6DataUrl:
         typeof rec.frame4x6DataUrl === 'string' ? rec.frame4x6DataUrl : null,
       frame2x6DataUrl:
@@ -123,6 +127,7 @@ export const useSettingsStore = defineStore('settings', () => {
   )
   const eventName = shallowRef<string>(initial.eventName ?? '')
   const autoPowerOffConfirmed = shallowRef<boolean>(initial.autoPowerOffConfirmed ?? false)
+  const useAutofocus = shallowRef<boolean>(initial.useAutofocus ?? true)
   const frame4x6DataUrl = shallowRef<string | null>(initial.frame4x6DataUrl ?? null)
   const frame2x6DataUrl = shallowRef<string | null>(initial.frame2x6DataUrl ?? null)
 
@@ -144,6 +149,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const isRunningTestShot = shallowRef<boolean>(false)
   const isRunningTestPrint = shallowRef<boolean>(false)
   const isRestartingCamera = shallowRef<boolean>(false)
+  const isFocusingCamera = shallowRef<boolean>(false)
 
   let autoSaveTimer: number | null = null
 
@@ -175,6 +181,7 @@ export const useSettingsStore = defineStore('settings', () => {
       selectedLayout: selectedLayout.value,
       eventName: eventName.value,
       autoPowerOffConfirmed: autoPowerOffConfirmed.value,
+      useAutofocus: useAutofocus.value,
       frame4x6DataUrl: frame4x6DataUrl.value,
       frame2x6DataUrl: frame2x6DataUrl.value,
     })
@@ -207,6 +214,58 @@ export const useSettingsStore = defineStore('settings', () => {
   function setSelectedLayout(layout: PrintLayout): void {
     selectedLayout.value = layout
     persist()
+  }
+
+  function setUseAutofocus(enabled: boolean): void {
+    useAutofocus.value = enabled
+    persist(true)
+  }
+
+  async function runCameraAutofocus(): Promise<boolean> {
+    if (isFocusingCamera.value) return false
+    isFocusingCamera.value = true
+    lastSettingsError.value = null
+    try {
+      const res = await triggerCameraAutofocus()
+      if (!res.ok) {
+        lastSettingsError.value = res.error.message
+        return false
+      }
+      flashAutoSaved('Ustawiono ostrość (AF)')
+      return true
+    } finally {
+      isFocusingCamera.value = false
+    }
+  }
+
+  async function loadMockFrameForLayout(layout: PrintLayout): Promise<boolean> {
+    const assetPath =
+      layout === 'portrait_4x6'
+        ? '/frames/mock-wedding-4x6.png'
+        : '/frames/mock-wedding-2x6.png'
+    try {
+      const response = await fetch(assetPath)
+      if (!response.ok) {
+        lastSettingsError.value = `Nie udało się załadować ramki mock (${response.status})`
+        return false
+      }
+      const blob = await response.blob()
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result)
+          else reject(new Error('Niepoprawny odczyt pliku PNG'))
+        }
+        reader.onerror = () => reject(new Error('Błąd odczytu ramki mock'))
+        reader.readAsDataURL(blob)
+      })
+      setFrameForLayout(layout, dataUrl)
+      return true
+    } catch (err) {
+      lastSettingsError.value =
+        err instanceof Error ? err.message : 'Nie udało się załadować ramki mock'
+      return false
+    }
   }
 
   function setAutoPowerOffConfirmed(confirmed: boolean): void {
@@ -364,7 +423,7 @@ export const useSettingsStore = defineStore('settings', () => {
       const prevName = rawPrev === '-' || rawPrev === '?' ? '' : rawPrev
 
       await stopCameraLiveView()
-      const capRes = await triggerCameraCapture()
+      const capRes = await triggerCameraCapture(useAutofocus.value)
       if (!capRes.ok) {
         lastSettingsError.value = capRes.error.message
         testShotInfo.value = 'Nie udało się wyzwolić migawki'
@@ -473,6 +532,7 @@ export const useSettingsStore = defineStore('settings', () => {
     selectedLayout,
     eventName,
     autoPowerOffConfirmed,
+    useAutofocus,
     frame4x6DataUrl,
     frame2x6DataUrl,
     cameraStatus,
@@ -492,6 +552,7 @@ export const useSettingsStore = defineStore('settings', () => {
     isRunningTestShot,
     isRunningTestPrint,
     isRestartingCamera,
+    isFocusingCamera,
     activeLayoutSpec,
     isCameraConnected,
     isPrinterReady,
@@ -505,6 +566,9 @@ export const useSettingsStore = defineStore('settings', () => {
     decrementCopies,
     setSelectedLayout,
     setAutoPowerOffConfirmed,
+    setUseAutofocus,
+    runCameraAutofocus,
+    loadMockFrameForLayout,
     setFrameForLayout,
     getFrameForLayout,
     updateEventName,

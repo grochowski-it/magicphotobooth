@@ -235,6 +235,12 @@ pub fn build_router(
     };
     Router::new()
         .route("/", get(serve_mobile_page))
+        .route("/manifest.webmanifest", get(serve_pwa_manifest))
+        .route("/sw.js", get(serve_pwa_sw))
+        .route("/icon.svg", get(serve_pwa_icon))
+        .route("/icon-192.png", get(serve_pwa_icon_192))
+        .route("/icon-512.png", get(serve_pwa_icon_512))
+        .route("/apple-touch-icon.png", get(serve_pwa_icon_192))
         .route("/api/status", get(handle_status))
         .route("/api/trigger", post(handle_trigger))
         .route("/api/action", post(handle_action))
@@ -386,6 +392,63 @@ fn unauthorized_json() -> Response {
             ok: false,
             message: "Brak autoryzacji operatora — zeskanuj kod QR z panelu budki".to_owned(),
         }),
+    )
+        .into_response()
+}
+
+async fn serve_pwa_manifest() -> Response {
+    (
+        StatusCode::OK,
+        [(
+            header::CONTENT_TYPE,
+            "application/manifest+json; charset=utf-8",
+        )],
+        PWA_MANIFEST_JSON,
+    )
+        .into_response()
+}
+
+async fn serve_pwa_sw() -> Response {
+    (
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        PWA_SW_JS,
+    )
+        .into_response()
+}
+
+const PWA_ICON_192_PNG: &[u8] = include_bytes!("../icons/pwa-192.png");
+const PWA_ICON_512_PNG: &[u8] = include_bytes!("../icons/pwa-512.png");
+
+async fn serve_pwa_icon() -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "image/svg+xml; charset=utf-8")],
+        PWA_ICON_SVG,
+    )
+        .into_response()
+}
+
+async fn serve_pwa_icon_192() -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "image/png")],
+        PWA_ICON_192_PNG,
+    )
+        .into_response()
+}
+
+async fn serve_pwa_icon_512() -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "image/png")],
+        PWA_ICON_512_PNG,
     )
         .into_response()
 }
@@ -624,24 +687,289 @@ fn current_unix_ms() -> u64 {
     u64::try_from(millis).unwrap_or(u64::MAX)
 }
 
+const PWA_MANIFEST_JSON: &str = r##"{
+  "name": "Magiczny Moment — Pilot operatora",
+  "short_name": "Pilot Budki",
+  "description": "Zdalny pilot operatora fotobudki MagicPhotobooth",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "portrait",
+  "background_color": "#0B1220",
+  "theme_color": "#0E1729",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}"##;
+
+const PWA_SW_JS: &str = r##"self.addEventListener("install", (event) => {
+  self.skipWaiting();
+});
+self.addEventListener("activate", (event) => {
+  event.waitUntil(self.clients.claim());
+});
+self.addEventListener("fetch", (event) => {
+  event.respondWith(
+    fetch(event.request).catch(() => {
+      if (event.request.mode === "navigate") {
+        return new Response(
+          '<!doctype html><html lang="pl"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Pilot — brak połączenia</title><style>body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:#0B1220;color:#F1EFEA;font-family:Georgia,serif;padding:24px;text-align:center}.c{max-width:360px;padding:24px;border-radius:18px;background:#111B2E;border:1px solid rgba(214,186,115,.35)}h1{margin:0 0 10px;font-size:20px;color:#DFC88A}p{margin:0 0 16px;font-size:14px;color:#A9B0BE;line-height:1.5}button{width:100%;min-height:48px;border-radius:999px;border:none;background:#D6BA73;color:#0E1729;font-size:15px;font-weight:700;cursor:pointer}</style></head><body><div class="c"><h1>Brak połączenia z budką</h1><p>Aplikacja MagicPhotobooth na komputerze jest zamknięta albo telefon jest w innej sieci Wi-Fi. Uruchom aplikację na komputerze i kliknij poniżej.</p><button onclick="location.reload()">Spróbuj ponownie</button></div></body></html>',
+          { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
+        );
+      }
+      return new Response(JSON.stringify({ ok: false, message: "Offline" }), {
+        status: 503,
+        headers: { "Content-Type": "application/json" },
+      });
+    })
+  );
+});
+"##;
+
+const PWA_ICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0E1729"/>
+  <rect x="28" y="28" width="456" height="456" rx="72" fill="none" stroke="#D6BA73" stroke-width="10" stroke-opacity="0.65"/>
+  <circle cx="256" cy="256" r="128" fill="none" stroke="#D6BA73" stroke-width="18"/>
+  <circle cx="256" cy="256" r="52" fill="#D6BA73"/>
+  <path d="M256 128 L310 218 M366 192 L288 262 M366 320 L256 308 M256 384 L202 294 M146 320 L224 250 M146 192 L256 204" stroke="#D6BA73" stroke-width="10" stroke-linecap="round"/>
+</svg>"##;
+
 const UNAUTHORIZED_HTML: &str = r##"<!doctype html>
 <html lang="pl">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Magiczny Moment — Panel operatora</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0E1729" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Pilot Budki" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/apple-touch-icon.png" />
+  <link rel="icon" href="/icon-192.png" type="image/png" />
+  <title>Magiczny Moment — Parowanie pilota QR</title>
   <style>
-    body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center; background: #0B1220; color: #F1EFEA; font-family: Georgia, serif; padding: 24px; text-align: center; }
-    .card { max-width: 360px; padding: 28px; border-radius: 18px; background: #111B2E; border: 1px solid rgba(214,186,115,0.28); }
-    h1 { margin: 0 0 12px; font-size: 22px; color: #DFC88A; }
+    * { box-sizing: border-box; }
+    html, body { overscroll-behavior-y: contain; }
+    body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center; background: #0B1220; color: #F1EFEA; font-family: Lora, Georgia, serif; padding: 20px; text-align: center; }
+    .card { width: 100%; max-width: 390px; padding: 26px 22px; border-radius: 20px; background: #111B2E; border: 1px solid rgba(214,186,115,0.32); display: flex; flex-direction: column; gap: 14px; }
+    h1 { margin: 0; font-size: 22px; color: #DFC88A; }
     p { margin: 0; font-size: 14px; line-height: 1.5; color: #A9B0BE; }
+    .btn { width: 100%; min-height: 50px; border-radius: 999px; border: 1px solid rgba(214,186,115,0.4); background: #1A263D; color: #F1EFEA; font-family: inherit; font-size: 15px; font-weight: 600; cursor: pointer; padding: 12px 18px; }
+    .btn.primary { background: #D6BA73; color: #0E1729; border-color: #D6BA73; }
+    .scanner-wrap { display: none; flex-direction: column; gap: 10px; }
+    .scanner-wrap.show { display: flex; }
+    .video-box { position: relative; width: 100%; aspect-ratio: 1 / 1; border-radius: 16px; overflow: hidden; background: #050912; border: 2px solid rgba(214,186,115,0.65); }
+    video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .reticle { position: absolute; inset: 18%; border: 2px dashed rgba(214,186,115,0.85); border-radius: 12px; pointer-events: none; }
+    .status { font-size: 13px; color: #DFC88A; min-height: 18px; }
+    .file-fallback { display: none; flex-direction: column; gap: 8px; }
+    .file-fallback.show { display: flex; }
+    input[type="file"] { display: none; }
   </style>
 </head>
 <body>
   <div class="card">
-    <h1>Pilot wyłącznie dla operatora</h1>
-    <p>Zeskanuj aktualny kod QR w panelu operatora na ekranie fotobudki, aby uzyskać dostęp.</p>
+    <h1>Ponowne parowanie pilota</h1>
+    <p>Token sesji wygasł, został użyty albo strona została odświeżona. Kliknij <strong>„Zatwierdzam”</strong>, aby uruchomić czytnik QR i zeskanować aktualny kod z ekranu fotobudki.</p>
+
+    <button id="confirmBtn" type="button" class="btn primary">Zatwierdzam — otwórz czytnik QR</button>
+
+    <div id="scannerWrap" class="scanner-wrap">
+      <div class="video-box">
+        <video id="qrVideo" playsinline autoplay muted></video>
+        <div class="reticle"></div>
+      </div>
+      <p id="scanStatus" class="status">Skieruj kamerę telefonu na kod QR w Panelu Operatora…</p>
+    </div>
+
+    <div id="fileFallback" class="file-fallback">
+      <label class="btn" for="qrPhotoInput">Zrób zdjęcie kodu QR aparatem</label>
+      <input id="qrPhotoInput" type="file" accept="image/*" capture="environment" />
+    </div>
+
+    <button id="installPwaBtn" type="button" class="btn" style="display:none;">Zainstaluj pilota jako aplikację (PWA)</button>
   </div>
+
+  <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    // Auto-resume saved token (with platform biometric WebAuthn verification when available on Secure Context)
+    (async function tryResumeSavedToken() {
+      const urlToken = new URLSearchParams(window.location.search).get("token") || "";
+      const saved = localStorage.getItem("mpb_operator_token") || "";
+      if (!saved || saved === urlToken) return;
+
+      const bioCredB64 = localStorage.getItem("mpb_bio_cred_id") || "";
+      if (bioCredB64 && window.PublicKeyCredential && window.isSecureContext) {
+        try {
+          const rawId = Uint8Array.from(atob(bioCredB64), (c) => c.charCodeAt(0));
+          const challenge = new Uint8Array(16);
+          crypto.getRandomValues(challenge);
+          const assertion = await navigator.credentials.get({
+            publicKey: {
+              challenge,
+              allowCredentials: [{ id: rawId, type: "public-key" }],
+              userVerification: "required",
+              timeout: 20000,
+            },
+          });
+          if (!assertion) return;
+        } catch (_bioErr) {
+          return;
+        }
+      }
+
+      try {
+        const res = await fetch("/api/status?token=" + encodeURIComponent(saved), { cache: "no-store" });
+        if (res.ok) {
+          window.location.replace("/?token=" + encodeURIComponent(saved));
+        }
+      } catch (_e) {}
+    })();
+
+    let deferredInstallPrompt = null;
+    const installBtn = document.getElementById("installPwaBtn");
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      installBtn.style.display = "block";
+    });
+    installBtn.addEventListener("click", async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      installBtn.style.display = "none";
+    });
+
+    const confirmBtn = document.getElementById("confirmBtn");
+    const scannerWrap = document.getElementById("scannerWrap");
+    const qrVideo = document.getElementById("qrVideo");
+    const scanStatus = document.getElementById("scanStatus");
+    const fileFallback = document.getElementById("fileFallback");
+    const qrPhotoInput = document.getElementById("qrPhotoInput");
+    let mediaStream = null;
+    let scanning = false;
+
+    function extractTokenFromQr(rawValue) {
+      const text = (rawValue || "").trim();
+      if (!text) return null;
+      try {
+        const parsed = new URL(text);
+        const t = parsed.searchParams.get("token");
+        if (t) return t;
+      } catch (_e) {}
+      const m = text.match(/token=([A-Za-z0-9_-]+)/);
+      return m ? m[1] : null;
+    }
+
+    function applyTokenAndRedirect(token) {
+      scanning = false;
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((tr) => tr.stop());
+      }
+      localStorage.setItem("mpb_operator_token", token);
+      scanStatus.textContent = "Kod QR odczytany! Łączę z budką…";
+      window.location.replace("/?token=" + encodeURIComponent(token));
+    }
+
+    confirmBtn.addEventListener("click", async () => {
+      confirmBtn.style.display = "none";
+      scannerWrap.classList.add("show");
+      scanStatus.textContent = "Uruchamiam kamerę telefonu…";
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        scanStatus.textContent = "Przeglądarka blokuje podgląd kamery przez HTTP — użyj przycisku aparatu poniżej lub zeskanuj QR aparatem telefonu.";
+        fileFallback.classList.add("show");
+        return;
+      }
+
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false,
+        });
+        qrVideo.srcObject = mediaStream;
+        await qrVideo.play();
+      } catch (_err) {
+        scanStatus.textContent = "Brak dostępu do kamery — użyj aparatu poniżej lub zeskanuj QR aparatem telefonu.";
+        fileFallback.classList.add("show");
+        return;
+      }
+
+      if (!("BarcodeDetector" in window)) {
+        scanStatus.textContent = "Kamera aktywna, ale przeglądarka nie ma wbudowanego dekodera QR — zeskanuj QR natywnym aparatem telefonu.";
+        fileFallback.classList.add("show");
+        return;
+      }
+
+      const detector = new BarcodeDetector({ formats: ["qr_code"] });
+      scanning = true;
+      scanStatus.textContent = "Skieruj kamerę na kod QR z ekranu fotobudki…";
+
+      async function scanLoop() {
+        if (!scanning) return;
+        try {
+          if (qrVideo.readyState >= 2) {
+            const codes = await detector.detect(qrVideo);
+            for (const code of codes) {
+              const token = extractTokenFromQr(code.rawValue);
+              if (token) {
+                applyTokenAndRedirect(token);
+                return;
+              }
+            }
+          }
+        } catch (_e) {}
+        setTimeout(scanLoop, 250);
+      }
+      scanLoop();
+    });
+
+    qrPhotoInput.addEventListener("change", async () => {
+      const file = qrPhotoInput.files && qrPhotoInput.files[0];
+      if (!file) return;
+      if (!("BarcodeDetector" in window)) {
+        scanStatus.textContent = "Otwórz natywny aparat telefonu i zeskanuj kod QR bezpośrednio z ekranu budki.";
+        return;
+      }
+      try {
+        const bitmap = await createImageBitmap(file);
+        const detector = new BarcodeDetector({ formats: ["qr_code"] });
+        const codes = await detector.detect(bitmap);
+        for (const code of codes) {
+          const token = extractTokenFromQr(code.rawValue);
+          if (token) {
+            applyTokenAndRedirect(token);
+            return;
+          }
+        }
+        scanStatus.textContent = "Nie wykryto kodu QR na zdjęciu — spróbuj zbliżyć telefon do ekranu.";
+      } catch (_e) {
+        scanStatus.textContent = "Nie udało się odczytać zdjęcia QR — spróbuj ponownie.";
+      }
+    });
+  </script>
 </body>
 </html>
 "##;
@@ -651,6 +979,14 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0E1729" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Pilot Budki" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="192x192" href="/apple-touch-icon.png" />
+  <link rel="icon" href="/icon-192.png" type="image/png" />
   <title>Magiczny Moment — Pilot operatora</title>
   <style>
     :root {
@@ -673,6 +1009,7 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
       --err-bg: #2A1520;
     }
     * { box-sizing: border-box; }
+    html, body { overscroll-behavior-y: contain; }
     body {
       margin: 0;
       min-height: 100dvh;
@@ -681,7 +1018,7 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
       font-family: Lora, Georgia, serif;
       display: flex;
       justify-content: center;
-      padding: 16px 16px env(safe-area-inset-bottom, 20px);
+      padding: max(16px, env(safe-area-inset-top, 16px)) 16px env(safe-area-inset-bottom, 20px);
       -webkit-font-smoothing: antialiased;
     }
     main { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; }
@@ -739,6 +1076,15 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     .test-img.show { display: block; }
     .log-box { max-height: 220px; overflow-y: auto; font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.45; background: #070C17; border: 1px solid var(--border); border-radius: 10px; padding: 10px; white-space: pre-wrap; color: var(--text-secondary); }
     .feedback { margin: 0; font-size: 13px; color: var(--text-secondary); text-align: center; min-height: 20px; }
+    .pwa-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border); font-size: 12px; color: var(--text-secondary); }
+    .pwa-btn { min-height: 36px; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border-active); background: var(--active); color: var(--gold-heading); font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .reauth-modal { position: fixed; inset: 0; z-index: 99; background: rgba(5, 9, 18, 0.94); display: none; align-items: center; justify-content: center; padding: 20px; text-align: center; }
+    .reauth-modal.show { display: flex; }
+    .reauth-card { width: 100%; max-width: 390px; padding: 24px 20px; border-radius: 20px; background: var(--panel); border: 1px solid var(--border-active); display: flex; flex-direction: column; gap: 14px; }
+    .qr-box { position: relative; width: 100%; aspect-ratio: 1 / 1; border-radius: 16px; overflow: hidden; background: #050912; border: 2px solid var(--border-active); display: none; }
+    .qr-box.show { display: block; }
+    .qr-box video { width: 100%; height: 100%; object-fit: cover; }
+    .qr-reticle { position: absolute; inset: 18%; border: 2px dashed rgba(214,186,115,0.85); border-radius: 12px; pointer-events: none; }
   </style>
 </head>
 <body>
@@ -748,9 +1094,12 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
         <h1>Magiczny Moment</h1>
         <p class="meta">Pilot operatora</p>
       </div>
-      <div id="statusPill" class="pill-status">
-        <span class="dot"></span>
-        <span id="statusText">Łączenie</span>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button id="fullscreenBtn" type="button" class="pwa-btn" title="Pełny ekran" style="min-height:32px;padding:4px 10px;">⛶</button>
+        <div id="statusPill" class="pill-status">
+          <span class="dot"></span>
+          <span id="statusText">Łączenie</span>
+        </div>
       </div>
     </header>
 
@@ -768,7 +1117,7 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
         <p class="card-title">Format wydruku</p>
         <div class="segmented">
           <button type="button" class="mode-btn" data-layout="portrait_4x6">
-            <strong>Portret</strong><span>10×15 cm · 1 zdjęcie</span>
+            <strong>Zdjęcie 15×10</strong><span>15×10 cm · 1 zdjęcie</span>
           </button>
           <button type="button" class="mode-btn" data-layout="strips_2x6">
             <strong>Dwa paski</strong><span>5×15 cm ×2 · 3 zdjęcia</span>
@@ -810,18 +1159,16 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     <!-- TAB 2: KALIBRACJA I TEST -->
     <section id="tab-calibrate" class="tab-pane">
       <div class="card">
-        <p class="card-title">Stoper do kalibracji migawki</p>
+        <p class="card-title">Kalibracja migawki (1 przycisk: Stoper + Strzał)</p>
         <div id="stopwatchDisplay" class="stopwatch">00:00.000</div>
-        <div class="row2">
-          <button id="swToggleBtn" type="button" class="btn primary">Start stopera</button>
-          <button id="swResetBtn" type="button" class="btn">Zeruj</button>
-        </div>
+        <button id="swToggleBtn" type="button" class="btn primary">Start kalibracji (Stoper + Strzał)</button>
+        <p id="swResult" class="meta">Kliknij Start (aparat wykona strzał), a gdy usłyszysz klik migawki — kliknij STOP. Automatycznie odejmujemy 200 ms czasu reakcji człowieka.</p>
         <div class="row3">
           <button type="button" class="btn" data-delay="-50">−50 ms</button>
-          <input id="delayInput" type="number" min="0" max="3000" step="50" value="550" class="num-input" aria-label="Opóźnienie w milisekundach" />
+          <input id="delayInput" type="number" min="0" max="3000" step="10" value="550" class="num-input" aria-label="Opóźnienie w milisekundach" />
           <button type="button" class="btn" data-delay="50">+50 ms</button>
         </div>
-        <p class="meta">Wpisz opóźnienie w ms lub użyj ±50 ms — zapisuje się automatycznie. Jeśli zdjęcie łapie czas po zerze, zwiększ wartość.</p>
+        <p class="meta">Możesz też skorygować ręcznie w ms lub przyciskami ±50 ms — zapisuje się automatycznie.</p>
       </div>
 
       <div class="card">
@@ -853,12 +1200,230 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
         <div id="logBox" class="log-box">Ładowanie logów…</div>
       </div>
     </section>
+
+    <div id="pwaBar" class="pwa-bar">
+      <span id="pwaHint">Zainstaluj pilota (Android / Safari iOS) jako aplikację pełnoekranową</span>
+      <button id="installPwaBtn" type="button" class="pwa-btn">Zainstaluj PWA</button>
+    </div>
+
+    <div id="bioBar" class="pwa-bar" style="display:none;">
+      <span id="bioHint">Odblokowanie biometrią (Face ID / Odcisk palca) do auto-łączenia po hotspocie</span>
+      <button id="enableBioBtn" type="button" class="pwa-btn">Włącz biometrię</button>
+    </div>
   </main>
 
+  <!-- Monit ponownego parowania QR przy odświeżeniu / wygaśnięciu tokena -->
+  <div id="reauthModal" class="reauth-modal">
+    <div class="reauth-card">
+      <h1 style="margin:0;font-size:20px;color:var(--gold-heading);">Odświeżono lub wygasł token</h1>
+      <p style="margin:0;font-size:13px;line-height:1.5;color:var(--text-secondary);">Kliknij <strong>„Zatwierdzam”</strong>, aby otworzyć czytnik QR z kamerą telefonu i ponownie połączyć się z fotobudką.</p>
+      <button id="reauthConfirmBtn" type="button" class="btn primary">Zatwierdzam — otwórz czytnik QR</button>
+      <div id="reauthQrBox" class="qr-box">
+        <video id="reauthVideo" playsinline autoplay muted></video>
+        <div class="qr-reticle"></div>
+      </div>
+      <p id="reauthStatus" class="meta" style="color:var(--gold-heading);"></p>
+      <label id="reauthPhotoLabel" class="btn" for="reauthPhotoInput" style="display:none;">Zrób zdjęcie kodu QR aparatem</label>
+      <input id="reauthPhotoInput" type="file" accept="image/*" capture="environment" style="display:none;" />
+    </div>
+  </div>
+
   <script>
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
     const params = new URLSearchParams(window.location.search);
-    const TOKEN = params.get("token") || "";
+    const TOKEN = params.get("token") || localStorage.getItem("mpb_operator_token") || "";
+    if (TOKEN) {
+      localStorage.setItem("mpb_operator_token", TOKEN);
+    }
     const authHeaders = { "Content-Type": "application/json", "x-operator-token": TOKEN };
+
+    // Fullscreen API toggle (Android Chrome/Edge + Safari PWA standalone)
+    const fullscreenBtn = document.getElementById("fullscreenBtn");
+    if (!document.documentElement.requestFullscreen) {
+      fullscreenBtn.style.display = "none";
+    } else {
+      fullscreenBtn.addEventListener("click", () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        } else {
+          document.exitFullscreen().catch(() => {});
+        }
+      });
+    }
+
+    // PWA install prompt handler (Android Chrome beforeinstallprompt + iOS Safari guide)
+    let deferredInstallPrompt = null;
+    const pwaBar = document.getElementById("pwaBar");
+    const pwaHint = document.getElementById("pwaHint");
+    const installPwaBtn = document.getElementById("installPwaBtn");
+    const isStandalone =
+      (window.matchMedia && (window.matchMedia("(display-mode: standalone)").matches || window.matchMedia("(display-mode: fullscreen)").matches)) ||
+      window.navigator.standalone === true;
+    if (isStandalone) {
+      pwaBar.style.display = "none";
+    }
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+    });
+    installPwaBtn.addEventListener("click", async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === "accepted") pwaBar.style.display = "none";
+        deferredInstallPrompt = null;
+        return;
+      }
+      const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent);
+      pwaHint.textContent = isIos
+        ? "Safari iOS: przycisk Udostępnij (↑) → „Do ekranu początkowego”"
+        : "Android Chrome: menu (⋮) → „Dodaj do ekranu głównego”";
+    });
+
+    // Platform biometric enrollment (WebAuthn Face ID / Touch ID / Android Fingerprint on Secure Context)
+    const bioBar = document.getElementById("bioBar");
+    const bioHint = document.getElementById("bioHint");
+    const enableBioBtn = document.getElementById("enableBioBtn");
+    (async function initBiometrics() {
+      if (!window.PublicKeyCredential || !window.isSecureContext) return;
+      try {
+        const available = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+        if (!available) return;
+        bioBar.style.display = "flex";
+        if (localStorage.getItem("mpb_bio_cred_id")) {
+          bioHint.textContent = "Biometria aktywna — automatyczne łączenie z budką włączone";
+          enableBioBtn.textContent = "Wyłącz";
+        }
+      } catch (_e) {}
+    })();
+    enableBioBtn.addEventListener("click", async () => {
+      if (localStorage.getItem("mpb_bio_cred_id")) {
+        localStorage.removeItem("mpb_bio_cred_id");
+        bioHint.textContent = "Biometria wyłączona";
+        enableBioBtn.textContent = "Włącz biometrię";
+        return;
+      }
+      try {
+        const challenge = new Uint8Array(16);
+        const userId = new Uint8Array(16);
+        crypto.getRandomValues(challenge);
+        crypto.getRandomValues(userId);
+        const cred = await navigator.credentials.create({
+          publicKey: {
+            challenge,
+            rp: { name: "Magiczny Moment Fotobudka" },
+            user: { id: userId, name: "operator@magicphotobooth", displayName: "Operator Fotobudki" },
+            pubKeyCredParams: [{ alg: -7, type: "public-key" }, { alg: -257, type: "public-key" }],
+            authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
+            timeout: 30000,
+          },
+        });
+        if (cred && cred.rawId) {
+          const b64 = btoa(String.fromCharCode(...new Uint8Array(cred.rawId)));
+          localStorage.setItem("mpb_bio_cred_id", b64);
+          bioHint.textContent = "Biometria aktywna — automatyczne łączenie z budką włączone";
+          enableBioBtn.textContent = "Wyłącz";
+        }
+      } catch (_e) {
+        bioHint.textContent = "Nie udało się aktywować biometrii na tym połączeniu";
+      }
+    });
+
+    // Re-auth modal with live QR camera scanner when token expires or reloads invalid
+    const reauthModal = document.getElementById("reauthModal");
+    const reauthConfirmBtn = document.getElementById("reauthConfirmBtn");
+    const reauthQrBox = document.getElementById("reauthQrBox");
+    const reauthVideo = document.getElementById("reauthVideo");
+    const reauthStatus = document.getElementById("reauthStatus");
+    const reauthPhotoLabel = document.getElementById("reauthPhotoLabel");
+    const reauthPhotoInput = document.getElementById("reauthPhotoInput");
+    let reauthShown = false;
+    let reauthStream = null;
+    let reauthScanning = false;
+
+    function extractTokenFromQr(rawValue) {
+      const text = (rawValue || "").trim();
+      if (!text) return null;
+      try {
+        const parsed = new URL(text);
+        const t = parsed.searchParams.get("token");
+        if (t) return t;
+      } catch (_e) {}
+      const m = text.match(/token=([A-Za-z0-9_-]+)/);
+      return m ? m[1] : null;
+    }
+
+    function openReauthPrompt() {
+      if (reauthShown) return;
+      reauthShown = true;
+      reauthModal.classList.add("show");
+    }
+
+    function finishReauth(nextToken) {
+      reauthScanning = false;
+      if (reauthStream) reauthStream.getTracks().forEach((t) => t.stop());
+      localStorage.setItem("mpb_operator_token", nextToken);
+      window.location.replace("/?token=" + encodeURIComponent(nextToken));
+    }
+
+    reauthConfirmBtn.addEventListener("click", async () => {
+      reauthConfirmBtn.style.display = "none";
+      reauthQrBox.classList.add("show");
+      reauthStatus.textContent = "Uruchamiam kamerę telefonu…";
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        reauthStatus.textContent = "Brak podglądu kamery przez HTTP — kliknij przycisk aparatu poniżej.";
+        reauthPhotoLabel.style.display = "block";
+        return;
+      }
+      try {
+        reauthStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+        reauthVideo.srcObject = reauthStream;
+        await reauthVideo.play();
+      } catch (_e) {
+        reauthStatus.textContent = "Brak dostępu do kamery — użyj aparatu poniżej.";
+        reauthPhotoLabel.style.display = "block";
+        return;
+      }
+      if (!("BarcodeDetector" in window)) {
+        reauthStatus.textContent = "Zeskanuj kod QR aparatem telefonu z ekranu fotobudki.";
+        reauthPhotoLabel.style.display = "block";
+        return;
+      }
+      const detector = new BarcodeDetector({ formats: ["qr_code"] });
+      reauthScanning = true;
+      reauthStatus.textContent = "Skieruj kamerę na kod QR w Panelu Operatora…";
+      (async function loop() {
+        if (!reauthScanning) return;
+        try {
+          if (reauthVideo.readyState >= 2) {
+            const codes = await detector.detect(reauthVideo);
+            for (const c of codes) {
+              const t = extractTokenFromQr(c.rawValue);
+              if (t) { finishReauth(t); return; }
+            }
+          }
+        } catch (_e) {}
+        setTimeout(loop, 250);
+      })();
+    });
+
+    reauthPhotoInput.addEventListener("change", async () => {
+      const f = reauthPhotoInput.files && reauthPhotoInput.files[0];
+      if (!f || !("BarcodeDetector" in window)) return;
+      try {
+        const bmp = await createImageBitmap(f);
+        const det = new BarcodeDetector({ formats: ["qr_code"] });
+        const codes = await det.detect(bmp);
+        for (const c of codes) {
+          const t = extractTokenFromQr(c.rawValue);
+          if (t) { finishReauth(t); return; }
+        }
+        reauthStatus.textContent = "Nie wykryto kodu QR na zdjęciu — spróbuj ponownie.";
+      } catch (_e) {}
+    });
 
     let currentStatus = null;
     let formattedLogs = "";
@@ -949,10 +1514,12 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
       }
     });
 
-    // Built-in calibration stopwatch
-    let swRunning = false, swStart = 0, swElapsed = 0, swRaf = 0;
+    // 1-button shutter calibration: Start fires test_shot + stopwatch; Stop subtracts 200 ms human reaction time & auto-saves
+    const HUMAN_REACTION_MS = 200;
+    let swRunning = false, swStart = 0, swRaf = 0;
     const swDisplay = document.getElementById("stopwatchDisplay");
     const swToggleBtn = document.getElementById("swToggleBtn");
+    const swResult = document.getElementById("swResult");
     function formatSw(ms) {
       const m = Math.floor(ms / 60000);
       const s = Math.floor((ms % 60000) / 1000);
@@ -961,28 +1528,34 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     }
     function tickSw() {
       if (!swRunning) return;
-      swDisplay.textContent = formatSw(swElapsed + (performance.now() - swStart));
+      swDisplay.textContent = formatSw(performance.now() - swStart);
       swRaf = requestAnimationFrame(tickSw);
     }
     swToggleBtn.addEventListener("click", () => {
       if (swRunning) {
-        swElapsed += performance.now() - swStart;
+        const rawMs = Math.round(performance.now() - swStart);
         swRunning = false;
         cancelAnimationFrame(swRaf);
-        swToggleBtn.textContent = "Wznów stoper";
+        swDisplay.textContent = formatSw(rawMs);
+        const calibratedMs = Math.max(0, Math.min(3000, Math.round((rawMs - HUMAN_REACTION_MS) / 10) * 10));
+        swToggleBtn.textContent = "Start kalibracji (Stoper + Strzał)";
+        swToggleBtn.classList.remove("danger");
+        swToggleBtn.classList.add("primary");
+        swResult.textContent =
+          "Zmierzono: " + rawMs + " ms − " + HUMAN_REACTION_MS + " ms (czas reakcji człowieka) = " + calibratedMs + " ms · zapisano automatycznie";
+        delayInput.value = String(calibratedMs);
+        sendAction("set_delay", { deltaMs: calibratedMs });
       } else {
         swStart = performance.now();
         swRunning = true;
-        swToggleBtn.textContent = "Zatrzymaj";
+        swDisplay.textContent = "00:00.000";
+        swToggleBtn.textContent = "STOP — usłyszałem klik migawki!";
+        swToggleBtn.classList.remove("primary");
+        swToggleBtn.classList.add("danger");
+        swResult.textContent = "Wysłano strzał do aparatu — kliknij STOP w momencie kliknięcia migawki…";
         tickSw();
+        sendAction("test_shot");
       }
-    });
-    document.getElementById("swResetBtn").addEventListener("click", () => {
-      swRunning = false;
-      swElapsed = 0;
-      cancelAnimationFrame(swRaf);
-      swDisplay.textContent = "00:00.000";
-      swToggleBtn.textContent = "Start stopera";
     });
 
     document.getElementById("copyLogsBtn").addEventListener("click", async () => {
@@ -1080,8 +1653,18 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
 
     let lastTestLabel = "";
     async function refreshStatus() {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 3000);
       try {
-        const res = await fetch("/api/status?token=" + encodeURIComponent(TOKEN), { cache: "no-store" });
+        const res = await fetch("/api/status?token=" + encodeURIComponent(TOKEN), {
+          cache: "no-store",
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        if (res.status === 401) {
+          openReauthPrompt();
+          return;
+        }
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
         currentStatus = data;
@@ -1119,6 +1702,7 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
           testShotImg.classList.add("show");
         }
       } catch (_e) {
+        clearTimeout(timer);
         statusText.textContent = "Offline";
         statusPill.className = "pill-status busy";
         triggerBtn.disabled = true;
@@ -1171,13 +1755,49 @@ mod tests {
         let (base_url, token, captured) = spawn_test_remote(Arc::clone(&shared)).await;
         let client = reqwest::Client::new();
 
-        // Guest without token must get 401 Unauthorized on both HTML and API.
+        // Guest without token must get 401 Unauthorized on both HTML and API,
+        // with interactive "Zatwierdzam" QR camera re-pairing prompt + PWA manifest.
         let unauth_html = client
             .get(format!("{base_url}/"))
             .send()
             .await
             .expect("GET / without token");
         assert_eq!(unauth_html.status(), StatusCode::UNAUTHORIZED);
+        let unauth_body = unauth_html.text().await.expect("unauth html body");
+        assert!(unauth_body.contains("Zatwierdzam"));
+        assert!(unauth_body.contains("manifest.webmanifest"));
+
+        // PWA assets (Android + Safari PNG icons, fullscreen manifest, SW) are publicly reachable.
+        let manifest_res = client
+            .get(format!("{base_url}/manifest.webmanifest"))
+            .send()
+            .await
+            .expect("GET manifest");
+        assert_eq!(manifest_res.status(), StatusCode::OK);
+        let manifest_text = manifest_res.text().await.expect("manifest body");
+        assert!(manifest_text.contains("fullscreen"));
+        assert!(manifest_text.contains("/icon-192.png"));
+
+        let sw_res = client
+            .get(format!("{base_url}/sw.js"))
+            .send()
+            .await
+            .expect("GET sw.js");
+        assert_eq!(sw_res.status(), StatusCode::OK);
+
+        for icon_path in [
+            "/icon.svg",
+            "/icon-192.png",
+            "/icon-512.png",
+            "/apple-touch-icon.png",
+        ] {
+            let icon_res = client
+                .get(format!("{base_url}{icon_path}"))
+                .send()
+                .await
+                .expect("GET icon");
+            assert_eq!(icon_res.status(), StatusCode::OK);
+        }
 
         let unauth_api = client
             .get(format!("{base_url}/api/status"))
@@ -1196,7 +1816,8 @@ mod tests {
             .await
             .expect("read html");
         assert!(html.contains("Pilot operatora"));
-        assert!(html.contains("Stoper do kalibracji"));
+        assert!(html.contains("Start kalibracji (Stoper + Strzał)"));
+        assert!(html.contains("HUMAN_REACTION_MS = 200"));
 
         let status_body: RemoteApiStatus = serde_json::from_str(
             &client
