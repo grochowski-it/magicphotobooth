@@ -43,3 +43,15 @@ Przed wydaniem binarki osobom trzecim należy wygenerować i dołączyć plik **
 1. **Test niezawodności eventowej:** min. 3 pełne imprezy bez zawieszenia USB, bez utraty wydruku i bez ręcznego restartu aplikacji.
 2. **Automatyzacja druku (Faza 1):** usunięcie ręcznej konfiguracji folderów HFP po stronie klienta.
 3. **Higiena prawna:** wygenerowany `THIRD_PARTY_LICENSES.txt`, podpis kodu Windows (Authenticode / Azure Trusted Signing) usuwający ostrzeżenia SmartScreen dla `.msi` oraz polityka prywatności (WebView2).
+
+
+## 5. TODO — Przyszłe skille do ewaluacji i rozwoju produktu
+
+### Skill: `visual-callout-explainer` (omawianie problemów na obrazku ze strzałkami)
+- **Cel:** Zamiast tłumaczyć błędy UX/UI, ergonomii dotyku lub założeń ścianą tekstu, agent renderuje żywy ekran (np. przez Playwright MCP) albo makietę SVG, nakłada czytelne strzałki/ramki z numeracją (SVG overlay) i osadza gotowy obraz w panelu podglądu Antigravity (Artifact).
+- **Kiedy używać:** Ewaluacja produktu, przeglądy UX/UI z operatorem, tłumaczenie różnic między ekranem a fizycznym sprzętem (np. kadrowanie, lustrzane odbicie Live View, ślepe zaułki nawigacji).
+- **Status:** TODO do stworzenia i zrefinowania po MVP (w przyszłości również do sprawdzenia, czy istnieje gotowy odpowiednik w ekosystemie skilli).
+
+### Pomysły produktowe zapisane po testach MVP (v0.2 / ewaluacja)
+- **Tryb samoobsługowy dla gości (przełącznik w panelu operatora):** możliwość oddania gościom prostego dotyku (Start / Powtórz / Drukuj) na dużych imprezach przy zachowaniu nadrzędnego pilota operatora (uwaga z audytu `non-technical-operator`).
+- **Dynamiczny efekt *Glow / Glass* z kolorów ramki weselnej:** odczyt dominującej palety z wgranej przez operatora ramki PNG (np. fioletowa lawenda + biel) i subtelne rozświetlenie okolic zdjęć oraz efekt lekkiego szkła (*glass*) na elementach UI bez łamania bazowego motywu *Editorial Atelier*.

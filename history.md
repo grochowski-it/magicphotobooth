@@ -3,13 +3,19 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Etap MVP:** Kroki 2–6 ukończone + wdrożono wszystkie 5 poprawek P0 z audytu `roast-me` i raportu diagnostyki aparatu; wykryto rozbieżność nazw folderów HFP v3.4.60 (`s4x6` / `s6x2_2` zamiast v2.x `4x6 Default` / `2x6 Default (DriverCut)`).
-- **Weryfikacja:** `pnpm test` (**14/14**), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (1.27 s), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (**10/10**).
-- **Następny konkretny krok:** `[WYMAGANA AKCJA FIZYCZNA]` — start `HotFolderPrint.exe` (EULA) + włączenie Canon EOS 1300D + zgoda na aktualizację domyślnych ścieżek HFP (`s4x6` / `s6x2_2`), potem 1 próbny wydruk kalibracyjny i build `.msi` (Krok 7).
+- **Etap MVP (punkt `ZAPIS` 2026-12-19 17:43):** Kroki 2–6 + poprawki P0 (`30f74df`) ukończone i zweryfikowane (`14/14` Vitest, `10/10` Rust, `0` błędów `vue-tsc`/`clippy`); audyt nietechnicznego operatora (`docs/OPERATOR_UX_AUDIT.md`), badanie ZERO-GUI (`DS-RX1` `PrintTicket` `CUT_2INCH` potwierdzony!) oraz nowe decyzje zapisane w `docs/adr/0004-zero-gui-ds-rx1-frames-and-operator-pilot.md`.
+- **Plik w edycji:** Brak (czyste drzewo robocze przed `git push` po audycie `PR Reviewer`).
+- **Następny konkretny krok:** Wdrożyć `ADR-0004` (bezpośredni druk `DS-RX1` bez HFP + orkiestrator `digiCamControl` w trayu/autostart + pilot QR+token ze stoperem/logami/test-shotem + ramki PNG `1240×1844` + `docs/design/FRAME_GUIDELINE.md` + `CanonAutoPowerOffGuide.vue` + UX operator-only), następnie test fizyczny (2–3 kartki + Canon USB) i build `.msi`.
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #15 — 2026-12-19 17:43 — Punkt stopu `ZAPIS`: audyt operatora, badanie ZERO-GUI, `ADR-0003`/`ADR-0004` i push na GitHub
+- **Co zrobiono:** Uruchomiono audyt nietechnicznego operatora (`docs/OPERATOR_UX_AUDIT.md`), przeprowadzono badanie ZERO-GUI (`DSRX1.GPD` natywnie wspiera `PR_4x6 + MarginOff + CUT_2INCH`, `digiCamControl` działa w trayu przez `settings.json`, ale ma nieuruchomiony `_shutdownTimer`), zapisano `ADR-0003` (ścieżki HFP v3.4.60) oraz `ADR-0004` (zatwierdzony docelowy pakiet przed `.msi`: bezpośredni druk `DS-RX1` ZERO-GUI, ramki PNG `1240×1844`, pilot QR+token wyłącznie dla operatora, lustrzane Live View, brak dotyku gości, grafika SVG Canon Auto Power Off) oraz dopisano backlog (tryb samoobsługowy, glow z kolorów ramki, skill `visual-callout-explainer`) w `docs/COMMERCIAL_EVALUATION.md`.
+- **Zmienione/utworzone pliki:** `docs/adr/0004-zero-gui-ds-rx1-frames-and-operator-pilot.md`, `docs/COMMERCIAL_EVALUATION.md`, `docs/STATUS.md`, `history.md` (zero zmian w kodzie w ramach `ZAPIS`).
+- **Weryfikacja:** Brak zmian w kodzie od zielonej weryfikacji `7b4ac46` (`14/14` Vitest, `10/10` Rust, `0` błędów `vue-tsc`/`clippy`); przeprowadzono obowiązkowy audyt `PR Reviewer` przed `git push`.
+- **Następny krok:** Wdrożyć `ADR-0004` (bezpośredni druk `DS-RX1` + orkiestrator ZERO-GUI + pilot QR/token + ramki PNG `1240×1844` + `FRAME_GUIDELINE.md` + `CanonAutoPowerOffGuide.vue`) -> fizyczny test druku i aparatu -> build `.msi`.
 
 ### Wpis #14 — 2026-12-19 16:26 — Poprawki P0 po audycie `roast-me` i raportach diagnostycznych (Canon + DNP)
 - **Co zrobiono:** Wdrożono wszystkie 5 poprawek P0: pełno-rozdzielcze pobieranie `/image/<basename>` (z fallbackiem `/preview.jpg`), filtr `?`/`-` i twardy błąd po timeout 8 s + guard duplikatu bajtów, hydrację ścieżek HFP do Rusta przy starcie, tryb kiosku `fullscreen: true`/`decorations: false`, 3-sekundowe przytrzymanie przycisku operatora, auto-reset sesji (`20 s` po druku / `90 s` bezczynności), reset kopii do `1` i cap `MAX_COPIES = 6`, freeze-frame w pre-triggerze, atomowy lock `kiosk_ready` w `remote.rs`, offline wykrywanie LAN IPv4, obsługę `print_failed` w stanie `summary` oraz ramkę kadru proporcji arkusza w `SessionView`.
