@@ -3,13 +3,19 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Etap MVP:** Kroki 2, 3, 4 (`tag: snapshot-krok4-2026-12-18`) oraz rewizja designu **Editorial Atelier** (`UI_SPEC.md`, 5 makiet `Plain SVG`, pilot LAN w `src-tauri/src/remote.rs`) ukończone. Krok 1 ma gotowy toolchain dev i czeka na fizyczny handoff sprzętu (`digiCamControl :5513`, `DNP HFP`, Canon EOS 1300D).
-- **Weryfikacja:** `cargo fmt --check`, `cargo check --offline`, `cargo clippy --offline -- -D warnings`, `cargo test --offline` (**10 passed, 0 failed**), wszystkie 5 makiet SVG zwalidowane `[xml]` (zero starych czcionek), `pnpm exec vue-tsc --noEmit` i `pnpm run build` z Kroku 4 bez zmian w `src/`.
-- **Następny konkretny krok:** **Krok 5** — funkcyjny kompozytor `1240 x 1844 px` (`SAFE_MARGIN = 36 px`) + maszyna stanów sesji + pole `opóźnienie odliczania (ms)` w `src/domain/` i Pinia Setup Stores (z testami Vitest) oraz fizyczny handoff sprzętu z Kroku 1 (`digiCamControl :5513` + `DNP HFP`).
+- **Etap MVP:** Kroki 2, 3, 4 i **Krok 5** ukończone; repo zsynchronizowane z GitHubem po Kroku 4 (`3e55133`), Canon EOS 1300D potwierdzony pierwszym fizycznym strzałem (`1920×1280` sRGB). Do domknięcia Kroku 1 pozostało `netsh http add urlacl` dla `:5513` oraz instalacja `DNP Hot Folder Print`.
+- **Weryfikacja:** `pnpm test` (**13 passed, 0 failed**), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (OK), 0 importów Vue/Pinia/Tauri w `src/domain/`, 0 `any` w `src/`.
+- **Następny konkretny krok:** Po akceptacji `TAK` przejście do **Kroku 6** — wdrożenie 4 cienkich widoków Vue + `shadcn-vue` (`StartView`, `SessionView` 2A/2B + Live View, `PrintView`, `OperatorDrawer`) według `docs/design/UI_SPEC.md` (*Editorial Atelier*).
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #12 — 2026-12-19 14:46 — Czysty kompozytor TS (1240×1844, 300 DPI), maszyna stanów sesji i Pinia Setup Stores (Krok 5)
+- **Co zrobiono:** Zaimplementowano czystą warstwę domenową `src/domain/{types,compositor,session}.ts` (geometria `1240×1844 px`, `SAFE_MARGIN = 36 px`, symetryczne duplikowanie pasków wokół `x = 620 px`, `computeCoverCrop`, `patchJpegDpi` 300 DPI JFIF, niemutowalna maszyna stanów `transitionSession` i `computeCaptureTiming` z pre-triggerem pod `opóźnienie odliczania (ms)`), adapter Canvas `src/services/sheetRenderer.ts`, Pinia Setup Stores `src/stores/{settings,session}.ts` oraz 13 testów Vitest.
+- **Zmienione/utworzone pliki:** `package.json`, `pnpm-lock.yaml`, `src/domain/{types,compositor,session}.ts`, `src/domain/{compositor,session}.test.ts`, `src/services/{printer,sheetRenderer}.ts`, `src/stores/{settings,session}.ts`, `docs/STATUS.md`, `history.md`.
+- **Weryfikacja:** `pnpm test` (`13 passed`, 2 pliki), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (OK), skan czystości `src/domain/` i zero `any`.
+- **Następny krok:** Krok 6 — widoki Vue 3 + `shadcn-vue` (`StartView`, `SessionView 2A/2B`, `PrintView`, `OperatorDrawer`) i integracja Live View po potwierdzeniu `TAK`.
 
 ### Wpis #11 — 2026-12-18 02:35 — Nocny audyt `roast` i zamknięcie czwartkowego checkpointu snu
 - **Co zrobiono:** Wykonano audyt `roast` po Krokach 3, 4 i rewizji *Editorial Atelier* (`093322f`), dopisano wpis do `docs/roast-log.md` oraz zamknięto czwartkowy bezpiecznik snu w `docs/STATUS.md`.

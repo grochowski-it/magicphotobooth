@@ -1,7 +1,8 @@
 import type { Result } from '@/domain/result'
+import type { PrintLayout } from '@/domain/types'
 import { invokeResult, type BackendError } from '@/services/ipc'
 
-export type PrintLayout = 'portrait_4x6' | 'strips_2x6'
+export type { PrintLayout }
 
 export interface HfpFolderStatus {
   readonly folder4x6: string
