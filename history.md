@@ -3,13 +3,19 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Etap MVP:** Kroki 2, 3, 4 i **Krok 5** ukończone; repo zsynchronizowane z GitHubem po Kroku 4 (`3e55133`), Canon EOS 1300D potwierdzony pierwszym fizycznym strzałem (`1920×1280` sRGB). Do domknięcia Kroku 1 pozostało `netsh http add urlacl` dla `:5513` oraz instalacja `DNP Hot Folder Print`.
-- **Weryfikacja:** `pnpm test` (**13 passed, 0 failed**), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (OK), 0 importów Vue/Pinia/Tauri w `src/domain/`, 0 `any` w `src/`.
-- **Następny konkretny krok:** Po akceptacji `TAK` przejście do **Kroku 6** — wdrożenie 4 cienkich widoków Vue + `shadcn-vue` (`StartView`, `SessionView` 2A/2B + Live View, `PrintView`, `OperatorDrawer`) według `docs/design/UI_SPEC.md` (*Editorial Atelier*).
+- **Etap MVP:** Kroki 2, 3, 4, 5 i **Krok 6** ukończone; zainstalowano sterownik DNP DS-RX1HS + DNP Hot Folder Print v3.4.60, dodano URLACL `:5513`, zapisano raport komercjalizacji `docs/COMMERCIAL_EVALUATION.md`. W tle działają 3 subagenty: diagnostyka Canon `:5513`, test drukarki DNP HFP i audyt `roast-me`.
+- **Weryfikacja:** `pnpm test` (**13 passed, 0 failed**), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (OK, `@fontsource/lora` offline, 0 CDN), 0 importów Vue/Pinia/Tauri w `src/domain/`, 0 `any` w `src/`.
+- **Następny konkretny krok:** Zebrać wyniki 3 subagentów (Canon, DNP, `roast-me`), wdrożyć poprawki P0 i przejść do **Kroku 7** (build `.msi` `offlineInstaller` + testy E2E).
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #13 — 2026-12-19 16:21 — Widoki Editorial Atelier (Vue 3 + shadcn-vue) i raport komercjalizacji (Krok 6)
+- **Co zrobiono:** Dodano komponenty `shadcn-vue` (`Sheet`, `Slider`, `Input`, `Separator`, `Alert`) bez CDN, wdrożono 4 widoki *Editorial Atelier* (`StartView.vue`, `SessionView.vue` 2A/2B z pełnoekranowym Live View i ukrytym GUI w odliczaniu, `PrintView.vue` z podglądem arkusza i stepperem kopii, `OperatorDrawer.vue` pod `Ctrl+Shift+O`, `ViewfinderCorners.vue`, `App.vue`) oraz utrwalono audyt licencji OSS/komercyjnych w `docs/COMMERCIAL_EVALUATION.md`.
+- **Zmienione/utworzone pliki:** `src/App.vue`, `src/style.css`, `src/components/{ViewfinderCorners,OperatorDrawer}.vue`, `src/components/ui/{sheet,slider,input,separator,alert}/*`, `src/views/{StartView,SessionView,PrintView}.vue`, `docs/COMMERCIAL_EVALUATION.md`, `docs/STATUS.md`, `history.md`.
+- **Weryfikacja:** `pnpm test` (`13 passed`), `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm run build` (OK w 5.18s), czystość `src/domain/`, zero `any` w `src/`, zero URL CDN w `src/style.css`.
+- **Następny krok:** Odebrać raporty subagentów (`Camera Diagnostics`, `DNP Printer Test`, `Roast-Me Auditor`), załatać ewentualne P0 i zbudować `.msi` w Kroku 7.
 
 ### Wpis #12 — 2026-12-19 14:46 — Czysty kompozytor TS (1240×1844, 300 DPI), maszyna stanów sesji i Pinia Setup Stores (Krok 5)
 - **Co zrobiono:** Zaimplementowano czystą warstwę domenową `src/domain/{types,compositor,session}.ts` (geometria `1240×1844 px`, `SAFE_MARGIN = 36 px`, symetryczne duplikowanie pasków wokół `x = 620 px`, `computeCoverCrop`, `patchJpegDpi` 300 DPI JFIF, niemutowalna maszyna stanów `transitionSession` i `computeCaptureTiming` z pre-triggerem pod `opóźnienie odliczania (ms)`), adapter Canvas `src/services/sheetRenderer.ts`, Pinia Setup Stores `src/stores/{settings,session}.ts` oraz 13 testów Vitest.
