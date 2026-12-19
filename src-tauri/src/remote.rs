@@ -2,26 +2,35 @@ use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::{Html, IntoResponse};
+use axum::extract::{RawQuery, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
+use crate::diagnostics::{DiagnosticBuffer, DiagnosticEntry};
 use crate::printer::PrintLayout;
 
-/// Frozen Snapshot v8 HTTP port for the mobile LAN remote trigger server.
+/// Frozen Snapshot v8 HTTP port for the mobile LAN operator pilot server.
 pub const REMOTE_PORT: u16 = 3000;
 
-/// Tauri event emitted to the main window when a mobile client triggers a session.
+/// Tauri event emitted when the operator triggers a session start from mobile pilot.
 pub const REMOTE_TRIGGER_EVENT: &str = "remote-trigger";
 
-/// Callback invoked whenever a phone successfully triggers a session start.
+/// Tauri event emitted for all operator pilot actions (`ADR-0004`).
+pub const REMOTE_ACTION_EVENT: &str = "remote-operator-action";
+
+/// Callback invoked whenever the operator triggers a session start.
 pub type TriggerHandler =
     Arc<dyn Fn(RemoteTriggerPayload) -> Result<(), String> + Send + Sync + 'static>;
+
+/// Callback invoked whenever the operator dispatches a control action from phone pilot.
+pub type ActionHandler =
+    Arc<dyn Fn(RemoteOperatorAction) -> Result<(), String> + Send + Sync + 'static>;
 
 /// Event payload emitted to the frontend when the mobile remote triggers a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,59 +40,139 @@ pub struct RemoteTriggerPayload {
     pub triggered_at_ms: u64,
 }
 
-/// Public snapshot of the LAN remote trigger server returned to OperatorDrawer.
+/// Operator control command dispatched from the authenticated phone pilot (`POST /api/action`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteOperatorAction {
+    pub action: String,
+    pub layout: Option<PrintLayout>,
+    pub copies: Option<u8>,
+    pub delta_ms: Option<i32>,
+    pub issued_at_ms: u64,
+}
+
+/// Public snapshot of the LAN operator pilot server returned to `OperatorDrawer`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteServerInfo {
     pub active: bool,
+    pub lan_available: bool,
     pub port: u16,
     pub url: String,
+    pub operator_url: String,
+    pub token: String,
     pub error: Option<String>,
+}
+
+/// Live kiosk & hardware state synchronized from frontend/backend into the phone pilot.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KioskSyncPayload {
+    pub ready: bool,
+    pub session_kind: String,
+    pub selected_layout: PrintLayout,
+    pub shot_index: u8,
+    pub total_shots: u8,
+    pub copies: u8,
+    pub countdown_delay_ms: u32,
+    pub camera_connected: bool,
+    pub printer_ready: bool,
+    pub printer_detail: String,
 }
 
 /// Mutable kiosk state shared between Tauri commands and the `axum` LAN router.
 #[derive(Debug, Clone)]
 pub struct RemoteState {
     pub kiosk_ready: bool,
+    pub session_kind: String,
     pub selected_layout: PrintLayout,
+    pub shot_index: u8,
+    pub total_shots: u8,
+    pub copies: u8,
+    pub countdown_delay_ms: u32,
+    pub camera_connected: bool,
+    pub printer_ready: bool,
+    pub printer_detail: String,
     pub active: bool,
     pub port: u16,
+    pub operator_token: String,
     pub bind_error: Option<String>,
+    pub last_test_shot_jpeg: Option<Vec<u8>>,
+    pub last_test_shot_label: Option<String>,
 }
 
 impl RemoteState {
     pub fn new(port: u16) -> Self {
         Self {
             kiosk_ready: true,
-            selected_layout: PrintLayout::default(),
+            session_kind: "idle".to_owned(),
+            selected_layout: PrintLayout::Strips2x6,
+            shot_index: 0,
+            total_shots: 3,
+            copies: 1,
+            countdown_delay_ms: 450,
+            camera_connected: false,
+            printer_ready: false,
+            printer_detail: "Sprawdzanie drukarki…".to_owned(),
             active: false,
             port,
+            operator_token: generate_operator_token(),
             bind_error: None,
+            last_test_shot_jpeg: None,
+            last_test_shot_label: None,
         }
+    }
+
+    pub fn regenerate_token(&mut self) -> String {
+        self.operator_token = generate_operator_token();
+        self.operator_token.clone()
     }
 
     pub fn info(&self) -> RemoteServerInfo {
         let ip = detect_local_ipv4();
+        let lan_available = ip != Ipv4Addr::LOCALHOST;
+        let url = format!("http://{ip}:{}", self.port);
+        let operator_url = format!("{url}/?token={}", self.operator_token);
         RemoteServerInfo {
             active: self.active,
+            lan_available,
             port: self.port,
-            url: format!("http://{ip}:{}", self.port),
+            url,
+            operator_url,
+            token: self.operator_token.clone(),
             error: self.bind_error.clone(),
         }
     }
 }
 
+fn generate_operator_token() -> String {
+    Uuid::new_v4().simple().to_string()
+}
+
 #[derive(Clone)]
 struct RouterState {
     shared: Arc<Mutex<RemoteState>>,
+    diagnostics: Arc<Mutex<DiagnosticBuffer>>,
     on_trigger: TriggerHandler,
+    on_action: ActionHandler,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RemoteApiStatus {
     ready: bool,
+    session_kind: String,
     selected_layout: PrintLayout,
+    shot_index: u8,
+    total_shots: u8,
+    copies: u8,
+    countdown_delay_ms: u32,
+    camera_connected: bool,
+    printer_ready: bool,
+    printer_detail: String,
+    has_test_shot: bool,
+    last_test_shot_label: Option<String>,
+    last_alert: Option<DiagnosticEntry>,
     port: u16,
 }
 
@@ -91,6 +180,15 @@ struct RemoteApiStatus {
 #[serde(rename_all = "camelCase")]
 struct TriggerRequest {
     layout: Option<PrintLayout>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionRequest {
+    action: String,
+    layout: Option<PrintLayout>,
+    copies: Option<u8>,
+    delta_ms: Option<i32>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -101,18 +199,59 @@ struct TriggerResponse {
     message: String,
 }
 
-/// Builds the lightweight LAN `axum` router (`GET /`, `GET /api/status`, `POST /api/trigger`).
-pub fn build_router(shared: Arc<Mutex<RemoteState>>, on_trigger: TriggerHandler) -> Router {
-    let router_state = RouterState { shared, on_trigger };
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ActionResponse {
+    ok: bool,
+    message: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResolveDiagnosticRequest {
+    id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiagnosticsResponse {
+    last_alert: Option<DiagnosticEntry>,
+    entries: Vec<DiagnosticEntry>,
+    formatted_text: String,
+}
+
+/// Builds the authenticated LAN `axum` operator pilot router (`ADR-0004`).
+pub fn build_router(
+    shared: Arc<Mutex<RemoteState>>,
+    diagnostics: Arc<Mutex<DiagnosticBuffer>>,
+    on_trigger: TriggerHandler,
+    on_action: ActionHandler,
+) -> Router {
+    let router_state = RouterState {
+        shared,
+        diagnostics,
+        on_trigger,
+        on_action,
+    };
     Router::new()
         .route("/", get(serve_mobile_page))
         .route("/api/status", get(handle_status))
         .route("/api/trigger", post(handle_trigger))
+        .route("/api/action", post(handle_action))
+        .route("/api/diagnostics", get(handle_diagnostics))
+        .route("/api/diagnostics/resolve", post(handle_resolve_diagnostic))
+        .route("/api/test-shot.jpg", get(handle_test_shot_image))
         .with_state(router_state)
 }
 
-/// Binds and serves the LAN remote trigger server on `0.0.0.0:<port>`.
-pub async fn run_server(shared: Arc<Mutex<RemoteState>>, port: u16, on_trigger: TriggerHandler) {
+/// Binds and serves the LAN operator pilot server on `0.0.0.0:<port>`.
+pub async fn run_server(
+    shared: Arc<Mutex<RemoteState>>,
+    diagnostics: Arc<Mutex<DiagnosticBuffer>>,
+    port: u16,
+    on_trigger: TriggerHandler,
+    on_action: ActionHandler,
+) {
     let bind_addr = SocketAddr::from(([0, 0, 0, 0], port));
     match TcpListener::bind(bind_addr).await {
         Ok(listener) => {
@@ -122,7 +261,7 @@ pub async fn run_server(shared: Arc<Mutex<RemoteState>>, port: u16, on_trigger: 
                 guard.bind_error = None;
             }
 
-            let app = build_router(Arc::clone(&shared), on_trigger);
+            let app = build_router(Arc::clone(&shared), diagnostics, on_trigger, on_action);
             if let Err(err) = axum::serve(listener, app).await {
                 let mut guard = shared.lock().await;
                 guard.active = false;
@@ -211,25 +350,98 @@ fn is_preferred_rfc1918(ip: Ipv4Addr) -> bool {
     (a == 192 && b == 168) || a == 10 || (a == 172 && (16..=31).contains(&b))
 }
 
-async fn serve_mobile_page() -> Html<&'static str> {
-    Html(MOBILE_REMOTE_HTML)
+fn extract_query_token(raw_query: Option<&str>) -> Option<&str> {
+    let query = raw_query?;
+    for pair in query.split('&') {
+        if let Some((key, val)) = pair.split_once('=')
+            && key == "token"
+        {
+            return Some(val);
+        }
+    }
+    None
 }
 
-async fn handle_status(State(state): State<RouterState>) -> Json<RemoteApiStatus> {
+async fn is_authorized(state: &RouterState, raw_query: Option<&str>, headers: &HeaderMap) -> bool {
+    let expected = state.shared.lock().await.operator_token.clone();
+    if let Some(q_token) = extract_query_token(raw_query)
+        && q_token == expected
+    {
+        return true;
+    }
+    if let Some(h_val) = headers
+        .get("x-operator-token")
+        .and_then(|v| v.to_str().ok())
+        && h_val == expected
+    {
+        return true;
+    }
+    false
+}
+
+fn unauthorized_json() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(ActionResponse {
+            ok: false,
+            message: "Brak autoryzacji operatora — zeskanuj kod QR z panelu budki".to_owned(),
+        }),
+    )
+        .into_response()
+}
+
+async fn serve_mobile_page(
+    State(state): State<RouterState>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    if !is_authorized(&state, query.as_deref(), &headers).await {
+        return (StatusCode::UNAUTHORIZED, Html(UNAUTHORIZED_HTML)).into_response();
+    }
+    Html(MOBILE_REMOTE_HTML).into_response()
+}
+
+async fn handle_status(
+    State(state): State<RouterState>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    if !is_authorized(&state, query.as_deref(), &headers).await {
+        return unauthorized_json();
+    }
+
+    let last_alert = state.diagnostics.lock().await.last_alert();
     let guard = state.shared.lock().await;
     let payload = RemoteApiStatus {
         ready: guard.kiosk_ready,
+        session_kind: guard.session_kind.clone(),
         selected_layout: guard.selected_layout,
+        shot_index: guard.shot_index,
+        total_shots: guard.total_shots,
+        copies: guard.copies,
+        countdown_delay_ms: guard.countdown_delay_ms,
+        camera_connected: guard.camera_connected,
+        printer_ready: guard.printer_ready,
+        printer_detail: guard.printer_detail.clone(),
+        has_test_shot: guard.last_test_shot_jpeg.is_some(),
+        last_test_shot_label: guard.last_test_shot_label.clone(),
+        last_alert,
         port: guard.port,
     };
     drop(guard);
-    Json(payload)
+    Json(payload).into_response()
 }
 
 async fn handle_trigger(
     State(state): State<RouterState>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
     payload: Option<Json<TriggerRequest>>,
-) -> impl IntoResponse {
+) -> Response {
+    if !is_authorized(&state, query.as_deref(), &headers).await {
+        return unauthorized_json();
+    }
+
     let requested_layout = payload.and_then(|Json(req)| req.layout);
 
     let (ready, effective_layout) = {
@@ -237,7 +449,6 @@ async fn handle_trigger(
         let layout = requested_layout.unwrap_or(guard.selected_layout);
         if guard.kiosk_ready {
             guard.selected_layout = layout;
-            // Atomically claim the kiosk slot inside the lock to prevent double-tap races.
             guard.kiosk_ready = false;
             (true, layout)
         } else {
@@ -253,7 +464,8 @@ async fn handle_trigger(
                 layout: effective_layout,
                 message: "Sesja jest już w toku".to_owned(),
             }),
-        );
+        )
+            .into_response();
     }
 
     let triggered_at_ms = current_unix_ms();
@@ -270,7 +482,8 @@ async fn handle_trigger(
                 layout: effective_layout,
                 message: "Wysłano sygnał startu sesji".to_owned(),
             }),
-        ),
+        )
+            .into_response(),
         Err(err) => {
             let mut guard = state.shared.lock().await;
             guard.kiosk_ready = true;
@@ -283,7 +496,123 @@ async fn handle_trigger(
                     message: format!("Nie udało się uruchomić sesji: {err}"),
                 }),
             )
+                .into_response()
         }
+    }
+}
+
+async fn handle_action(
+    State(state): State<RouterState>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+    Json(req): Json<ActionRequest>,
+) -> Response {
+    if !is_authorized(&state, query.as_deref(), &headers).await {
+        return unauthorized_json();
+    }
+
+    let action_name = req.action.trim().to_owned();
+    if action_name.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(ActionResponse {
+                ok: false,
+                message: "Brak nazwy akcji".to_owned(),
+            }),
+        )
+            .into_response();
+    }
+
+    let payload = RemoteOperatorAction {
+        action: action_name.clone(),
+        layout: req.layout,
+        copies: req.copies,
+        delta_ms: req.delta_ms,
+        issued_at_ms: current_unix_ms(),
+    };
+
+    match (state.on_action)(payload) {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(ActionResponse {
+                ok: true,
+                message: format!("Wysłano polecenie: {action_name}"),
+            }),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ActionResponse {
+                ok: false,
+                message: format!("Błąd wysyłki polecenia: {err}"),
+            }),
+        )
+            .into_response(),
+    }
+}
+
+async fn handle_diagnostics(
+    State(state): State<RouterState>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    if !is_authorized(&state, query.as_deref(), &headers).await {
+        return unauthorized_json();
+    }
+
+    let guard = state.diagnostics.lock().await;
+    let payload = DiagnosticsResponse {
+        last_alert: guard.last_alert(),
+        entries: guard.snapshot(),
+        formatted_text: guard.format_text(),
+    };
+    drop(guard);
+    Json(payload).into_response()
+}
+
+async fn handle_resolve_diagnostic(
+    State(state): State<RouterState>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+    Json(req): Json<ResolveDiagnosticRequest>,
+) -> Response {
+    if !is_authorized(&state, query.as_deref(), &headers).await {
+        return unauthorized_json();
+    }
+
+    let resolved = state.diagnostics.lock().await.resolve_entry(req.id.trim());
+    Json(ActionResponse {
+        ok: resolved,
+        message: if resolved {
+            "Oznaczono powiadomienie jako wykonane".to_owned()
+        } else {
+            "Nie znaleziono wskazanego powiadomienia".to_owned()
+        },
+    })
+    .into_response()
+}
+
+async fn handle_test_shot_image(
+    State(state): State<RouterState>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    if !is_authorized(&state, query.as_deref(), &headers).await {
+        return unauthorized_json();
+    }
+
+    let maybe_bytes = state.shared.lock().await.last_test_shot_jpeg.clone();
+    match maybe_bytes {
+        Some(bytes) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, "Brak próbnego zdjęcia").into_response(),
     }
 }
 
@@ -295,12 +624,34 @@ fn current_unix_ms() -> u64 {
     u64::try_from(millis).unwrap_or(u64::MAX)
 }
 
+const UNAUTHORIZED_HTML: &str = r##"<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Magiczny Moment — Panel operatora</title>
+  <style>
+    body { margin: 0; min-height: 100dvh; display: flex; align-items: center; justify-content: center; background: #0B1220; color: #F1EFEA; font-family: Georgia, serif; padding: 24px; text-align: center; }
+    .card { max-width: 360px; padding: 28px; border-radius: 18px; background: #111B2E; border: 1px solid rgba(214,186,115,0.28); }
+    h1 { margin: 0 0 12px; font-size: 22px; color: #DFC88A; }
+    p { margin: 0; font-size: 14px; line-height: 1.5; color: #A9B0BE; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Pilot wyłącznie dla operatora</h1>
+    <p>Zeskanuj aktualny kod QR w panelu operatora na ekranie fotobudki, aby uzyskać dostęp.</p>
+  </div>
+</body>
+</html>
+"##;
+
 const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
 <html lang="pl">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Magiczny Moment — Pilot LAN</title>
+  <title>Magiczny Moment — Pilot operatora</title>
   <style>
     :root {
       color-scheme: dark;
@@ -308,16 +659,14 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
       --bg: #0E1729;
       --panel: #111B2E;
       --active: #1A263D;
-      --border: rgba(214, 186, 115, 0.16);
-      --border-active: rgba(214, 186, 115, 0.48);
+      --border: rgba(214, 186, 115, 0.18);
+      --border-active: rgba(214, 186, 115, 0.55);
       --gold: #D6BA73;
       --gold-hover: #E2C988;
       --gold-heading: #DFC88A;
       --text: #F1EFEA;
       --text-secondary: #A9B0BE;
       --text-meta: #7D8698;
-      --paper: #F7F5EF;
-      --paper-slot: #1F2B42;
       --ok: #4CC38A;
       --ok-bg: #102422;
       --err: #E5484D;
@@ -329,449 +678,380 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
       min-height: 100dvh;
       background: var(--surface-deep);
       color: var(--text);
-      font-family: Lora, Georgia, "Times New Roman", serif;
+      font-family: Lora, Georgia, serif;
       display: flex;
       justify-content: center;
-      padding: 20px 18px env(safe-area-inset-bottom, 20px);
+      padding: 16px 16px env(safe-area-inset-bottom, 20px);
       -webkit-font-smoothing: antialiased;
     }
-    main {
-      width: 100%;
-      max-width: 390px;
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
-    header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding-top: 4px;
-    }
-    .brand {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    h1 {
-      margin: 0;
-      font-size: 21px;
-      font-weight: 600;
-      letter-spacing: -0.015em;
-      color: var(--gold-heading);
-      line-height: 1.2;
-    }
-    .meta {
-      margin: 0;
-      font-size: 12px;
-      letter-spacing: 0.015em;
-      color: var(--text-meta);
-      font-variant-numeric: tabular-nums;
-    }
-    .pill-status {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      padding: 6px 12px;
-      border-radius: 9999px;
-      font-size: 12px;
-      font-weight: 500;
-      border: 1px solid var(--border);
-      background: var(--panel);
-      color: var(--text-secondary);
-      white-space: nowrap;
-    }
-    .pill-status .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 9999px;
-      background: var(--text-meta);
-    }
-    .pill-status.ready {
-      background: var(--ok-bg);
-      color: var(--ok);
-      border-color: rgba(76, 195, 138, 0.3);
-    }
+    main { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 14px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    h1 { margin: 0; font-size: 20px; color: var(--gold-heading); }
+    .meta { margin: 2px 0 0; font-size: 12px; color: var(--text-meta); }
+    .pill-status { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--panel); color: var(--text-secondary); }
+    .pill-status .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--text-meta); }
+    .pill-status.ready { background: var(--ok-bg); color: var(--ok); border-color: rgba(76,195,138,0.35); }
     .pill-status.ready .dot { background: var(--ok); }
-    .pill-status.busy {
-      background: var(--err-bg);
-      color: var(--err);
-      border-color: rgba(229, 72, 77, 0.35);
-    }
+    .pill-status.busy { background: var(--err-bg); color: var(--err); border-color: rgba(229,72,77,0.4); }
     .pill-status.busy .dot { background: var(--err); }
 
-    .mode-block {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .mode-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 2px;
-      font-size: 12px;
-      font-variant-numeric: tabular-nums;
-    }
-    .mode-head-label { color: var(--text-meta); }
-    .mode-head-meta { color: var(--text-secondary); }
+    .alert-banner { display: none; padding: 12px 14px; border-radius: 12px; background: var(--err-bg); border: 1px solid rgba(229,72,77,0.5); color: #FFB4B7; font-size: 13px; line-height: 1.4; }
+    .alert-banner.show { display: block; }
 
-    .segmented {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 6px;
-      padding: 6px;
-      border-radius: 16px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-    }
-    .mode-btn {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 11px 12px;
-      border-radius: 10px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--text);
-      font-family: inherit;
-      text-align: left;
-      cursor: pointer;
-      transition: background-color 180ms ease, border-color 180ms ease;
-    }
-    .mode-btn.active {
-      background: var(--active);
-      border-color: var(--border-active);
-    }
-    .mode-text {
-      display: flex;
-      flex-direction: column;
-      gap: 1px;
-      min-width: 0;
-    }
-    .mode-title {
-      font-size: 14px;
-      font-weight: 600;
-      color: var(--text);
-      line-height: 1.25;
-    }
-    .mode-btn.active .mode-title { color: var(--gold-heading); }
-    .mode-desc {
-      font-size: 12px;
-      color: var(--text-meta);
-      font-variant-numeric: tabular-nums;
-    }
-    .mode-btn.active .mode-desc { color: var(--text-secondary); }
+    .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 5px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border); }
+    .tab-btn { padding: 10px 6px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--text-secondary); font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .tab-btn.active { background: var(--active); border-color: var(--border-active); color: var(--gold-heading); }
+    .tab-pane { display: none; flex-direction: column; gap: 14px; }
+    .tab-pane.active { display: flex; }
 
-    .paper-mini {
-      width: 26px;
-      height: 38px;
-      flex-shrink: 0;
-      border-radius: 3px;
-      background: var(--paper);
-      padding: 2.5px;
-      display: flex;
-      gap: 2px;
-    }
-    .paper-single {
-      width: 100%;
-      height: 100%;
-      border-radius: 1px;
-      background: var(--paper-slot);
-    }
-    .paper-col {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-    .paper-cell {
-      flex: 1;
-      border-radius: 1px;
-      background: var(--paper-slot);
-    }
+    .card { border-radius: 16px; background: var(--bg); border: 1px solid var(--border); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .card-title { font-size: 14px; font-weight: 600; color: var(--gold-heading); margin: 0; }
+    .segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .mode-btn { padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-family: inherit; text-align: left; cursor: pointer; }
+    .mode-btn.active { background: var(--active); border-color: var(--border-active); }
+    .mode-btn strong { display: block; font-size: 14px; color: var(--gold-heading); }
+    .mode-btn span { font-size: 12px; color: var(--text-secondary); }
 
-    .stage {
-      position: relative;
-      flex: 1;
-      min-height: 380px;
-      border-radius: 16px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      padding: 28px 20px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 22px;
-    }
-    .crop {
-      position: absolute;
-      width: 16px;
-      height: 16px;
-      pointer-events: none;
-    }
-    .crop.tl { top: 14px; left: 14px; border-top: 1px solid rgba(214, 186, 115, 0.45); border-left: 1px solid rgba(214, 186, 115, 0.45); }
-    .crop.tr { top: 14px; right: 14px; border-top: 1px solid rgba(214, 186, 115, 0.45); border-right: 1px solid rgba(214, 186, 115, 0.45); }
-    .crop.bl { bottom: 14px; left: 14px; border-bottom: 1px solid rgba(214, 186, 115, 0.45); border-left: 1px solid rgba(214, 186, 115, 0.45); }
-    .crop.br { bottom: 14px; right: 14px; border-bottom: 1px solid rgba(214, 186, 115, 0.45); border-right: 1px solid rgba(214, 186, 115, 0.45); }
+    .stage { align-items: center; text-align: center; padding: 24px 16px; }
+    .shutter-btn { width: 172px; height: 172px; border-radius: 999px; border: 2px solid rgba(214,186,115,0.65); background: var(--surface-deep); display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+    .shutter-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .shutter-core { width: 136px; height: 136px; border-radius: 999px; background: var(--gold); color: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-weight: 700; font-size: 15px; }
 
-    .stage-spec {
-      font-size: 12px;
-      letter-spacing: 0.04em;
-      color: var(--text-meta);
-      font-variant-numeric: tabular-nums;
-    }
+    .btn { width: 100%; min-height: 48px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-family: inherit; font-size: 15px; font-weight: 600; cursor: pointer; padding: 10px 18px; }
+    .btn.primary { background: var(--gold); color: var(--bg); border-color: var(--gold); }
+    .btn.danger { background: var(--err-bg); color: #FFB4B7; border-color: rgba(229,72,77,0.45); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .row3 { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; }
 
-    .shutter-btn {
-      position: relative;
-      width: 184px;
-      height: 184px;
-      padding: 0;
-      border: none;
-      border-radius: 9999px;
-      background: transparent;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      cursor: pointer;
-      -webkit-tap-highlight-color: transparent;
-    }
-    .shutter-btn:disabled {
-      opacity: 0.42;
-      cursor: not-allowed;
-    }
-    .shutter-dial-svg {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-    }
-    .shutter-bezel {
-      width: 148px;
-      height: 148px;
-      border-radius: 9999px;
-      background: var(--surface-deep);
-      border: 1.5px solid rgba(214, 186, 115, 0.62);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: border-color 200ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
-    }
-    .shutter-core {
-      width: 122px;
-      height: 122px;
-      border-radius: 9999px;
-      background: var(--gold);
-      color: var(--bg);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 4px;
-      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.32) inset, 0 10px 24px rgba(5, 9, 18, 0.58);
-      transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
-    }
-    .shutter-btn:not(:disabled):hover .shutter-bezel {
-      border-color: rgba(214, 186, 115, 0.92);
-    }
-    .shutter-btn:not(:disabled):hover .shutter-core {
-      background: var(--gold-hover);
-    }
-    .shutter-btn:not(:disabled):active .shutter-core {
-      transform: scale(0.94);
-    }
-    .shutter-label {
-      font-family: inherit;
-      font-size: 14px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
-    }
-
-    .feedback-group {
-      text-align: center;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .feedback {
-      margin: 0;
-      min-height: 21px;
-      font-size: 14px;
-      font-weight: 500;
-      color: var(--text);
-    }
-    .feedback-hint {
-      margin: 0;
-      font-size: 12px;
-      color: var(--text-meta);
-      font-variant-numeric: tabular-nums;
-    }
-    footer {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 12px;
-      color: var(--text-meta);
-      font-variant-numeric: tabular-nums;
-      padding: 0 2px;
-    }
+    .stepper-val { font-size: 24px; font-weight: 700; text-align: center; min-width: 44px; font-variant-numeric: tabular-nums; }
+    .stopwatch { font-size: 46px; font-weight: 700; text-align: center; color: var(--gold-heading); font-variant-numeric: tabular-nums; padding: 14px; border-radius: 14px; background: #050912; border: 1px solid var(--border); }
+    .test-img { width: 100%; border-radius: 12px; border: 1px solid var(--border); display: none; }
+    .test-img.show { display: block; }
+    .log-box { max-height: 220px; overflow-y: auto; font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.45; background: #070C17; border: 1px solid var(--border); border-radius: 10px; padding: 10px; white-space: pre-wrap; color: var(--text-secondary); }
+    .feedback { margin: 0; font-size: 13px; color: var(--text-secondary); text-align: center; min-height: 20px; }
   </style>
 </head>
 <body>
   <main>
     <header>
-      <div class="brand">
+      <div>
         <h1>Magiczny Moment</h1>
-        <p class="meta">Pilot LAN · :3000</p>
+        <p class="meta">Pilot operatora</p>
       </div>
       <div id="statusPill" class="pill-status">
-        <span class="dot" aria-hidden="true"></span>
+        <span class="dot"></span>
         <span id="statusText">Łączenie</span>
       </div>
     </header>
 
-    <section class="mode-block" aria-label="Format wydruku">
-      <div class="mode-head">
-        <span class="mode-head-label">Format wydruku</span>
-        <span id="formatMeta" class="mode-head-meta">1 ujęcie · 4×6 bez cięcia</span>
+    <div id="alertBanner" class="alert-banner"></div>
+
+    <nav class="tabs">
+      <button type="button" class="tab-btn active" data-tab="session">Sesja</button>
+      <button type="button" class="tab-btn" data-tab="calibrate">Kalibracja i test</button>
+      <button type="button" class="tab-btn" data-tab="diag">Diagnostyka</button>
+    </nav>
+
+    <!-- TAB 1: SESJA -->
+    <section id="tab-session" class="tab-pane active">
+      <div class="card">
+        <p class="card-title">Format wydruku</p>
+        <div class="segmented">
+          <button type="button" class="mode-btn" data-layout="portrait_4x6">
+            <strong>Portret</strong><span>10×15 cm · 1 zdjęcie</span>
+          </button>
+          <button type="button" class="mode-btn" data-layout="strips_2x6">
+            <strong>Dwa paski</strong><span>5×15 cm ×2 · 3 zdjęcia</span>
+          </button>
+        </div>
       </div>
-      <div class="segmented">
-        <button type="button" class="mode-btn active" data-layout="portrait_4x6">
-          <span class="paper-mini" aria-hidden="true"><span class="paper-single"></span></span>
-          <span class="mode-text">
-            <span class="mode-title">Portret</span>
-            <span class="mode-desc">10×15 cm</span>
-          </span>
+
+      <div id="idleBox" class="card stage">
+        <button id="triggerBtn" type="button" class="shutter-btn">
+          <span class="shutter-core"><span id="shutterLabel">Zrób zdjęcie</span></span>
         </button>
-        <button type="button" class="mode-btn" data-layout="strips_2x6">
-          <span class="paper-mini" aria-hidden="true">
-            <span class="paper-col"><span class="paper-cell"></span><span class="paper-cell"></span><span class="paper-cell"></span></span>
-            <span class="paper-col"><span class="paper-cell"></span><span class="paper-cell"></span><span class="paper-cell"></span></span>
-          </span>
-          <span class="mode-text">
-            <span class="mode-title">Dwa paski</span>
-            <span class="mode-desc">5×15 ×2</span>
-          </span>
-        </button>
+        <p id="feedback" class="feedback">Gotowy do rozpoczęcia sesji</p>
+      </div>
+
+      <div id="reviewBox" class="card" style="display:none;">
+        <p id="reviewTitle" class="card-title">Podgląd zdjęcia</p>
+        <button type="button" class="btn primary" data-action="accept_shot">Akceptuj i przejdź dalej</button>
+        <div class="row2">
+          <button type="button" class="btn" data-action="retake_shot">Powtórz ujęcie</button>
+          <button type="button" class="btn danger" data-action="cancel_session">Anuluj sesję</button>
+        </div>
+      </div>
+
+      <div id="printBox" class="card" style="display:none;">
+        <p class="card-title">Wydruk dla gości</p>
+        <div class="row3">
+          <button id="decCopiesBtn" type="button" class="btn">−1 kopia</button>
+          <div id="copiesVal" class="stepper-val">1</div>
+          <button id="incCopiesBtn" type="button" class="btn">+1 kopia</button>
+        </div>
+        <button type="button" class="btn primary" data-action="print_sheet">Drukuj teraz</button>
+        <div class="row2">
+          <button type="button" class="btn" data-action="restart_series">Powtórz serię</button>
+          <button type="button" class="btn" data-action="cancel_session">Nowa sesja</button>
+        </div>
       </div>
     </section>
 
-    <section class="stage">
-      <span class="crop tl" aria-hidden="true"></span>
-      <span class="crop tr" aria-hidden="true"></span>
-      <span class="crop bl" aria-hidden="true"></span>
-      <span class="crop br" aria-hidden="true"></span>
+    <!-- TAB 2: KALIBRACJA I TEST -->
+    <section id="tab-calibrate" class="tab-pane">
+      <div class="card">
+        <p class="card-title">Stoper do kalibracji migawki</p>
+        <div id="stopwatchDisplay" class="stopwatch">00:00.000</div>
+        <div class="row2">
+          <button id="swToggleBtn" type="button" class="btn primary">Start stopera</button>
+          <button id="swResetBtn" type="button" class="btn">Zeruj</button>
+        </div>
+        <div class="row3">
+          <button type="button" class="btn" data-delay="-50">−50 ms</button>
+          <div id="delayVal" class="stepper-val" style="font-size:18px;">450 ms</div>
+          <button type="button" class="btn" data-delay="50">+50 ms</button>
+        </div>
+        <p class="meta">Pokaż uruchomiony stoper do obiektywu. Jeśli zdjęcie łapie czas po zerze, kliknij +50 ms.</p>
+      </div>
 
-      <span class="stage-spec">EOS 1300D · 300 DPI</span>
-
-      <button id="triggerBtn" type="button" class="shutter-btn" aria-label="Zrób zdjęcie">
-        <svg class="shutter-dial-svg" viewBox="0 0 184 184" fill="none" aria-hidden="true">
-          <circle cx="92" cy="92" r="90" stroke="#D6BA73" stroke-opacity="0.22" stroke-width="1" />
-          <line x1="92" y1="2" x2="92" y2="9" stroke="#D6BA73" stroke-opacity="0.55" stroke-width="1.2" />
-          <line x1="92" y1="175" x2="92" y2="182" stroke="#D6BA73" stroke-opacity="0.55" stroke-width="1.2" />
-          <line x1="2" y1="92" x2="9" y2="92" stroke="#D6BA73" stroke-opacity="0.55" stroke-width="1.2" />
-          <line x1="175" y1="92" x2="182" y2="92" stroke="#D6BA73" stroke-opacity="0.55" stroke-width="1.2" />
-        </svg>
-        <span class="shutter-bezel">
-          <span class="shutter-core">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="10" />
-              <line x1="14.31" y1="8" x2="20.05" y2="17.94" />
-              <line x1="9.69" y1="8" x2="21.17" y2="8" />
-              <line x1="7.38" y1="12" x2="13.12" y2="2.06" />
-              <line x1="9.69" y1="16" x2="3.95" y2="6.06" />
-              <line x1="14.31" y1="16" x2="2.83" y2="16" />
-              <line x1="16.62" y1="12" x2="10.88" y2="21.94" />
-            </svg>
-            <span id="shutterLabel" class="shutter-label">Zrób zdjęcie</span>
-          </span>
-        </span>
-      </button>
-
-      <div class="feedback-group">
-        <p id="feedback" class="feedback" role="status" aria-live="polite">Ustaw się przed obiektywem i dotknij spustu</p>
-        <p class="feedback-hint">Odliczanie 4 · 3 · 2 · 1 pojawi się na ekranie budki</p>
+      <div class="card">
+        <p class="card-title">Próbne zdjęcie (światło, kadr i tło)</p>
+        <div class="row2">
+          <button type="button" class="btn primary" data-action="test_shot">Zrób próbne zdjęcie</button>
+          <button type="button" class="btn" data-action="test_print">Wydruk próbny (1 szt.)</button>
+        </div>
+        <p id="testShotLabel" class="meta"></p>
+        <img id="testShotImg" class="test-img" alt="Podgląd próbnego zdjęcia" />
       </div>
     </section>
 
-    <footer>
-      <span>Sieć lokalna Wi-Fi</span>
-      <span>Bez internetu</span>
-    </footer>
+    <!-- TAB 3: DIAGNOSTYKA -->
+    <section id="tab-diag" class="tab-pane">
+      <div class="card">
+        <p class="card-title">Stan sprzętu</p>
+        <p id="hwSummary" class="meta">Ładowanie statusu…</p>
+        <div class="row2">
+          <button id="copyLogsBtn" type="button" class="btn primary">Kopiuj logi</button>
+          <button id="waLogsBtn" type="button" class="btn">Wyślij WhatsApp</button>
+        </div>
+        <div id="logBox" class="log-box">Ładowanie logów…</div>
+        <button id="softRestartBtn" type="button" class="btn danger">Miękki restart sesji i aparatu</button>
+      </div>
+    </section>
   </main>
 
   <script>
-    let selectedLayout = "portrait_4x6";
-    let kioskReady = false;
+    const params = new URLSearchParams(window.location.search);
+    const TOKEN = params.get("token") || "";
+    const authHeaders = { "Content-Type": "application/json", "x-operator-token": TOKEN };
+
+    let currentStatus = null;
+    let formattedLogs = "";
+    let restartConfirmArmed = false;
+
     const statusPill = document.getElementById("statusPill");
     const statusText = document.getElementById("statusText");
-    const formatMeta = document.getElementById("formatMeta");
+    const alertBanner = document.getElementById("alertBanner");
     const triggerBtn = document.getElementById("triggerBtn");
     const shutterLabel = document.getElementById("shutterLabel");
     const feedback = document.getElementById("feedback");
-    const modeButtons = Array.from(document.querySelectorAll(".mode-btn"));
+    const idleBox = document.getElementById("idleBox");
+    const reviewBox = document.getElementById("reviewBox");
+    const reviewTitle = document.getElementById("reviewTitle");
+    const printBox = document.getElementById("printBox");
+    const copiesVal = document.getElementById("copiesVal");
+    const delayVal = document.getElementById("delayVal");
+    const testShotImg = document.getElementById("testShotImg");
+    const testShotLabel = document.getElementById("testShotLabel");
+    const hwSummary = document.getElementById("hwSummary");
+    const logBox = document.getElementById("logBox");
 
-    function renderModes() {
-      modeButtons.forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.layout === selectedLayout);
-      });
-      formatMeta.textContent = selectedLayout === "strips_2x6"
-        ? "3 ujęcia · 2×6 cięcie"
-        : "1 ujęcie · 4×6 bez cięcia";
-    }
-
-    modeButtons.forEach((btn) => {
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        selectedLayout = btn.dataset.layout;
-        renderModes();
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+        if (btn.dataset.tab === "diag") refreshDiagnostics();
       });
     });
 
+    async function sendAction(action, extra = {}) {
+      try {
+        const res = await fetch("/api/action?token=" + encodeURIComponent(TOKEN), {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({ action, ...extra }),
+        });
+        const data = await res.json();
+        feedback.textContent = data.message || "Wysłano";
+        setTimeout(refreshStatus, 250);
+      } catch (_e) {
+        feedback.textContent = "Brak połączenia z komputerem budki";
+      }
+    }
+
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => sendAction("set_layout", { layout: btn.dataset.layout }));
+    });
+    document.querySelectorAll("[data-action]").forEach((btn) => {
+      btn.addEventListener("click", () => sendAction(btn.dataset.action));
+    });
+    document.querySelectorAll("[data-delay]").forEach((btn) => {
+      btn.addEventListener("click", () => sendAction("adjust_delay", { deltaMs: Number(btn.dataset.delay) }));
+    });
+    document.getElementById("decCopiesBtn").addEventListener("click", () => {
+      const next = Math.max(1, ((currentStatus && currentStatus.copies) || 1) - 1);
+      sendAction("set_copies", { copies: next });
+    });
+    document.getElementById("incCopiesBtn").addEventListener("click", () => {
+      const next = Math.min(6, ((currentStatus && currentStatus.copies) || 1) + 1);
+      sendAction("set_copies", { copies: next });
+    });
+
+    triggerBtn.addEventListener("click", async () => {
+      if (!currentStatus || !currentStatus.ready) return;
+      triggerBtn.disabled = true;
+      shutterLabel.textContent = "Start…";
+      try {
+        const res = await fetch("/api/trigger?token=" + encodeURIComponent(TOKEN), {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({ layout: currentStatus.selectedLayout }),
+        });
+        const data = await res.json();
+        feedback.textContent = data.message || "Uruchomiono sesję";
+      } catch (_e) {
+        feedback.textContent = "Brak połączenia z komputerem budki";
+      } finally {
+        refreshStatus();
+      }
+    });
+
+    // Built-in calibration stopwatch
+    let swRunning = false, swStart = 0, swElapsed = 0, swRaf = 0;
+    const swDisplay = document.getElementById("stopwatchDisplay");
+    const swToggleBtn = document.getElementById("swToggleBtn");
+    function formatSw(ms) {
+      const m = Math.floor(ms / 60000);
+      const s = Math.floor((ms % 60000) / 1000);
+      const rem = Math.floor(ms % 1000);
+      return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0") + "." + String(rem).padStart(3, "0");
+    }
+    function tickSw() {
+      if (!swRunning) return;
+      swDisplay.textContent = formatSw(swElapsed + (performance.now() - swStart));
+      swRaf = requestAnimationFrame(tickSw);
+    }
+    swToggleBtn.addEventListener("click", () => {
+      if (swRunning) {
+        swElapsed += performance.now() - swStart;
+        swRunning = false;
+        cancelAnimationFrame(swRaf);
+        swToggleBtn.textContent = "Wznów stoper";
+      } else {
+        swStart = performance.now();
+        swRunning = true;
+        swToggleBtn.textContent = "Zatrzymaj";
+        tickSw();
+      }
+    });
+    document.getElementById("swResetBtn").addEventListener("click", () => {
+      swRunning = false;
+      swElapsed = 0;
+      cancelAnimationFrame(swRaf);
+      swDisplay.textContent = "00:00.000";
+      swToggleBtn.textContent = "Start stopera";
+    });
+
+    document.getElementById("copyLogsBtn").addEventListener("click", async () => {
+      await refreshDiagnostics();
+      try {
+        await navigator.clipboard.writeText(formattedLogs);
+        feedback.textContent = "Skopiowano logi do schowka";
+      } catch (_e) {
+        feedback.textContent = "Zaznacz i skopiuj logi z pola poniżej";
+      }
+    });
+    document.getElementById("waLogsBtn").addEventListener("click", async () => {
+      await refreshDiagnostics();
+      window.open("https://wa.me/?text=" + encodeURIComponent(formattedLogs.slice(0, 1800)), "_blank");
+    });
+
+    const softRestartBtn = document.getElementById("softRestartBtn");
+    softRestartBtn.addEventListener("click", () => {
+      if (!restartConfirmArmed) {
+        restartConfirmArmed = true;
+        softRestartBtn.textContent = "Kliknij ponownie, aby zrestartować aparat i sesję";
+        setTimeout(() => {
+          restartConfirmArmed = false;
+          softRestartBtn.textContent = "Miękki restart sesji i aparatu";
+        }, 5000);
+        return;
+      }
+      restartConfirmArmed = false;
+      softRestartBtn.textContent = "Miękki restart sesji i aparatu";
+      sendAction("soft_restart_camera");
+    });
+
+    async function refreshDiagnostics() {
+      try {
+        const res = await fetch("/api/diagnostics?token=" + encodeURIComponent(TOKEN), { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        formattedLogs = data.formattedText || "";
+        logBox.textContent = formattedLogs;
+      } catch (_e) {}
+    }
+
+    let lastTestLabel = "";
     async function refreshStatus() {
       try {
-        const res = await fetch("/api/status", { cache: "no-store" });
+        const res = await fetch("/api/status?token=" + encodeURIComponent(TOKEN), { cache: "no-store" });
         if (!res.ok) throw new Error("HTTP " + res.status);
         const data = await res.json();
-        kioskReady = Boolean(data.ready);
-        statusText.textContent = kioskReady ? "Gotowy" : "W trakcie";
-        statusPill.className = "pill-status " + (kioskReady ? "ready" : "busy");
-        shutterLabel.textContent = kioskReady ? "Zrób zdjęcie" : "Sesja trwa";
-        triggerBtn.disabled = !kioskReady;
-      } catch (_err) {
-        kioskReady = false;
+        currentStatus = data;
+
+        const kind = data.sessionKind || "idle";
+        statusText.textContent = kind === "idle" ? "Gotowy" : kind === "review" ? "Podgląd" : kind === "summary" || kind === "printed" ? "Wydruk" : kind === "error" ? "Uwaga!" : "W trakcie";
+        statusPill.className = "pill-status " + (kind === "idle" ? "ready" : "busy");
+
+        document.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.layout === data.selectedLayout));
+
+        idleBox.style.display = kind === "idle" || kind === "countdown" || kind === "shutter_iris" || kind === "capturing" || kind === "error" ? "flex" : "none";
+        reviewBox.style.display = kind === "review" ? "flex" : "none";
+        printBox.style.display = kind === "summary" || kind === "printing" || kind === "printed" ? "flex" : "none";
+
+        triggerBtn.disabled = !data.ready;
+        shutterLabel.textContent = data.ready ? "Zrób zdjęcie" : kind === "error" ? "Sprawdź alert" : "Sesja trwa";
+        reviewTitle.textContent = "Podgląd zdjęcia (" + (data.shotIndex + 1) + "/" + data.totalShots + ")";
+        copiesVal.textContent = String(data.copies || 1);
+        delayVal.textContent = String(data.countdownDelayMs) + " ms";
+        hwSummary.textContent = "Aparat: " + (data.cameraConnected ? "Połączony" : "OFFLINE") + " · Drukarka: " + (data.printerReady ? "Gotowa" : data.printerDetail);
+
+        if (data.lastAlert) {
+          alertBanner.textContent = "ALERT [" + data.lastAlert.source + "]: " + data.lastAlert.message;
+          alertBanner.classList.add("show");
+        } else {
+          alertBanner.classList.remove("show");
+        }
+
+        if (data.hasTestShot && data.lastTestShotLabel && data.lastTestShotLabel !== lastTestLabel) {
+          lastTestLabel = data.lastTestShotLabel;
+          testShotLabel.textContent = data.lastTestShotLabel;
+          testShotImg.src = "/api/test-shot.jpg?token=" + encodeURIComponent(TOKEN) + "&t=" + Date.now();
+          testShotImg.classList.add("show");
+        }
+      } catch (_e) {
         statusText.textContent = "Offline";
         statusPill.className = "pill-status busy";
-        shutterLabel.textContent = "Brak połączenia";
         triggerBtn.disabled = true;
       }
     }
 
-    triggerBtn.addEventListener("click", async () => {
-      if (!kioskReady) return;
-      triggerBtn.disabled = true;
-      shutterLabel.textContent = "Start…";
-      feedback.textContent = "Wysyłanie sygnału startu";
-      try {
-        const res = await fetch("/api/trigger", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ layout: selectedLayout })
-        });
-        const data = await res.json();
-        feedback.textContent = data.message || (res.ok ? "Spójrz w obiektyw" : "Nie można uruchomić sesji");
-      } catch (_err) {
-        feedback.textContent = "Błąd połączenia z serwerem LAN";
-      } finally {
-        await refreshStatus();
-      }
-    });
-
-    renderModes();
     refreshStatus();
-    setInterval(refreshStatus, 2000);
+    setInterval(refreshStatus, 1500);
   </script>
 </body>
 </html>
@@ -783,20 +1063,22 @@ mod tests {
 
     async fn spawn_test_remote(
         shared: Arc<Mutex<RemoteState>>,
-    ) -> (String, Arc<Mutex<Vec<RemoteTriggerPayload>>>) {
+    ) -> (String, String, Arc<Mutex<Vec<RemoteTriggerPayload>>>) {
+        let token = shared.lock().await.operator_token.clone();
         let captured = Arc::new(Mutex::new(Vec::<RemoteTriggerPayload>::new()));
         let captured_clone = Arc::clone(&captured);
+        let diag = Arc::new(Mutex::new(DiagnosticBuffer::new()));
 
-        let handler: TriggerHandler = Arc::new(move |payload| {
+        let trigger_handler: TriggerHandler = Arc::new(move |payload| {
             let captured_inner = Arc::clone(&captured_clone);
-            // Safe in unit tests: try_lock succeeds because test invokes sequentially.
             if let Ok(mut guard) = captured_inner.try_lock() {
                 guard.push(payload);
             }
             Ok(())
         });
+        let action_handler: ActionHandler = Arc::new(|_action| Ok(()));
 
-        let app = build_router(shared, handler);
+        let app = build_router(shared, diag, trigger_handler, action_handler);
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind ephemeral port");
@@ -805,29 +1087,45 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        (format!("http://{addr}"), captured)
+        (format!("http://{addr}"), token, captured)
     }
 
     #[tokio::test]
-    async fn serves_mobile_page_and_triggers_when_kiosk_ready() {
+    async fn blocks_unauthenticated_guests_and_triggers_for_authenticated_operator() {
         let shared = Arc::new(Mutex::new(RemoteState::new(REMOTE_PORT)));
-        let (base_url, captured) = spawn_test_remote(Arc::clone(&shared)).await;
+        let (base_url, token, captured) = spawn_test_remote(Arc::clone(&shared)).await;
         let client = reqwest::Client::new();
 
-        let html = client
+        // Guest without token must get 401 Unauthorized on both HTML and API.
+        let unauth_html = client
             .get(format!("{base_url}/"))
             .send()
             .await
-            .expect("GET / ok")
+            .expect("GET / without token");
+        assert_eq!(unauth_html.status(), StatusCode::UNAUTHORIZED);
+
+        let unauth_api = client
+            .get(format!("{base_url}/api/status"))
+            .send()
+            .await
+            .expect("GET /api/status without token");
+        assert_eq!(unauth_api.status(), StatusCode::UNAUTHORIZED);
+
+        // Authenticated operator with QR token succeeds.
+        let html = client
+            .get(format!("{base_url}/?token={token}"))
+            .send()
+            .await
+            .expect("GET / with token")
             .text()
             .await
             .expect("read html");
-        assert!(html.contains("Zrób zdjęcie"));
-        assert!(html.contains("Pilot LAN"));
+        assert!(html.contains("Pilot operatora"));
+        assert!(html.contains("Stoper do kalibracji"));
 
         let status_body: RemoteApiStatus = serde_json::from_str(
             &client
-                .get(format!("{base_url}/api/status"))
+                .get(format!("{base_url}/api/status?token={token}"))
                 .send()
                 .await
                 .expect("GET /api/status")
@@ -840,7 +1138,7 @@ mod tests {
         assert_eq!(status_body.port, REMOTE_PORT);
 
         let trigger_res = client
-            .post(format!("{base_url}/api/trigger"))
+            .post(format!("{base_url}/api/trigger?token={token}"))
             .header("content-type", "application/json")
             .body(r#"{"layout":"strips_2x6"}"#)
             .send()
@@ -852,9 +1150,9 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].layout, PrintLayout::Strips2x6);
 
-        // Rapid double-tap must immediately receive 409 Conflict because kiosk_ready was claimed atomically.
+        // Rapid double-tap immediately receives 409 Conflict.
         let second_trigger = client
-            .post(format!("{base_url}/api/trigger"))
+            .post(format!("{base_url}/api/trigger?token={token}"))
             .header("content-type", "application/json")
             .body(r#"{"layout":"strips_2x6"}"#)
             .send()
@@ -869,11 +1167,11 @@ mod tests {
         let shared = Arc::new(Mutex::new(RemoteState::new(REMOTE_PORT)));
         shared.lock().await.kiosk_ready = false;
 
-        let (base_url, captured) = spawn_test_remote(shared).await;
+        let (base_url, token, captured) = spawn_test_remote(shared).await;
         let client = reqwest::Client::new();
 
         let res = client
-            .post(format!("{base_url}/api/trigger"))
+            .post(format!("{base_url}/api/trigger?token={token}"))
             .header("content-type", "application/json")
             .body(r#"{"layout":"portrait_4x6"}"#)
             .send()

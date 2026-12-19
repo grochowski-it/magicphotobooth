@@ -20,7 +20,8 @@
         "minHeight": 640,
         "resizable": true,
         "decorations": false,
-        "fullscreen": true
+        "fullscreen": true,
+        "alwaysOnTop": true
       }
     ],
     "security": {

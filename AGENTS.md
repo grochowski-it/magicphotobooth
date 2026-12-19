@@ -28,7 +28,8 @@
 Aby dowolny lokalny model AI (bez dostępu do chmury i bez historii czatu Antigravity) mógł natychmiast kontynuować pracę:
 
 1. **Przeczytaj najpierw [`GEMINI.md`](./GEMINI.md)** — zamrożony stack, reguły i granice zatrzymania.
-2. **Przeczytaj [`history.md`](./history.md)** — sekcję `## Aktualny punkt stopu` oraz ostatnie 3–5 mikro-raportów (każdy ma 4–6 linijek: co zrobiono, zmienione pliki, wynik weryfikacji, następny krok).
-3. **Przeczytaj [`docs/STATUS.md`](./docs/STATUS.md)** oraz właściwy **`docs/adr/*.md`** dla bieżącego etapu.
+2. **Przeczytaj [`docs/CLOUD_VM_HANDOFF.md`](./docs/CLOUD_VM_HANDOFF.md)** — jeśli pracujesz w chmurze / VM bez sprzętu (wszystkie wytyczne Mateusza, personalia **Darek**, zasada zero przeprosin, prawo subagentów do sporu, lista zadań do dokończenia bez sprzętu).
+3. **Przeczytaj [`history.md`](./history.md)** — sekcję `## Aktualny punkt stopu` oraz ostatnie 3–5 mikro-raportów (każdy ma 4–6 linijek: co zrobiono, zmienione pliki, wynik weryfikacji, następny krok).
+4. **Przeczytaj [`docs/STATUS.md`](./docs/STATUS.md)** oraz właściwy **`docs/adr/*.md`** dla bieżącego etapu (`0001`–`0004`).
 4. **Sprawdź stan repozytorium:** `git status` oraz `git log -n 5 --oneline`.
 5. **Kontynuuj w trybie `TAK / POPRAW`:** wykonaj jeden spójny krok, uruchom weryfikację (`pnpm exec vue-tsc --noEmit` / `cargo check`), zaktualizuj `history.md` (4–6 linijek po polsku) oraz `docs/STATUS.md`, a następnie zrób lokalny commit.

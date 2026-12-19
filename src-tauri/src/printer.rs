@@ -1,7 +1,11 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -9,6 +13,12 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::CommandError;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Default Windows spooler queue name for DNP DS-RX1HS direct ZERO-GUI printing (`ADR-0004`).
+pub const DEFAULT_PRINTER_QUEUE_NAME: &str = "DS-RX1";
 
 /// Maximum number of copies allowed in a single print submission.
 pub const MAX_COPIES: u8 = 6;
@@ -80,7 +90,23 @@ pub struct HfpFolderStatus {
     pub folder_2x6_ready: bool,
 }
 
-/// Summary returned after writing `N` print copies into a DNP HFP folder.
+/// Live status of the Windows direct printer queue (`DS-RX1`, ZERO-GUI per `ADR-0004`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectPrinterStatus {
+    pub queue_name: String,
+    pub found: bool,
+    pub ready: bool,
+    pub is_offline: bool,
+    pub is_in_error: bool,
+    pub is_out_of_paper: bool,
+    pub is_paper_jammed: bool,
+    pub is_door_opened: bool,
+    pub jobs: u32,
+    pub detail: String,
+}
+
+/// Summary returned after sending `N` copies to the printer (direct queue or HFP).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrintJobResult {
@@ -107,6 +133,222 @@ pub fn decode_sheet_jpeg(encoded: &str) -> Result<Vec<u8>, CommandError> {
     STANDARD.decode(payload).map_err(|err| {
         CommandError::PrinterInvalidInput(format!("invalid base64 JPEG payload: {err}"))
     })
+}
+
+/// Inspects live readiness of the Windows printer queue (`DS-RX1`) without GUI or WMI hangs.
+pub async fn inspect_direct_printer(
+    queue_name: String,
+) -> Result<DirectPrinterStatus, CommandError> {
+    tokio::task::spawn_blocking(move || {
+        let safe_name = sanitize_ps_single_quoted(&queue_name);
+        let script = format!(
+            "$ErrorActionPreference='Stop'; \
+             Add-Type -AssemblyName System.Printing; \
+             $srv = New-Object System.Printing.LocalPrintServer; \
+             $q = $srv.GetPrintQueue('{safe_name}'); \
+             $q.Refresh(); \
+             $ready = (-not $q.IsOffline) -and (-not $q.IsInError) -and (-not $q.IsOutOfPaper) -and (-not $q.IsPaperJammed) -and (-not $q.IsDoorOpened); \
+             $obj = @{{ \
+               queueName = $q.Name; \
+               found = $true; \
+               ready = $ready; \
+               isOffline = [bool]$q.IsOffline; \
+               isInError = [bool]$q.IsInError; \
+               isOutOfPaper = [bool]$q.IsOutOfPaper; \
+               isPaperJammed = [bool]$q.IsPaperJammed; \
+               isDoorOpened = [bool]$q.IsDoorOpened; \
+               jobs = [int]$q.NumberOfJobs; \
+               detail = if ($ready) {{ 'Drukarka gotowa (ZERO-GUI)' }} else {{ 'Sprawdź stan drukarki (papier/pokrywa/USB)' }} \
+             }}; \
+             $obj | ConvertTo-Json -Compress"
+        );
+
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script]);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        let output = match cmd.output() {
+            Ok(out) => out,
+            Err(err) => {
+                return Ok(DirectPrinterStatus {
+                    queue_name,
+                    found: false,
+                    ready: false,
+                    is_offline: true,
+                    is_in_error: true,
+                    is_out_of_paper: false,
+                    is_paper_jammed: false,
+                    is_door_opened: false,
+                    jobs: 0,
+                    detail: format!("Nie można uruchomić odczytu kolejki: {err}"),
+                });
+            }
+        };
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Ok(DirectPrinterStatus {
+                queue_name,
+                found: false,
+                ready: false,
+                is_offline: true,
+                is_in_error: true,
+                is_out_of_paper: false,
+                is_paper_jammed: false,
+                is_door_opened: false,
+                jobs: 0,
+                detail: format!("Kolejka drukarki niedostępna: {}", stderr.trim()),
+            });
+        }
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        match serde_json::from_str::<DirectPrinterStatus>(stdout.trim()) {
+            Ok(status) => Ok(status),
+            Err(err) => Ok(DirectPrinterStatus {
+                queue_name,
+                found: false,
+                ready: false,
+                is_offline: true,
+                is_in_error: true,
+                is_out_of_paper: false,
+                is_paper_jammed: false,
+                is_door_opened: false,
+                jobs: 0,
+                detail: format!("Niepoprawna odpowiedź statusu drukarki: {err}"),
+            }),
+        }
+    })
+    .await
+    .map_err(|err| CommandError::Internal(format!("direct printer inspect task failed: {err}")))?
+}
+
+/// Prints `copies` full-bleed `1240 x 1844 px` (300 DPI) JPEG sheets directly to the Windows
+/// `DS-RX1` print queue via native `PrintTicket` (`PR_4x6` + `MarginOff` + `CUT_STANDARD`/`CUT_2INCH`)
+/// with zero external GUI windows (`ADR-0004`).
+pub async fn print_direct_to_queue(
+    queue_name: String,
+    layout: PrintLayout,
+    jpeg_bytes: Vec<u8>,
+    copies: u8,
+) -> Result<PrintJobResult, CommandError> {
+    validate_print_input(&jpeg_bytes, copies)?;
+
+    tokio::task::spawn_blocking(move || {
+        let batch_id = Uuid::new_v4().simple().to_string();
+        let short_id = &batch_id[..8];
+        let temp_jpg = std::env::temp_dir().join(format!(
+            "mpb_direct_{}_{short_id}.jpg",
+            layout.file_slug()
+        ));
+
+        {
+            let mut f = File::create(&temp_jpg).map_err(|err| {
+                CommandError::PrinterIo(format!(
+                    "failed creating temp print file {}: {err}",
+                    temp_jpg.display()
+                ))
+            })?;
+            f.write_all(&jpeg_bytes).map_err(|err| {
+                CommandError::PrinterIo(format!("failed writing temp print JPEG: {err}"))
+            })?;
+            f.sync_all().map_err(|err| {
+                CommandError::PrinterIo(format!("failed syncing temp print JPEG: {err}"))
+            })?;
+        }
+
+        let cutter_option = match layout {
+            PrintLayout::Portrait4x6 => "CUT_STANDARD",
+            PrintLayout::Strips2x6 => "CUT_2INCH",
+        };
+        let safe_queue = sanitize_ps_single_quoted(&queue_name);
+        let safe_path = sanitize_ps_single_quoted(&temp_jpg.to_string_lossy());
+
+        let script = format!(
+            "$ErrorActionPreference='Stop'; \
+             Add-Type -AssemblyName System.Printing, ReachFramework, PresentationCore, WindowsBase; \
+             $srv = New-Object System.Printing.LocalPrintServer; \
+             $q = $srv.GetPrintQueue('{safe_queue}'); \
+             $q.Refresh(); \
+             if ($q.IsOffline) {{ throw 'Drukarka jest offline (sprawdź USB i zasilanie)'; }}; \
+             if ($q.IsOutOfPaper) {{ throw 'Brak papieru w drukarce DNP'; }}; \
+             if ($q.IsPaperJammed) {{ throw 'Zacięcie papieru w drukarce DNP'; }}; \
+             if ($q.IsDoorOpened) {{ throw 'Otwarta pokrywa drukarki DNP'; }}; \
+             $capsXml = (New-Object System.IO.StreamReader ($q.GetPrintCapabilitiesAsXml())).ReadToEnd(); \
+             $oemMatch = [regex]::Match($capsXml, 'xmlns:ns0000=\"([^\"]+)\"'); \
+             if (-not $oemMatch.Success) {{ throw 'Sterownik drukarki nie zwrócił przestrzeni nazw OEM (DS-RX1)'; }}; \
+             $oemNs = $oemMatch.Groups[1].Value; \
+             $ticketXml = '<?xml version=\"1.0\" encoding=\"UTF-8\"?><psf:PrintTicket xmlns:psf=\"http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework\" xmlns:psk=\"http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords\" xmlns:ns0000=\"' + $oemNs + '\" version=\"1\"><psf:Feature name=\"psk:PageMediaSize\"><psf:Option name=\"ns0000:PR_4x6\" /></psf:Feature><psf:Feature name=\"psk:PageOrientation\"><psf:Option name=\"psk:Portrait\" /></psf:Feature><psf:Feature name=\"ns0000:DocumentPrintMargin\"><psf:Option name=\"ns0000:MarginOff\" /></psf:Feature><psf:Feature name=\"ns0000:DocumentCUTTERCONTROL\"><psf:Option name=\"ns0000:{cutter_option}\" /></psf:Feature></psf:PrintTicket>'; \
+             $ms = New-Object System.IO.MemoryStream (,[System.Text.Encoding]::UTF8.GetBytes($ticketXml)); \
+             $delta = New-Object System.Printing.PrintTicket $ms; \
+             $validated = $q.MergeAndValidatePrintTicket($q.DefaultPrintTicket, $delta).ValidatedPrintTicket; \
+             $caps = $q.GetPrintCapabilities($validated); \
+             $w = $caps.PageImageableArea.ExtentWidth; \
+             $h = $caps.PageImageableArea.ExtentHeight; \
+             $bmp = New-Object System.Windows.Media.Imaging.BitmapImage; \
+             $bmp.BeginInit(); \
+             $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad; \
+             $bmp.UriSource = New-Object System.Uri('{safe_path}'); \
+             $bmp.EndInit(); \
+             $bmp.Freeze(); \
+             for ($i = 1; $i -le {copies}; $i++) {{ \
+               $vis = New-Object System.Windows.Media.DrawingVisual; \
+               $dc = $vis.RenderOpen(); \
+               $dc.DrawImage($bmp, (New-Object System.Windows.Rect(0, 0, $w, $h))); \
+               $dc.Close(); \
+               $writer = [System.Printing.PrintQueue]::CreateXpsDocumentWriter($q); \
+               $writer.Write($vis, $validated); \
+             }}; \
+             Write-Output 'DIRECT_PRINT_OK'"
+        );
+
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-STA",
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &script,
+        ]);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        let result = cmd.output();
+        let _ = fs::remove_file(&temp_jpg);
+
+        let output = result.map_err(|err| {
+            CommandError::PrinterIo(format!("failed launching Windows print spooler helper: {err}"))
+        })?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            return Err(CommandError::PrinterIo(format!(
+                "direct print to '{queue_name}' failed: {} {}",
+                stderr.trim(),
+                stdout.trim()
+            )));
+        }
+
+        let written_files = (1..=copies)
+            .map(|idx| format!("job_{idx:02}_of_{copies:02}_{}_{short_id}", layout.file_slug()))
+            .collect();
+
+        Ok(PrintJobResult {
+            layout,
+            target_folder: format!("Kolejka Windows: {queue_name} ({cutter_option})"),
+            copies_written: copies,
+            written_files,
+        })
+    })
+    .await
+    .map_err(|err| CommandError::Internal(format!("direct print task failed: {err}")))?
+}
+
+fn sanitize_ps_single_quoted(input: &str) -> String {
+    input.replace('\'', "''")
 }
 
 /// Checks whether both configured HFP folders exist on disk without blocking the async runtime.

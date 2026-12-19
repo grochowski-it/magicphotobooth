@@ -5,7 +5,8 @@ use serde::Serialize;
 use crate::error::CommandError;
 
 /// Frozen Snapshot v8 digiCamControl local HTTP server base URL.
-pub const DEFAULT_CAMERA_BASE_URL: &str = "http://localhost:5513";
+/// Uses explicit IPv4 `127.0.0.1` instead of `localhost` to avoid Windows IPv6 `::1` 2-second fallback lag.
+pub const DEFAULT_CAMERA_BASE_URL: &str = "http://127.0.0.1:5513";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -71,11 +72,13 @@ impl CameraClient {
         }
     }
 
-    /// Opens Live View in digiCamControl (`/?CMD=LiveViewWnd_Show`).
+    /// Opens Live View in digiCamControl (`/?CMD=LiveViewWnd_Show`) and immediately
+    /// minimizes digiCamControl windows so `LiveViewWnd` never pops over the kiosk.
     pub async fn start_live_view(&self) -> Result<(), CommandError> {
         let _ = self
             .get_text("/?CMD=LiveViewWnd_Show", COMMAND_TIMEOUT)
             .await?;
+        let _ = self.minimize_windows().await;
         Ok(())
     }
 
@@ -92,9 +95,10 @@ impl CameraClient {
         Ok(())
     }
 
-    /// Triggers shutter capture (`/?CMD=Capture`).
+    /// Triggers shutter capture without blocking on autofocus (`/?CMD=CaptureNoAf`),
+    /// avoiding silent AF hangs in dim wedding halls (Canon EOS 1300D measured ~550 ms).
     pub async fn capture(&self) -> Result<(), CommandError> {
-        let _ = self.get_text("/?CMD=Capture", CAPTURE_TIMEOUT).await?;
+        let _ = self.get_text("/?CMD=CaptureNoAf", CAPTURE_TIMEOUT).await?;
         Ok(())
     }
 
@@ -126,6 +130,17 @@ impl CameraClient {
     /// Minimizes digiCamControl windows (`/?CMD=All_Minimize`).
     pub async fn minimize_windows(&self) -> Result<(), CommandError> {
         let _ = self.get_text("/?CMD=All_Minimize", COMMAND_TIMEOUT).await?;
+        Ok(())
+    }
+
+    /// Configures Canon EOS 1300D to full-resolution `Large Fine JPEG` over digiCamControl HTTP.
+    pub async fn set_large_fine_jpeg(&self) -> Result<(), CommandError> {
+        let _ = self
+            .get_text(
+                "/?slc=set&param1=compressionsetting&param2=Large%20Fine%20JPEG",
+                COMMAND_TIMEOUT,
+            )
+            .await?;
         Ok(())
     }
 
@@ -318,8 +333,9 @@ mod tests {
             vec![
                 "slc=get&param1=lastcaptured&param2=",
                 "CMD=LiveViewWnd_Show",
+                "CMD=All_Minimize",
                 "CMD=LiveViewWnd_Hide",
-                "CMD=Capture",
+                "CMD=CaptureNoAf",
                 "slc=get&param1=lastcaptured&param2=",
                 "CMD=All_Minimize",
             ]

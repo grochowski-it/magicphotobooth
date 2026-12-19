@@ -42,7 +42,7 @@ function canvasToJpegBytes(canvas: HTMLCanvasElement, quality: number): Promise<
   })
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
+export function bytesToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000
   const chunks: string[] = []
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -54,12 +54,13 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 /**
  * Renders captured shots onto a 1240 x 1844 px offscreen Canvas according to the pure
- * domain SheetPlan, injects explicit 300 DPI JFIF metadata, and returns both a blob
- * preview URL and a base64 JPEG payload ready for DNP Hot Folder Print.
+ * domain SheetPlan, optionally overlays a custom wedding PNG frame (`1240 x 1844 px`),
+ * injects explicit 300 DPI JFIF metadata, and returns both a blob preview URL and base64 JPEG.
  */
 export async function renderPrintSheet(
   layout: PrintLayout,
   photoUrls: readonly string[],
+  frameOverlayUrl?: string | null,
 ): Promise<Result<ComposedSheet, string>> {
   const planResult = buildSheetPlan(layout, photoUrls.length)
   if (!planResult.ok) {
@@ -119,7 +120,10 @@ export async function renderPrintSheet(
       )
     }
 
-    if (plan.footers.length > 0) {
+    if (frameOverlayUrl) {
+      const overlayImg = await loadImage(frameOverlayUrl)
+      ctx.drawImage(overlayImg, 0, 0, plan.width, plan.height)
+    } else if (plan.footers.length > 0) {
       ctx.fillStyle = '#0E1729'
       ctx.font = '500 32px Lora, Georgia, serif'
       ctx.textAlign = 'center'

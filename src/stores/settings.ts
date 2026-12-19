@@ -9,26 +9,51 @@ import {
 } from '@/domain/types'
 import {
   checkCameraStatus,
+  fetchCameraCapturedImage,
+  getLastCapturedFilename,
   minimizeCameraWindows,
+  stopCameraLiveView,
+  triggerCameraCapture,
   type CameraStatus,
 } from '@/services/camera'
 import {
+  clearDiagnosticAlert,
+  exitToDesktop,
+  getAutostartEnabled,
+  getDiagnosticLogs,
+  pushDiagnosticLog,
+  setAutostartEnabled,
+  softRestartCameraBackend,
+  type DiagnosticEntry,
+} from '@/services/orchestrator'
+import {
+  getArchivePaths,
+  getDirectPrinterStatus,
   getHfpFolders,
+  setArchiveEventName,
   setHfpFolders,
+  submitPrintSheet,
+  type ArchivePaths,
+  type DirectPrinterStatus,
   type HfpFolderStatus,
 } from '@/services/printer'
 import {
   getRemoteServerInfo,
+  publishRemoteTestShot,
+  regenerateRemoteToken,
   type RemoteServerInfo,
 } from '@/services/remote'
+import { bytesToBase64, renderPrintSheet } from '@/services/sheetRenderer'
 
-const STORAGE_KEY = 'magicphotobooth.settings.v1'
+const STORAGE_KEY = 'magicphotobooth.settings.v2'
 
 interface PersistedSettings {
   readonly countdownDelayMs?: number
   readonly selectedLayout?: PrintLayout
-  readonly folder4x6?: string
-  readonly folder2x6?: string
+  readonly eventName?: string
+  readonly autoPowerOffConfirmed?: boolean
+  readonly frame4x6DataUrl?: string | null
+  readonly frame2x6DataUrl?: string | null
 }
 
 function readPersistedSettings(): PersistedSettings {
@@ -45,8 +70,13 @@ function readPersistedSettings(): PersistedSettings {
         rec.selectedLayout === 'portrait_4x6' || rec.selectedLayout === 'strips_2x6'
           ? rec.selectedLayout
           : undefined,
-      folder4x6: typeof rec.folder4x6 === 'string' ? rec.folder4x6 : undefined,
-      folder2x6: typeof rec.folder2x6 === 'string' ? rec.folder2x6 : undefined,
+      eventName: typeof rec.eventName === 'string' ? rec.eventName : undefined,
+      autoPowerOffConfirmed:
+        typeof rec.autoPowerOffConfirmed === 'boolean' ? rec.autoPowerOffConfirmed : undefined,
+      frame4x6DataUrl:
+        typeof rec.frame4x6DataUrl === 'string' ? rec.frame4x6DataUrl : null,
+      frame2x6DataUrl:
+        typeof rec.frame2x6DataUrl === 'string' ? rec.frame2x6DataUrl : null,
     }
   } catch {
     return {}
@@ -61,7 +91,23 @@ function writePersistedSettings(settings: PersistedSettings): void {
   }
 }
 
-/** Persisted kiosk configuration and live hardware telemetry (Pinia Setup Store). */
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+function readImageDimensions(url: string): Promise<{ width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight })
+    img.onerror = () => resolve(null)
+    img.src = url
+  })
+}
+
+/**
+ * Persisted kiosk configuration, ZERO-GUI hardware telemetry (`DS-RX1`, Canon `:5513`),
+ * custom wedding PNG frames (`1240x1844`), event archive folder, and studio test shots.
+ */
 export const useSettingsStore = defineStore('settings', () => {
   const initial = readPersistedSettings()
 
@@ -75,43 +121,71 @@ export const useSettingsStore = defineStore('settings', () => {
   const selectedLayout = shallowRef<PrintLayout>(
     initial.selectedLayout ?? DEFAULT_CALIBRATION_SETTINGS.selectedLayout,
   )
-  const folder4x6 = shallowRef<string>(
-    initial.folder4x6 ?? DEFAULT_CALIBRATION_SETTINGS.folder4x6,
-  )
-  const folder2x6 = shallowRef<string>(
-    initial.folder2x6 ?? DEFAULT_CALIBRATION_SETTINGS.folder2x6,
-  )
+  const eventName = shallowRef<string>(initial.eventName ?? '')
+  const autoPowerOffConfirmed = shallowRef<boolean>(initial.autoPowerOffConfirmed ?? false)
+  const frame4x6DataUrl = shallowRef<string | null>(initial.frame4x6DataUrl ?? null)
+  const frame2x6DataUrl = shallowRef<string | null>(initial.frame2x6DataUrl ?? null)
 
   const cameraStatus = shallowRef<CameraStatus | null>(null)
+  const printerStatus = shallowRef<DirectPrinterStatus | null>(null)
   const hfpStatus = shallowRef<HfpFolderStatus | null>(null)
-  const remoteInfo = shallowRef<RemoteServerInfo | null>(null)
-  const lastSettingsError = shallowRef<string | null>(null)
+  const folder4x6 = shallowRef<string>(DEFAULT_CALIBRATION_SETTINGS.folder4x6)
+  const folder2x6 = shallowRef<string>(DEFAULT_CALIBRATION_SETTINGS.folder2x6)
   const isSavingFolders = shallowRef<boolean>(false)
+  const archivePaths = shallowRef<ArchivePaths | null>(null)
+  const remoteInfo = shallowRef<RemoteServerInfo | null>(null)
+  const autostartEnabled = shallowRef<boolean>(false)
+  const diagnosticLogs = shallowRef<readonly DiagnosticEntry[]>([])
+  const lastSettingsError = shallowRef<string | null>(null)
+  const autoSaveNotice = shallowRef<string | null>(null)
+
+  const testShotPreviewUrl = shallowRef<string | null>(null)
+  const testShotInfo = shallowRef<string | null>(null)
+  const isRunningTestShot = shallowRef<boolean>(false)
+  const isRunningTestPrint = shallowRef<boolean>(false)
+  const isRestartingCamera = shallowRef<boolean>(false)
+
+  let autoSaveTimer: number | null = null
 
   const activeLayoutSpec = computed(() => getLayoutSpec(selectedLayout.value))
   const isCameraConnected = computed(() => cameraStatus.value?.connected ?? false)
-  const isActiveHfpFolderReady = computed(() => {
-    if (!hfpStatus.value) return false
-    return selectedLayout.value === 'portrait_4x6'
-      ? hfpStatus.value.folder4x6Ready
-      : hfpStatus.value.folder2x6Ready
-  })
+  const isPrinterReady = computed(() => printerStatus.value?.ready ?? false)
+  const isActiveHfpFolderReady = computed(() => isPrinterReady.value)
+  const activeFrameDataUrl = computed(() =>
+    selectedLayout.value === 'portrait_4x6' ? frame4x6DataUrl.value : frame2x6DataUrl.value,
+  )
   const totalPhysicalPieces = computed(
     () => copies.value * activeLayoutSpec.value.physicalPiecesPerSheet,
   )
 
-  function persist(): void {
+  function flashAutoSaved(label = 'Zapisano automatycznie'): void {
+    autoSaveNotice.value = label
+    if (autoSaveTimer !== null) {
+      window.clearTimeout(autoSaveTimer)
+    }
+    autoSaveTimer = window.setTimeout(() => {
+      autoSaveNotice.value = null
+      autoSaveTimer = null
+    }, 2200)
+  }
+
+  function persist(showNotice = false): void {
     writePersistedSettings({
       countdownDelayMs: countdownDelayMs.value,
       selectedLayout: selectedLayout.value,
-      folder4x6: folder4x6.value,
-      folder2x6: folder2x6.value,
+      eventName: eventName.value,
+      autoPowerOffConfirmed: autoPowerOffConfirmed.value,
+      frame4x6DataUrl: frame4x6DataUrl.value,
+      frame2x6DataUrl: frame2x6DataUrl.value,
     })
+    if (showNotice) {
+      flashAutoSaved()
+    }
   }
 
   function setCountdownDelayMs(ms: number): void {
     countdownDelayMs.value = clampCountdownDelayMs(ms)
-    persist()
+    persist(true)
   }
 
   function adjustCountdownDelay(deltaMs: number): void {
@@ -135,55 +209,114 @@ export const useSettingsStore = defineStore('settings', () => {
     persist()
   }
 
-  /** Pushes persisted operator HFP folder paths into Rust before polling hardware status. */
-  async function hydrateBackendFolders(): Promise<void> {
-    const f4 = folder4x6.value.trim()
-    const f2 = folder2x6.value.trim()
-    if (!f4 || !f2) return
-    const res = await setHfpFolders(f4, f2)
-    if (res.ok) {
-      hfpStatus.value = res.value
-      folder4x6.value = res.value.folder4x6
-      folder2x6.value = res.value.folder2x6
-    }
+  function setAutoPowerOffConfirmed(confirmed: boolean): void {
+    autoPowerOffConfirmed.value = confirmed
+    persist(true)
   }
 
-  async function refreshHardwareStatus(): Promise<void> {
-    const [camRes, hfpRes, remoteRes] = await Promise.all([
-      checkCameraStatus(),
-      getHfpFolders(),
-      getRemoteServerInfo(),
-    ])
+  function setFrameForLayout(layout: PrintLayout, dataUrl: string | null): void {
+    if (layout === 'portrait_4x6') {
+      frame4x6DataUrl.value = dataUrl
+    } else {
+      frame2x6DataUrl.value = dataUrl
+    }
+    persist(true)
+  }
 
-    if (camRes.ok) {
-      cameraStatus.value = camRes.value
-    }
-    if (hfpRes.ok) {
-      hfpStatus.value = hfpRes.value
-      folder4x6.value = hfpRes.value.folder4x6
-      folder2x6.value = hfpRes.value.folder2x6
-    }
-    if (remoteRes.ok) {
-      remoteInfo.value = remoteRes.value
+  function getFrameForLayout(layout: PrintLayout): string | null {
+    return layout === 'portrait_4x6' ? frame4x6DataUrl.value : frame2x6DataUrl.value
+  }
+
+  async function updateEventName(nextName: string): Promise<void> {
+    eventName.value = nextName
+    persist(true)
+    const res = await setArchiveEventName(nextName)
+    if (res.ok) {
+      archivePaths.value = res.value
     }
   }
 
   async function saveHfpFolders(next4x6: string, next2x6: string): Promise<boolean> {
     isSavingFolders.value = true
-    lastSettingsError.value = null
     const res = await setHfpFolders(next4x6, next2x6)
     isSavingFolders.value = false
-
     if (!res.ok) {
       lastSettingsError.value = res.error.message
       return false
     }
-
     hfpStatus.value = res.value
     folder4x6.value = res.value.folder4x6
     folder2x6.value = res.value.folder2x6
-    persist()
     return true
+  }
+
+  async function hydrateBackendConfig(): Promise<void> {
+    const [archRes, autoRes, hfpRes] = await Promise.all([
+      setArchiveEventName(eventName.value),
+      getAutostartEnabled(),
+      getHfpFolders(),
+    ])
+    if (archRes.ok) {
+      archivePaths.value = archRes.value
+    }
+    if (autoRes.ok) {
+      autostartEnabled.value = autoRes.value
+    }
+    if (hfpRes.ok) {
+      hfpStatus.value = hfpRes.value
+    }
+  }
+
+  async function refreshHardwareStatus(): Promise<void> {
+    const [camRes, prnRes, remoteRes, archRes] = await Promise.all([
+      checkCameraStatus(),
+      getDirectPrinterStatus(),
+      getRemoteServerInfo(),
+      archivePaths.value ? Promise.resolve(null) : getArchivePaths(),
+    ])
+
+    if (camRes.ok) {
+      cameraStatus.value = camRes.value
+    }
+    if (prnRes.ok) {
+      printerStatus.value = prnRes.value
+    }
+    if (remoteRes.ok) {
+      remoteInfo.value = remoteRes.value
+    }
+    if (archRes && archRes.ok) {
+      archivePaths.value = archRes.value
+    }
+  }
+
+  async function refreshDiagnostics(): Promise<void> {
+    const res = await getDiagnosticLogs()
+    if (res.ok) {
+      diagnosticLogs.value = res.value
+    }
+  }
+
+  async function clearAlert(): Promise<void> {
+    await clearDiagnosticAlert()
+  }
+
+  async function regeneratePilotQr(): Promise<void> {
+    const res = await regenerateRemoteToken()
+    if (res.ok) {
+      remoteInfo.value = res.value
+      flashAutoSaved('Wygenerowano nowy kod QR')
+    }
+  }
+
+  async function toggleAutostart(enabled: boolean): Promise<void> {
+    lastSettingsError.value = null
+    const res = await setAutostartEnabled(enabled)
+    if (!res.ok) {
+      lastSettingsError.value = res.error.message
+      return
+    }
+    autostartEnabled.value = res.value
+    flashAutoSaved(res.value ? 'Włączono autostart Windows' : 'Wyłączono autostart Windows')
   }
 
   async function minimizeCameraApp(): Promise<boolean> {
@@ -196,21 +329,174 @@ export const useSettingsStore = defineStore('settings', () => {
     return true
   }
 
+  async function softRestartCamera(): Promise<boolean> {
+    isRestartingCamera.value = true
+    lastSettingsError.value = null
+    const res = await softRestartCameraBackend()
+    isRestartingCamera.value = false
+    await refreshHardwareStatus()
+    await refreshDiagnostics()
+    if (!res.ok) {
+      lastSettingsError.value = res.error.message
+      return false
+    }
+    flashAutoSaved(res.value.detail)
+    return res.value.dccReachable
+  }
+
+  async function quitToWindowsDesktop(): Promise<void> {
+    await exitToDesktop()
+  }
+
+  /**
+   * Takes a single live studio test photo (Chmurka 5-1), displays the actual photo +
+   * resolution in OperatorDrawer, AND publishes it to the phone pilot for light/frame inspection.
+   */
+  async function runStudioTestShot(): Promise<boolean> {
+    if (isRunningTestShot.value) return false
+    isRunningTestShot.value = true
+    lastSettingsError.value = null
+    testShotInfo.value = 'Wyzwalanie aparatu…'
+
+    try {
+      const prevRes = await getLastCapturedFilename()
+      const rawPrev = prevRes.ok ? prevRes.value.trim() : ''
+      const prevName = rawPrev === '-' || rawPrev === '?' ? '' : rawPrev
+
+      await stopCameraLiveView()
+      const capRes = await triggerCameraCapture()
+      if (!capRes.ok) {
+        lastSettingsError.value = capRes.error.message
+        testShotInfo.value = 'Nie udało się wyzwolić migawki'
+        void pushDiagnosticLog('error', 'test-shot', capRes.error.message)
+        return false
+      }
+
+      let capturedName: string | null = null
+      for (let i = 0; i < 40; i++) {
+        const nameRes = await getLastCapturedFilename()
+        if (nameRes.ok) {
+          const candidate = nameRes.value.trim()
+          if (candidate.length > 0 && candidate !== '-' && candidate !== '?' && candidate !== prevName) {
+            capturedName = candidate
+            break
+          }
+        }
+        await delay(200)
+      }
+
+      if (!capturedName) {
+        const msg = 'Aparat nie zapisał próbnego zdjęcia w ciągu 8 s'
+        lastSettingsError.value = msg
+        testShotInfo.value = msg
+        void pushDiagnosticLog('error', 'test-shot', msg)
+        return false
+      }
+
+      const imgRes = await fetchCameraCapturedImage(capturedName)
+      if (!imgRes.ok) {
+        lastSettingsError.value = imgRes.error.message
+        testShotInfo.value = 'Nie udało się pobrać pliku zdjęcia'
+        void pushDiagnosticLog('error', 'test-shot', imgRes.error.message)
+        return false
+      }
+
+      const bytes = new Uint8Array(imgRes.value)
+      const blobUrl = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
+      const prevUrl = testShotPreviewUrl.value
+      testShotPreviewUrl.value = blobUrl
+      if (prevUrl) {
+        URL.revokeObjectURL(prevUrl)
+      }
+
+      const dims = await readImageDimensions(blobUrl)
+      const sizeKb = Math.round(bytes.byteLength / 1024)
+      const label = dims
+        ? `${capturedName} · ${dims.width}×${dims.height} px · ${sizeKb} KB`
+        : `${capturedName} · ${sizeKb} KB`
+      testShotInfo.value = label
+
+      await publishRemoteTestShot(bytesToBase64(bytes), label)
+      void pushDiagnosticLog('info', 'test-shot', `Próbne zdjęcie OK: ${label}`)
+      return true
+    } finally {
+      isRunningTestShot.value = false
+      void refreshHardwareStatus()
+    }
+  }
+
+  /** Prints 1 calibration/test sheet using the latest test shot + active custom PNG frame. */
+  async function runStudioTestPrint(): Promise<boolean> {
+    if (isRunningTestPrint.value) return false
+    if (!testShotPreviewUrl.value) {
+      const okShot = await runStudioTestShot()
+      if (!okShot || !testShotPreviewUrl.value) return false
+    }
+
+    isRunningTestPrint.value = true
+    lastSettingsError.value = null
+    try {
+      const layout = selectedLayout.value
+      const needed = getLayoutSpec(layout).shotCount
+      const urls = Array.from({ length: needed }, () => testShotPreviewUrl.value as string)
+      const composed = await renderPrintSheet(layout, urls, getFrameForLayout(layout))
+      if (!composed.ok) {
+        lastSettingsError.value = composed.error
+        void pushDiagnosticLog('error', 'test-print', composed.error)
+        return false
+      }
+      URL.revokeObjectURL(composed.value.previewUrl)
+
+      const printRes = await submitPrintSheet({
+        layout,
+        copies: 1,
+        sheetJpegBase64: composed.value.jpegBase64,
+      })
+      if (!printRes.ok) {
+        lastSettingsError.value = printRes.error.message
+        void pushDiagnosticLog('error', 'test-print', printRes.error.message)
+        return false
+      }
+
+      flashAutoSaved('Wysłano 1 próbny wydruk do DS-RX1')
+      return true
+    } finally {
+      isRunningTestPrint.value = false
+      void refreshHardwareStatus()
+    }
+  }
+
   return {
     countdownDelayMs,
     countdownSeconds,
     copies,
     selectedLayout,
+    eventName,
+    autoPowerOffConfirmed,
+    frame4x6DataUrl,
+    frame2x6DataUrl,
+    cameraStatus,
+    printerStatus,
+    hfpStatus,
     folder4x6,
     folder2x6,
-    cameraStatus,
-    hfpStatus,
-    remoteInfo,
-    lastSettingsError,
     isSavingFolders,
+    archivePaths,
+    remoteInfo,
+    autostartEnabled,
+    diagnosticLogs,
+    lastSettingsError,
+    autoSaveNotice,
+    testShotPreviewUrl,
+    testShotInfo,
+    isRunningTestShot,
+    isRunningTestPrint,
+    isRestartingCamera,
     activeLayoutSpec,
     isCameraConnected,
+    isPrinterReady,
     isActiveHfpFolderReady,
+    activeFrameDataUrl,
     totalPhysicalPieces,
     setCountdownDelayMs,
     adjustCountdownDelay,
@@ -218,9 +504,22 @@ export const useSettingsStore = defineStore('settings', () => {
     incrementCopies,
     decrementCopies,
     setSelectedLayout,
-    hydrateBackendFolders,
-    refreshHardwareStatus,
+    setAutoPowerOffConfirmed,
+    setFrameForLayout,
+    getFrameForLayout,
+    updateEventName,
+    hydrateBackendConfig,
+    hydrateBackendFolders: hydrateBackendConfig,
     saveHfpFolders,
+    refreshHardwareStatus,
+    refreshDiagnostics,
+    clearAlert,
+    regeneratePilotQr,
+    toggleAutostart,
     minimizeCameraApp,
+    softRestartCamera,
+    quitToWindowsDesktop,
+    runStudioTestShot,
+    runStudioTestPrint,
   }
 })
