@@ -45,7 +45,19 @@ impl CameraClient {
         })
     }
 
-    /// Probes digiCamControl without failing when the camera server is offline.
+    /// Probes the headless camera sidecar `/health` endpoint (returns `true` whenever the
+    /// daemon process is up on `:5513`, even if the USB camera is currently unplugged).
+    pub async fn is_daemon_alive(&self) -> bool {
+        self.get_text("/health", STATUS_TIMEOUT).await.is_ok()
+    }
+
+    /// Requests graceful shutdown of the headless camera sidecar (`GET /shutdown`).
+    pub async fn request_shutdown(&self) -> Result<(), CommandError> {
+        let _ = self.get_text("/shutdown", STATUS_TIMEOUT).await?;
+        Ok(())
+    }
+
+    /// Probes the local camera server without failing when the camera or daemon is offline.
     pub async fn check_status(&self) -> CameraStatus {
         match self
             .get_text("/?slc=get&param1=lastcaptured&param2=", STATUS_TIMEOUT)
@@ -142,20 +154,9 @@ impl CameraClient {
         self.fetch_preview().await
     }
 
-    /// Minimizes digiCamControl windows (`/?CMD=All_Minimize`).
+    /// Minimizes camera server windows (`/?CMD=All_Minimize` — no-op on headless WPD sidecar).
     pub async fn minimize_windows(&self) -> Result<(), CommandError> {
         let _ = self.get_text("/?CMD=All_Minimize", COMMAND_TIMEOUT).await?;
-        Ok(())
-    }
-
-    /// Configures Canon EOS 1300D to full-resolution `Large Fine JPEG` over digiCamControl HTTP.
-    pub async fn set_large_fine_jpeg(&self) -> Result<(), CommandError> {
-        let _ = self
-            .get_text(
-                "/?slc=set&param1=compressionsetting&param2=Large%20Fine%20JPEG",
-                COMMAND_TIMEOUT,
-            )
-            .await?;
         Ok(())
     }
 

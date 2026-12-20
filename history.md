@@ -3,13 +3,19 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Punkt przekazania sesji (`2026-12-20 12:28`):** Cały kod MVP (Live View czekające na 1. klatkę + `350 ms` na lustro Canona + automatyczny fallback `CaptureNoAf`, ramki Mock `5 mm / 2,5 cm` z gałązkami i cache `v3`, gilotyna `DS-RX1 TFSM+0x78`, lekki `HEAD/OPTIONS /api/ping` 0 B w PWA) jest zweryfikowany i zsynchronizowany z GitHub `origin/main`. Pełna instrukcja przejęcia wraz z listą wszystkich **10 subagentów** z tej sesji znajduje się w [`docs/SESSION_HANDOFF.md`](./docs/SESSION_HANDOFF.md).
-- **Weryfikacja:** `pnpm exec vue-tsc --noEmit` (0), `pnpm test` (`14/14`), `pnpm run build` (`2.58 s`), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14`), audyt `PR Reviewer` `APPROVE`.
-- **Następny konkretny krok:** W nowej sesji przeczytać `GEMINI.md` + `docs/SESSION_HANDOFF.md` + `history.md`, potwierdzić ewentualne ostatnie uwagi Mateusza i zbudować finalny instalator **`.msi` (`offlineInstaller`)** (`pnpm tauri build`).
+- **Ukończono `ADR-0005` (bezokienkowy sidecar/CLI aparatu Canon WPD `raw ioctl`):** Zastąpiono okienkowe `digiCamControl` samodzielnym binarium NativeAOT `magicphotobooth-camera.exe` (`2,81 MB`, `SharpAstro.Canon.SDK` MIT, ZERO `.NET Runtime`, ZERO `vcruntime140.dll`, ZERO Zadiga), zweryfikowanym na żywym Canon EOS 1300D (`OpenSession 104 ms`, Live View `16,1 FPS`, AF + `CancelAutoFocus`, 17,9 MP JPEG z RAM) i wpiętym jako Tauri `externalBin` w `orchestrator.rs`, `lib.rs` i `tauri.conf.json`. Poprzednia wersja zabezpieczona na gałęzi `feature-backup-working-copy` (`45536dc`).
+- **Weryfikacja:** `magicphotobooth-camera.exe` CLI + HTTP daemon na żywym Canon EOS 1300D (OK), `dumpbin /dependents` (wyłącznie systemowe DLL Windows), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14`), `pnpm exec vue-tsc --noEmit` (0), `pnpm test` (`14/14`), `pnpm run build` (OK).
+- **Następny konkretny krok:** Commit + `git push --all origin` (po audycie `PR Reviewer`), następnie pełne testy **Playwright E2E** (okno kiosku WebView2 + Pilot PWA `:3000`), audyt **MSI Packaging Critic**, końcowy commit + push i testy manualne Mateusza.
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #24 — 2026-12-20 13:37 — Bezokienkowy sidecar/CLI aparatu Canon (`ADR-0005`, NativeAOT WPD `raw ioctl`) zamiast `digiCamControl`
+- **Co zrobiono:** Utworzono backup gałęzi `feature-backup-working-copy` (`45536dc`), zapisano `docs/adr/0005-headless-wpd-camera-sidecar.md`, wdrożono `camera-cli/` (`magicphotobooth-camera.exe`, NativeAOT `2,81 MB`, `SharpAstro.Canon.SDK 6.0.1751` MIT, tryb PowerShell CLI `status/af/capture/liveview/report` + headless HTTP daemon `serve --port 5513` bez `HTTP.sys`), dodano `scripts/build-camera-sidecar.ps1` i wpięto sidecar jako `externalBin` w `tauri.conf.json`, `orchestrator.rs`, `camera.rs` i `lib.rs` (z czystym zamykaniem sesji przy `RunEvent::Exit`).
+- **Zmienione/utworzone pliki:** `docs/adr/0005-headless-wpd-camera-sidecar.md`, `camera-cli/{MagicPhotoboothCamera.csproj,Program.cs}`, `scripts/build-camera-sidecar.ps1`, `src-tauri/binaries/magicphotobooth-camera-x86_64-pc-windows-msvc.exe`, `src-tauri/tauri.conf.json`, `src-tauri/src/{orchestrator,camera,lib}.rs`, `package.json`, `.gitignore`, `docs/STATUS.md`, `history.md`.
+- **Weryfikacja:** Live Canon EOS 1300D (`WPD raw ioctl`, Live View `16,1 FPS`, AF+`CancelAutoFocus`, 7–9 MB `5184×3456` JPEG), `dumpbin /dependents` (0 `.NET`/`vcruntime`), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14`), `vue-tsc` (0), `pnpm test` (`14/14`), `pnpm run build` (OK).
+- **Następny krok:** `PR Reviewer` -> commit + `git push --all origin` -> pełny przelot **Playwright E2E** (kiosk + Pilot PWA) -> audyt **MSI Packaging Critic**.
 
 ### Wpis #23 — 2026-12-20 12:28 — Pełny zapis przekazania sesji (`SESSION_HANDOFF.md` + lista 10 subagentów) i push na GitHub
 - **Co zrobiono:** Utworzono kompletny dokument przejęcia `docs/SESSION_HANDOFF.md` (zasady współpracy z Mateuszem, tabela wszystkich 10 subagentów z tej sesji i ich artefaktów, odkrycia `DS-RX1 TFSM+0x78` / Canon AF / PWA `HEAD /api/ping`, zmienne MSVC do kompilacji), podpięto go w `AGENTS.md`, zaktualizowano `docs/STATUS.md` i `history.md`, wykonano audyt `PR Reviewer` i wypchnięto całość na `origin/main`.

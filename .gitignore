@@ -13,6 +13,10 @@ pnpm-debug.log*
 src-tauri/target/
 src-tauri/gen/schemas/
 
+# .NET NativeAOT camera sidecar build outputs
+camera-cli/bin/
+camera-cli/obj/
+
 # OS / Editors
 .DS_Store
 Thumbs.db

@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -7,7 +6,6 @@ use std::time::Duration;
 use std::os::windows::process::CommandExt;
 
 use serde::Serialize;
-use serde_json::Value;
 
 use crate::camera::CameraClient;
 use crate::error::CommandError;
@@ -15,11 +13,8 @@ use crate::error::CommandError;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-const DCC_SETTINGS_PATH: &str = r"C:\ProgramData\digiCamControl\settings.json";
-const DCC_EXE_CANDIDATES: [&str; 2] = [
-    r"C:\Program Files (x86)\digiCamControl\CameraControl.exe",
-    r"C:\Program Files\digiCamControl\CameraControl.exe",
-];
+const SIDECAR_BASENAME: &str = "magicphotobooth-camera.exe";
+const SIDECAR_TARGET_EXE: &str = "magicphotobooth-camera-x86_64-pc-windows-msvc.exe";
 const AUTOSTART_REG_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const AUTOSTART_VALUE_NAME: &str = "MagicPhotobooth";
 
@@ -34,154 +29,139 @@ pub struct OrchestrationReport {
     pub detail: String,
 }
 
-/// Ensures `C:\ProgramData\digiCamControl\settings.json` starts minimized in tray with webserver `:5513`.
-pub fn ensure_dcc_tray_settings(settings_path: &Path) -> Result<bool, CommandError> {
-    if !settings_path.exists() {
-        return Ok(false);
-    }
+/// Resolves the headless Canon WPD camera sidecar binary (`ADR-0005`).
+/// Checks installed MSI layout (`<app-dir>/magicphotobooth-camera.exe`) first,
+/// then Tauri dev target-triple layout and local `camera-cli` build outputs.
+pub fn find_camera_sidecar_executable(current_exe: Option<&Path>) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
 
-    let raw = fs::read_to_string(settings_path).map_err(|err| {
-        CommandError::Internal(format!(
-            "cannot read digiCamControl settings {}: {err}",
-            settings_path.display()
-        ))
-    })?;
-
-    let mut json: Value = serde_json::from_str(&raw).map_err(|err| {
-        CommandError::Internal(format!(
-            "invalid JSON in digiCamControl settings {}: {err}",
-            settings_path.display()
-        ))
-    })?;
-
-    let Some(obj) = json.as_object_mut() else {
-        return Err(CommandError::Internal(
-            "digiCamControl settings.json root is not a JSON object".to_owned(),
-        ));
-    };
-
-    let mut changed = false;
-    let bool_overrides = [
-        ("StartMinimized", true),
-        ("MinimizeToTrayIcon", true),
-        ("HideTrayNotifications", true),
-        ("UseWebserver", true),
-        ("AllowWebserverActions", true),
-    ];
-
-    for (key, target) in bool_overrides {
-        let current = obj.get(key).and_then(Value::as_bool);
-        if current != Some(target) {
-            obj.insert(key.to_owned(), Value::Bool(target));
-            changed = true;
+    if let Some(exe) = current_exe
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join(SIDECAR_BASENAME));
+        candidates.push(dir.join(SIDECAR_TARGET_EXE));
+        // Walk up to workspace root in `tauri dev` (`src-tauri/target/debug/magicphotobooth.exe`).
+        for ancestor in dir.ancestors().take(5) {
+            candidates.push(ancestor.join("binaries").join(SIDECAR_TARGET_EXE));
+            candidates.push(
+                ancestor
+                    .join("src-tauri")
+                    .join("binaries")
+                    .join(SIDECAR_TARGET_EXE),
+            );
+            candidates.push(
+                ancestor
+                    .join("camera-cli")
+                    .join("bin")
+                    .join("Release")
+                    .join("net10.0-windows")
+                    .join("win-x64")
+                    .join("publish")
+                    .join(SIDECAR_BASENAME),
+            );
         }
     }
 
-    if obj.get("WebserverPort").and_then(Value::as_u64) != Some(5513) {
-        obj.insert("WebserverPort".to_owned(), Value::from(5513_u64));
-        changed = true;
-    }
-
-    if changed {
-        let serialized = serde_json::to_string_pretty(&json).map_err(|err| {
-            CommandError::Internal(format!("failed serializing digiCamControl settings: {err}"))
-        })?;
-        fs::write(settings_path, serialized).map_err(|err| {
-            CommandError::Internal(format!(
-                "failed writing digiCamControl settings {}: {err}",
-                settings_path.display()
-            ))
-        })?;
-    }
-
-    Ok(changed)
+    candidates.into_iter().find(|path| path.is_file())
 }
 
-fn find_dcc_executable() -> Option<PathBuf> {
-    DCC_EXE_CANDIDATES
-        .iter()
-        .map(PathBuf::from)
-        .find(|path| path.is_file())
-}
-
-/// Ensures digiCamControl is running silently in tray and responds on `:5513`.
+/// Ensures the headless WPD camera sidecar (`magicphotobooth-camera.exe serve --port 5513`)
+/// is running with `CREATE_NO_WINDOW` and reports camera readiness.
 pub async fn ensure_camera_backend_ready(camera: &CameraClient) -> OrchestrationReport {
-    let settings_patched = tokio::task::spawn_blocking(|| {
-        ensure_dcc_tray_settings(Path::new(DCC_SETTINGS_PATH)).unwrap_or(false)
-    })
-    .await
-    .unwrap_or(false);
-
-    let initial = camera.check_status().await;
+    let already_alive = camera.is_daemon_alive().await || camera.check_status().await.connected;
     let mut spawned = false;
+    let mut spawn_error: Option<String> = None;
 
-    if !initial.connected {
+    if !already_alive {
         let spawn_result = tokio::task::spawn_blocking(|| -> Result<bool, String> {
-            let Some(exe) = find_dcc_executable() else {
-                return Ok(false);
+            let current = std::env::current_exe().ok();
+            let Some(exe) = find_camera_sidecar_executable(current.as_deref()) else {
+                return Err(format!(
+                    "Nie znaleziono binarium sidecara {SIDECAR_BASENAME} / {SIDECAR_TARGET_EXE}"
+                ));
             };
+
             let mut cmd = Command::new(&exe);
+            cmd.args(["serve", "--port", "5513"]);
             if let Some(parent) = exe.parent() {
                 cmd.current_dir(parent);
             }
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+
             cmd.spawn()
                 .map(|_| true)
-                .map_err(|err| format!("failed spawning {}: {err}", exe.display()))
+                .map_err(|err| format!("Nie udało się uruchomić {}: {err}", exe.display()))
         })
         .await;
 
-        if let Ok(Ok(true)) = spawn_result {
-            spawned = true;
+        match spawn_result {
+            Ok(Ok(true)) => spawned = true,
+            Ok(Err(msg)) => spawn_error = Some(msg),
+            Err(err) => spawn_error = Some(format!("Błąd wątku startu sidecara: {err}")),
+            _ => {}
         }
     }
 
-    // Wait up to 14 seconds for digiCamControl :5513 to finish booting (~6s typical).
-    let mut reachable = initial.connected;
-    if !reachable {
-        for _ in 0..28 {
-            tokio::time::sleep(Duration::from_millis(500)).await;
+    // NativeAOT sidecar binds :5513 in <200 ms; poll up to 5 s for both daemon and USB camera.
+    let mut daemon_up = already_alive;
+    let mut camera_connected = camera.check_status().await.connected;
+
+    if !camera_connected && spawn_error.is_none() {
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
             if camera.check_status().await.connected {
-                reachable = true;
+                daemon_up = true;
+                camera_connected = true;
                 break;
+            }
+            if !daemon_up && camera.is_daemon_alive().await {
+                daemon_up = true;
             }
         }
     }
 
-    let mut jpeg_configured = false;
-    if reachable {
-        let _ = camera.minimize_windows().await;
-        jpeg_configured = camera.set_large_fine_jpeg().await.is_ok();
-    }
-
-    let detail = if reachable {
-        "digiCamControl :5513 aktywny i zminimalizowany w trayu".to_owned()
-    } else if spawned {
-        "Uruchomiono digiCamControl w tle, ale port :5513 jeszcze nie odpowiada".to_owned()
+    let detail = if camera_connected {
+        "Bezokienkowy demon aparatu WPD (:5513) połączony z Canon EOS 1300D".to_owned()
+    } else if daemon_up {
+        "Demon aparatu WPD (:5513) działa w tle, ale Canon EOS 1300D jest odłączony lub wyłączony"
+            .to_owned()
+    } else if let Some(err) = spawn_error {
+        err
     } else {
-        "Nie znaleziono CameraControl.exe albo serwer :5513 jest niedostępny".to_owned()
+        "Demon aparatu WPD (:5513) nie odpowiada po uruchomieniu".to_owned()
     };
 
     OrchestrationReport {
-        dcc_settings_patched: settings_patched,
+        dcc_settings_patched: false,
         dcc_spawned: spawned,
-        dcc_reachable: reachable,
-        jpeg_quality_configured: jpeg_configured,
+        dcc_reachable: camera_connected,
+        jpeg_quality_configured: camera_connected,
         detail,
     }
 }
 
-/// Soft-restarts `CameraControl.exe` cleanly in tray (never reboots Windows).
-pub async fn soft_restart_camera_backend(camera: &CameraClient) -> OrchestrationReport {
+/// Gracefully shuts down the headless WPD camera sidecar so the Canon USB session closes cleanly.
+pub async fn shutdown_camera_backend(camera: &CameraClient) {
+    let _ = camera.request_shutdown().await;
+    tokio::time::sleep(Duration::from_millis(350)).await;
+
     let _ = tokio::task::spawn_blocking(|| {
-        let mut cmd = Command::new("taskkill");
-        cmd.args(["/IM", "CameraControl.exe", "/F"]);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-        let _ = cmd.output();
+        for image_name in [SIDECAR_BASENAME, SIDECAR_TARGET_EXE] {
+            let mut cmd = Command::new("taskkill");
+            cmd.args(["/IM", image_name, "/F"]);
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+            let _ = cmd.output();
+        }
     })
     .await;
+}
 
-    tokio::time::sleep(Duration::from_millis(800)).await;
+/// Soft-restarts the headless WPD camera sidecar cleanly (never reboots Windows).
+pub async fn soft_restart_camera_backend(camera: &CameraClient) -> OrchestrationReport {
+    shutdown_camera_backend(camera).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
     ensure_camera_backend_ready(camera).await
 }
 
@@ -255,36 +235,23 @@ pub async fn set_windows_autostart(enabled: bool) -> Result<bool, CommandError> 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::fs;
     use uuid::Uuid;
 
+    use super::*;
+
     #[test]
-    fn patches_dcc_settings_json_for_zero_gui_tray_mode() {
-        let path = std::env::temp_dir().join(format!("dcc_settings_{}.json", Uuid::new_v4()));
-        fs::write(
-            &path,
-            r#"{"StartMinimized": false, "MinimizeToTrayIcon": false, "WebserverPort": 8080, "CustomKey": 42}"#,
-        )
-        .expect("write temp settings");
+    fn resolves_installed_sidecar_next_to_current_exe() {
+        let dir = std::env::temp_dir().join(format!("mpb_sidecar_test_{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let fake_app = dir.join("MagicPhotobooth.exe");
+        let fake_sidecar = dir.join(SIDECAR_BASENAME);
+        fs::write(&fake_app, b"app").expect("write app");
+        fs::write(&fake_sidecar, b"sidecar").expect("write sidecar");
 
-        let changed = ensure_dcc_tray_settings(&path).expect("patch succeeds");
-        assert!(changed);
+        let found = find_camera_sidecar_executable(Some(&fake_app));
+        assert_eq!(found.as_deref(), Some(fake_sidecar.as_path()));
 
-        let updated: Value =
-            serde_json::from_str(&fs::read_to_string(&path).expect("read patched"))
-                .expect("valid json");
-        assert_eq!(updated["StartMinimized"], Value::Bool(true));
-        assert_eq!(updated["MinimizeToTrayIcon"], Value::Bool(true));
-        assert_eq!(updated["HideTrayNotifications"], Value::Bool(true));
-        assert_eq!(updated["UseWebserver"], Value::Bool(true));
-        assert_eq!(updated["AllowWebserverActions"], Value::Bool(true));
-        assert_eq!(updated["WebserverPort"], Value::from(5513));
-        assert_eq!(updated["CustomKey"], Value::from(42));
-
-        // Second pass should be a no-op.
-        let changed_again = ensure_dcc_tray_settings(&path).expect("idempotent");
-        assert!(!changed_again);
-
-        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

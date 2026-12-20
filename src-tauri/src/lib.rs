@@ -23,7 +23,7 @@ use crate::diagnostics::{DiagnosticBuffer, DiagnosticEntry, DiagnosticLevel};
 use crate::error::CommandError;
 use crate::orchestrator::{
     OrchestrationReport, ensure_camera_backend_ready, get_windows_autostart, set_windows_autostart,
-    soft_restart_camera_backend,
+    shutdown_camera_backend, soft_restart_camera_backend,
 };
 use crate::printer::{
     DEFAULT_PRINTER_QUEUE_NAME, DirectPrinterStatus, HfpFolderStatus, HfpFolders, PrintJobResult,
@@ -427,7 +427,7 @@ async fn orchestrator_soft_restart_camera(
     diagnostics.lock().await.push(
         DiagnosticLevel::Warn,
         "orchestrator",
-        "Operator uruchomił miękki restart aparatu (digiCamControl)".to_owned(),
+        "Operator uruchomił miękki restart aparatu (bezokienkowy demon WPD)".to_owned(),
     );
     let report = soft_restart_camera_backend(&camera).await;
     diagnostics.lock().await.push(
@@ -486,7 +486,11 @@ async fn archive_set_event_name(
 }
 
 #[tauri::command]
-async fn orchestrator_exit_to_desktop(app: AppHandle) -> Result<(), CommandError> {
+async fn orchestrator_exit_to_desktop(
+    app: AppHandle,
+    camera: State<'_, CameraClient>,
+) -> Result<(), CommandError> {
+    shutdown_camera_backend(&camera).await;
     app.exit(0);
     Ok(())
 }
@@ -605,10 +609,20 @@ pub fn run() {
             orchestrator_exit_to_desktop,
         ]);
 
-    if let Err(err) = builder.run(tauri::generate_context!()) {
-        eprintln!("fatal tauri runtime error: {err}");
-        std::process::exit(1);
-    }
+    let app = match builder.build(tauri::generate_context!()) {
+        Ok(app) => app,
+        Err(err) => {
+            eprintln!("fatal tauri runtime error: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            let camera = app_handle.state::<CameraClient>().inner().clone();
+            tauri::async_runtime::block_on(shutdown_camera_backend(&camera));
+        }
+    });
 }
 
 #[cfg(test)]
