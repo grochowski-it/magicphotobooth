@@ -84,13 +84,11 @@ impl CameraClient {
         }
     }
 
-    /// Opens Live View in digiCamControl (`/?CMD=LiveViewWnd_Show`), lets the Canon frame stream
-    /// initialize briefly, and minimizes digiCamControl windows so `LiveViewWnd` stays out of sight.
+    /// Opens Live View (`/?CMD=LiveViewWnd_Show`) and sends `All_Minimize` (no-op on WPD sidecar).
     pub async fn start_live_view(&self) -> Result<(), CommandError> {
         let _ = self
             .get_text("/?CMD=LiveViewWnd_Show", COMMAND_TIMEOUT)
             .await?;
-        tokio::time::sleep(Duration::from_millis(250)).await;
         let _ = self.minimize_windows().await;
         Ok(())
     }

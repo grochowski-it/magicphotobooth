@@ -142,7 +142,7 @@ pub async fn inspect_direct_printer(
     tokio::task::spawn_blocking(move || {
         let safe_name = sanitize_ps_single_quoted(&queue_name);
         let script = format!(
-            "$ErrorActionPreference='Stop'; \
+            "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; \
              Add-Type -AssemblyName System.Printing; \
              $srv = New-Object System.Printing.LocalPrintServer; \
              $q = $srv.GetPrintQueue('{safe_name}'); \
@@ -279,7 +279,7 @@ pub async fn print_direct_to_queue(
         // DSRX1RN.DLL to set bit 4 (0x10) of the 12-byte job header so CSJCYLM.DLL sends
         // `ESC P CNTRL CUTTER 00000120` (2-inch guillotine cut) on DS-RX1 with zero GUI.
         let script = format!(
-            "$ErrorActionPreference='Stop'; \
+            "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; \
              Add-Type -AssemblyName System.Printing, System.Drawing; \
              $srv = New-Object System.Printing.LocalPrintServer; \
              $q = $srv.GetPrintQueue('{safe_queue}'); \

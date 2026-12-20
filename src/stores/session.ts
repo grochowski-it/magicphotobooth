@@ -17,6 +17,7 @@ import {
   getLastCapturedFilename,
   startCameraLiveView,
   stopCameraLiveView,
+  triggerCameraAutofocus,
   triggerCameraCapture,
 } from '@/services/camera'
 import { pushDiagnosticLog } from '@/services/orchestrator'
@@ -32,12 +33,10 @@ import { useSettingsStore } from '@/stores/settings'
 const LIVE_VIEW_INTERVAL_MS = 120
 const LIVE_VIEW_FIRST_FRAME_MAX_ATTEMPTS = 14
 const LIVE_VIEW_FIRST_FRAME_RETRY_MS = 160
-const MIRROR_SETTLE_MS = 350
 const COUNTDOWN_TICK_MS = 1000
 const SHUTTER_IRIS_DURATION_MS = 220
-const CAPTURE_POLL_INTERVAL_MS = 200
-const CAPTURE_POLL_AF_ATTEMPTS = 18 // 3.6s before automatic CaptureNoAf fallback
-const CAPTURE_POLL_MAX_ATTEMPTS = 40 // up to 8s waiting for USB transfer
+const CAPTURE_POLL_INTERVAL_MS = 150
+const CAPTURE_POLL_MAX_ATTEMPTS = 40 // up to 6s waiting for USB transfer
 const IMAGE_DUPLICATE_RETRY_COUNT = 3
 const IMAGE_DUPLICATE_RETRY_MS = 250
 const INACTIVITY_PRINTED_SECONDS = 20
@@ -315,56 +314,42 @@ export const useSessionStore = defineStore('session', () => {
     const rawPrev = prevNameRes.ok ? prevNameRes.value.trim() : ''
     const previousFilename = rawPrev === '-' || rawPrev === '?' ? '' : rawPrev
 
-    await stopCameraLiveView()
-    // Let Canon EOS 1300D SLR mirror settle after Live View closes so AF / shutter never collides.
-    await delay(MIRROR_SETTLE_MS)
     if (token !== runToken) {
       return { ok: false, message: 'Sesja została anulowana' }
     }
 
-    const captureRes = await triggerCameraCapture(settings.useAutofocus)
+    // Fire directly while Live View stays active on Canon EOS 1300D (0x9128(3,1) + 0x9129(3)):
+    // strictly ONE mechanical shutter click (~280 ms) aligned with countdown zero, zero extra mirror drops.
+    let captureRes = await triggerCameraCapture(settings.useAutofocus)
     if (token !== runToken) {
       return { ok: false, message: 'Sesja została anulowana' }
+    }
+    if (!captureRes.ok && settings.useAutofocus) {
+      void pushDiagnosticLog(
+        'warn',
+        'camera',
+        `Błąd strzału z AF (${captureRes.error.message}) — ponawiam pojedynczy strzał CaptureNoAf`,
+      )
+      captureRes = await triggerCameraCapture(false)
+      if (token !== runToken) {
+        return { ok: false, message: 'Sesja została anulowana' }
+      }
     }
     if (!captureRes.ok) {
       void pushDiagnosticLog('error', 'camera', captureRes.error.message)
       return { ok: false, message: captureRes.error.message }
     }
 
-    let capturedName = await waitForCapturedFilename(
+    const capturedName = await waitForCapturedFilename(
       previousFilename,
       token,
-      settings.useAutofocus ? CAPTURE_POLL_AF_ATTEMPTS : CAPTURE_POLL_MAX_ATTEMPTS,
+      CAPTURE_POLL_MAX_ATTEMPTS,
     )
     if (token !== runToken) {
       return { ok: false, message: 'Sesja została anulowana' }
     }
-
-    // Smart AF fallback: if native Canon AF could not lock (dim light / close subject / MF switch),
-    // immediately fire CaptureNoAf so the booth still captures the guests' photo without hanging.
-    if (capturedName === null && settings.useAutofocus) {
-      void pushDiagnosticLog(
-        'warn',
-        'camera',
-        'Autofokus nie złapał ostrości w 3,6 s — wykonuję awaryjny strzał CaptureNoAf',
-      )
-      const fallbackRes = await triggerCameraCapture(false)
-      if (token !== runToken) {
-        return { ok: false, message: 'Sesja została anulowana' }
-      }
-      if (fallbackRes.ok) {
-        capturedName = await waitForCapturedFilename(
-          previousFilename,
-          token,
-          CAPTURE_POLL_MAX_ATTEMPTS - CAPTURE_POLL_AF_ATTEMPTS,
-        )
-      }
-    }
-    if (token !== runToken) {
-      return { ok: false, message: 'Sesja została anulowana' }
-    }
     if (capturedName === null) {
-      const msg = 'Aparat nie zapisał zdjęcia w limicie 8 s (sprawdź USB i uśpienie Canona)'
+      const msg = 'Aparat nie zapisał zdjęcia w limicie czasu (sprawdź USB i uśpienie Canona)'
       void pushDiagnosticLog('error', 'camera', msg)
       return { ok: false, message: msg }
     }
@@ -462,6 +447,12 @@ export const useSessionStore = defineStore('session', () => {
       await startLiveViewLoop(token)
       if (token !== runToken || state.value.kind !== 'countdown') return
 
+      // Start non-blocking Live View contrast AF right at countdown start (4 -> 2, ~1.8s)
+      // while Live View streams smoothly, so focus locks well before shutterFireAtMs.
+      if (settings.useAutofocus) {
+        void triggerCameraAutofocus()
+      }
+
       scheduleNextCountdownTick(token)
 
       if (timing.leadBeforeZeroMs > 0) {
@@ -475,6 +466,7 @@ export const useSessionStore = defineStore('session', () => {
 
   async function composeCurrentSummary(): Promise<void> {
     if (state.value.kind !== 'summary') return
+    void stopCameraLiveView()
     const token = runToken
     revokeComposedSheet()
     isComposing.value = true

@@ -35,7 +35,7 @@ export const LAYOUT_SPECS: Readonly<Record<PrintLayout, LayoutSpec>> = {
 } as const
 
 export const DEFAULT_COUNTDOWN_SECONDS = 4
-export const DEFAULT_COUNTDOWN_DELAY_MS = 550
+export const DEFAULT_COUNTDOWN_DELAY_MS = 280
 export const MIN_COUNTDOWN_DELAY_MS = 0
 export const MAX_COUNTDOWN_DELAY_MS = 3000
 export const COUNTDOWN_DELAY_STEP_MS = 50

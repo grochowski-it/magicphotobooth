@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <!-- Close hidden headless camera sidecar & kiosk before InstallValidate so upgrades/uninstalls never hit Files-in-Use -->
+    <CustomAction
+      Id="StopMagicPhotoboothProcesses"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]cmd.exe /c "taskkill /IM magicphotobooth-camera.exe /F &amp; taskkill /IM MagicPhotobooth.exe /F"'
+      Execute="immediate"
+      Return="ignore" />
+
+    <!-- Open Windows Defender Firewall TCP 3000 for LAN Operator Pilot across Private/Public/Domain profiles -->
+    <CustomAction
+      Id="AddMagicPhotoboothFirewallRule"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth LAN Pilot (TCP 3000)" dir=in action=allow protocol=TCP localport=3000 profile=any'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <!-- Remove firewall rule on full uninstall (keep on upgrade) -->
+    <CustomAction
+      Id="RemoveMagicPhotoboothFirewallRule"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot (TCP 3000)"'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="StopMagicPhotoboothProcesses" Before="InstallValidate" />
+      <Custom Action="AddMagicPhotoboothFirewallRule" After="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="RemoveMagicPhotoboothFirewallRule" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

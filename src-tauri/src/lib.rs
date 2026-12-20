@@ -22,8 +22,9 @@ use crate::camera::{CameraClient, CameraStatus, DEFAULT_CAMERA_BASE_URL};
 use crate::diagnostics::{DiagnosticBuffer, DiagnosticEntry, DiagnosticLevel};
 use crate::error::CommandError;
 use crate::orchestrator::{
-    OrchestrationReport, ensure_camera_backend_ready, get_windows_autostart, set_windows_autostart,
-    shutdown_camera_backend, soft_restart_camera_backend,
+    OrchestrationReport, ensure_camera_backend_ready, get_windows_autostart,
+    kill_camera_sidecar_sync, set_windows_autostart, shutdown_camera_backend,
+    soft_restart_camera_backend,
 };
 use crate::printer::{
     DEFAULT_PRINTER_QUEUE_NAME, DirectPrinterStatus, HfpFolderStatus, HfpFolders, PrintJobResult,
@@ -135,6 +136,7 @@ async fn camera_preview_image(camera: State<'_, CameraClient>) -> Result<Respons
 async fn camera_captured_image(
     camera: State<'_, CameraClient>,
     archive_event: State<'_, ArchiveEventState>,
+    diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
     filename: String,
 ) -> Result<Response, CommandError> {
     let bytes = camera.fetch_captured_image(&filename).await?;
@@ -144,13 +146,20 @@ async fn camera_captured_image(
         &today_date_prefix(),
         &event_name,
     );
-    // Best-effort archive of full-res original camera JPEG into C:\Zapisy z fotobudki\<date>\RAW\.
-    let _ = save_archive_jpeg(
+    // Archive full-res original camera JPEG into C:\Zapisy z fotobudki\<date>\RAW\ and surface any error.
+    if let Err(err) = save_archive_jpeg(
         PathBuf::from(paths.raw_dir),
         "raw".to_owned(),
         bytes.clone(),
     )
-    .await;
+    .await
+    {
+        diagnostics.lock().await.push(
+            DiagnosticLevel::Error,
+            "archive",
+            format!("Nie udało się zapisać zdjęcia RAW w archiwum: {err}"),
+        );
+    }
     Ok(Response::new(bytes))
 }
 
@@ -241,12 +250,19 @@ async fn printer_submit_sheet(
         &today_date_prefix(),
         &event_name,
     );
-    let _ = save_archive_jpeg(
+    if let Err(err) = save_archive_jpeg(
         PathBuf::from(paths.prints_dir),
         format!("wydruk_{}", layout.file_slug()),
         jpeg_bytes.clone(),
     )
-    .await;
+    .await
+    {
+        diagnostics.lock().await.push(
+            DiagnosticLevel::Error,
+            "archive",
+            format!("Nie udało się zapisać arkusza w archiwum Wydruki: {err}"),
+        );
+    }
 
     let res = print_direct_to_queue(queue.clone(), layout, jpeg_bytes, copies).await;
     match &res {
@@ -617,10 +633,9 @@ pub fn run() {
         }
     };
 
-    app.run(|app_handle, event| {
+    app.run(|_app_handle, event| {
         if let tauri::RunEvent::Exit = event {
-            let camera = app_handle.state::<CameraClient>().inner().clone();
-            tauri::async_runtime::block_on(shutdown_camera_backend(&camera));
+            kill_camera_sidecar_sync();
         }
     });
 }

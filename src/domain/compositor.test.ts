@@ -72,6 +72,18 @@ describe('compositor geometry (Snapshot v8: 1240 x 1844 px @ 300 DPI)', () => {
     // No vertical overlap between consecutive frames
     expect(leftSlots[1]!.dest.y).toBeGreaterThan(leftSlots[0]!.dest.y + leftSlots[0]!.dest.height)
     expect(leftSlots[2]!.dest.y).toBeGreaterThan(leftSlots[1]!.dest.y + leftSlots[1]!.dest.height)
+
+    // Exact pixel geometry matching 960b1b9 5x15 PNG frames (STRIP_FOOTER_HEIGHT_PX = 120)
+    expect(leftSlots.map((s) => s.dest)).toEqual([
+      { x: 36, y: 36, width: 548, height: 534 },
+      { x: 36, y: 594, width: 548, height: 534 },
+      { x: 36, y: 1152, width: 548, height: 534 },
+    ])
+    expect(rightSlots.map((s) => s.dest)).toEqual([
+      { x: 656, y: 36, width: 548, height: 534 },
+      { x: 656, y: 594, width: 548, height: 534 },
+      { x: 656, y: 1152, width: 548, height: 534 },
+    ])
   })
 
   it('rejects mismatched photo counts with shot_count_mismatch error', () => {
@@ -147,7 +159,7 @@ describe('calibration & copy clamping helpers', () => {
     expect(clampCountdownDelayMs(-100)).toBe(0)
     expect(clampCountdownDelayMs(450)).toBe(450)
     expect(clampCountdownDelayMs(9999)).toBe(3000)
-    expect(clampCountdownDelayMs(Number.NaN)).toBe(550)
+    expect(clampCountdownDelayMs(Number.NaN)).toBe(280)
   })
 
   it('clamps copies within [1, 6]', () => {

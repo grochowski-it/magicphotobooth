@@ -83,9 +83,7 @@ pub async fn ensure_camera_backend_ready(camera: &CameraClient) -> Orchestration
 
             let mut cmd = Command::new(&exe);
             cmd.args(["serve", "--port", "5513"]);
-            if let Some(parent) = exe.parent() {
-                cmd.current_dir(parent);
-            }
+            cmd.current_dir(std::env::temp_dir());
             #[cfg(windows)]
             cmd.creation_flags(CREATE_NO_WINDOW);
 
@@ -141,21 +139,23 @@ pub async fn ensure_camera_backend_ready(camera: &CameraClient) -> Orchestration
     }
 }
 
+/// Fast synchronous cleanup of any remaining sidecar process (safe to call from `RunEvent::Exit`).
+pub fn kill_camera_sidecar_sync() {
+    for image_name in [SIDECAR_BASENAME, SIDECAR_TARGET_EXE] {
+        let mut cmd = Command::new("taskkill");
+        cmd.args(["/IM", image_name, "/F"]);
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        let _ = cmd.output();
+    }
+}
+
 /// Gracefully shuts down the headless WPD camera sidecar so the Canon USB session closes cleanly.
 pub async fn shutdown_camera_backend(camera: &CameraClient) {
     let _ = camera.request_shutdown().await;
     tokio::time::sleep(Duration::from_millis(350)).await;
 
-    let _ = tokio::task::spawn_blocking(|| {
-        for image_name in [SIDECAR_BASENAME, SIDECAR_TARGET_EXE] {
-            let mut cmd = Command::new("taskkill");
-            cmd.args(["/IM", image_name, "/F"]);
-            #[cfg(windows)]
-            cmd.creation_flags(CREATE_NO_WINDOW);
-            let _ = cmd.output();
-        }
-    })
-    .await;
+    let _ = tokio::task::spawn_blocking(kill_camera_sidecar_sync).await;
 }
 
 /// Soft-restarts the headless WPD camera sidecar cleanly (never reboots Windows).

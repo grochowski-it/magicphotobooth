@@ -48,10 +48,10 @@ const ringDashOffset = computed(() => {
 })
 
 // Exact WYSIWYG aspect ratio matching compositor.ts:
-// 15x10 cm landscape = 1844x1240 (~3:2), 2x 5x15 strip slot = 548x488 (with 2.5 cm footer)
+// 15x10 cm landscape = 1844x1240 (~3:2), 2x 5x15 strip slot = 548x534
 const activeLayoutAspectClass = computed(() => {
-  if (state.value.kind === 'idle') return 'aspect-[548/488]'
-  return state.value.layout === 'portrait_4x6' ? 'aspect-[1844/1240]' : 'aspect-[548/488]'
+  if (state.value.kind === 'idle') return 'aspect-[548/534]'
+  return state.value.layout === 'portrait_4x6' ? 'aspect-[1844/1240]' : 'aspect-[548/534]'
 })
 </script>
 

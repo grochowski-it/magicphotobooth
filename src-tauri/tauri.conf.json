@@ -7,7 +7,7 @@
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "pnpm dev",
-    "beforeBuildCommand": "pnpm build"
+    "beforeBuildCommand": "pnpm run build:camera && pnpm run build"
   },
   "app": {
     "windows": [
@@ -25,12 +25,13 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' customprotocol: asset:; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost blob: data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self' customprotocol: asset:; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost blob: data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {
     "active": true,
     "targets": ["msi"],
+    "publisher": "Magiczny Moment Event",
     "externalBin": ["binaries/magicphotobooth-camera"],
     "icon": [
       "icons/32x32.png",
@@ -42,7 +43,12 @@
     "windows": {
       "webviewInstallMode": {
         "type": "offlineInstaller",
-        "silent": true
+        "silent": false
+      },
+      "wix": {
+        "upgradeCode": "5b18c10b-df0e-5bba-a7da-ef82b1c75119",
+        "language": "pl-PL",
+        "fragmentPaths": ["wix/installer-hooks.wxs"]
       }
     }
   }

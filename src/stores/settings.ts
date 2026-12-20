@@ -46,7 +46,7 @@ import {
 } from '@/services/remote'
 import { bytesToBase64, renderPrintSheet } from '@/services/sheetRenderer'
 
-const STORAGE_KEY = 'magicphotobooth.settings.v3'
+const STORAGE_KEY = 'magicphotobooth.settings.v4'
 
 interface PersistedSettings {
   readonly countdownDelayMs?: number

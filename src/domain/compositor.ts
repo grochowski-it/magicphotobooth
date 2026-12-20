@@ -18,8 +18,8 @@ export const STRIP_CUT_X_PX = 620
 /** Vertical spacing between 3 shots inside each 5x15 strip. */
 export const STRIP_GAP_PX = 24
 
-/** Bottom signature space on cotton paper (#F7F5EF) inside safe margin (36 + 260 = 296 px ≈ 2.5 cm @ 300 DPI). */
-export const STRIP_FOOTER_HEIGHT_PX = 260
+/** Bottom signature space on cotton paper (#F7F5EF) inside safe margin. */
+export const STRIP_FOOTER_HEIGHT_PX = 120
 
 export const SHEET_PAPER_COLOR = '#F7F5EF'
 export const SHEET_BRAND_LABEL = 'Magiczny Moment'
