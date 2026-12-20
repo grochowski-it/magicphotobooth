@@ -46,7 +46,7 @@ import {
 } from '@/services/remote'
 import { bytesToBase64, renderPrintSheet } from '@/services/sheetRenderer'
 
-const STORAGE_KEY = 'magicphotobooth.settings.v2'
+const STORAGE_KEY = 'magicphotobooth.settings.v3'
 
 interface PersistedSettings {
   readonly countdownDelayMs?: number
@@ -241,8 +241,8 @@ export const useSettingsStore = defineStore('settings', () => {
   async function loadMockFrameForLayout(layout: PrintLayout): Promise<boolean> {
     const assetPath =
       layout === 'portrait_4x6'
-        ? '/frames/mock-wedding-4x6.png'
-        : '/frames/mock-wedding-2x6.png'
+        ? `/frames/mock-wedding-4x6.png?v=${Date.now()}`
+        : `/frames/mock-wedding-2x6.png?v=${Date.now()}`
     try {
       const response = await fetch(assetPath)
       if (!response.ok) {
@@ -423,6 +423,7 @@ export const useSettingsStore = defineStore('settings', () => {
       const prevName = rawPrev === '-' || rawPrev === '?' ? '' : rawPrev
 
       await stopCameraLiveView()
+      await delay(350)
       const capRes = await triggerCameraCapture(useAutofocus.value)
       if (!capRes.ok) {
         lastSettingsError.value = capRes.error.message
@@ -431,17 +432,27 @@ export const useSettingsStore = defineStore('settings', () => {
         return false
       }
 
-      let capturedName: string | null = null
-      for (let i = 0; i < 40; i++) {
-        const nameRes = await getLastCapturedFilename()
-        if (nameRes.ok) {
-          const candidate = nameRes.value.trim()
-          if (candidate.length > 0 && candidate !== '-' && candidate !== '?' && candidate !== prevName) {
-            capturedName = candidate
-            break
+      const pollFile = async (attempts: number): Promise<string | null> => {
+        for (let i = 0; i < attempts; i++) {
+          const nameRes = await getLastCapturedFilename()
+          if (nameRes.ok) {
+            const candidate = nameRes.value.trim()
+            if (candidate.length > 0 && candidate !== '-' && candidate !== '?' && candidate !== prevName) {
+              return candidate
+            }
           }
+          await delay(200)
         }
-        await delay(200)
+        return null
+      }
+
+      let capturedName = await pollFile(useAutofocus.value ? 18 : 40)
+      if (!capturedName && useAutofocus.value) {
+        testShotInfo.value = 'AF nie złapał ostrości — awaryjny strzał CaptureNoAf…'
+        const fb = await triggerCameraCapture(false)
+        if (fb.ok) {
+          capturedName = await pollFile(22)
+        }
       }
 
       if (!capturedName) {

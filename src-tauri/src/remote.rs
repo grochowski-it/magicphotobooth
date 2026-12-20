@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, head, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
@@ -241,6 +241,7 @@ pub fn build_router(
         .route("/icon-192.png", get(serve_pwa_icon_192))
         .route("/icon-512.png", get(serve_pwa_icon_512))
         .route("/apple-touch-icon.png", get(serve_pwa_icon_192))
+        .route("/api/ping", head(handle_ping).options(handle_ping))
         .route("/api/status", get(handle_status))
         .route("/api/trigger", post(handle_trigger))
         .route("/api/action", post(handle_action))
@@ -451,6 +452,10 @@ async fn serve_pwa_icon_512() -> Response {
         PWA_ICON_512_PNG,
     )
         .into_response()
+}
+
+async fn handle_ping() -> StatusCode {
+    StatusCode::NO_CONTENT
 }
 
 async fn serve_mobile_page(
@@ -730,7 +735,7 @@ self.addEventListener("fetch", (event) => {
     fetch(event.request).catch(() => {
       if (event.request.mode === "navigate") {
         return new Response(
-          '<!doctype html><html lang="pl"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Pilot — brak połączenia</title><style>body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:#0B1220;color:#F1EFEA;font-family:Georgia,serif;padding:24px;text-align:center}.c{max-width:360px;padding:24px;border-radius:18px;background:#111B2E;border:1px solid rgba(214,186,115,.35)}h1{margin:0 0 10px;font-size:20px;color:#DFC88A}p{margin:0 0 16px;font-size:14px;color:#A9B0BE;line-height:1.5}button{width:100%;min-height:48px;border-radius:999px;border:none;background:#D6BA73;color:#0E1729;font-size:15px;font-weight:700;cursor:pointer}</style></head><body><div class="c"><h1>Brak połączenia z budką</h1><p>Aplikacja MagicPhotobooth na komputerze jest zamknięta albo telefon jest w innej sieci Wi-Fi. Uruchom aplikację na komputerze i kliknij poniżej.</p><button onclick="location.reload()">Spróbuj ponownie</button></div></body></html>',
+          '<!doctype html><html lang="pl"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Pilot — brak połączenia</title><style>body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:#0B1220;color:#F1EFEA;font-family:Georgia,serif;padding:24px;text-align:center}.c{max-width:360px;padding:24px;border-radius:18px;background:#111B2E;border:1px solid rgba(214,186,115,.35)}h1{margin:0 0 10px;font-size:20px;color:#DFC88A}p{margin:0 0 16px;font-size:14px;color:#A9B0BE;line-height:1.5}button{width:100%;min-height:48px;border-radius:999px;border:none;background:#D6BA73;color:#0E1729;font-size:15px;font-weight:700;cursor:pointer}</style></head><body><div class="c"><h1>Czekam na budkę…</h1><p>Aplikacja MagicPhotobooth na komputerze jest chwilowo niedostępna. Automatycznie sprawdzam połączenie co 4 s (lekki ping 0 B) i od razu wrócę po wznowieniu.</p><button onclick="location.reload()">Spróbuj teraz</button></div><script>setInterval(async()=>{if(document.visibilityState!=="visible")return;try{const c=new AbortController();const t=setTimeout(()=>c.abort(),2000);const r=await fetch("/api/ping",{method:"HEAD",cache:"no-store",signal:c.signal});clearTimeout(t);if(r.ok)location.reload();}catch(_e){}},4000);</script></body></html>',
           { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } }
         );
       }
@@ -1652,6 +1657,53 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     }
 
     let lastTestLabel = "";
+    let isOfflineMode = false;
+    let pollTimerId = 0;
+
+    async function lightweightPing() {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 2000);
+      try {
+        const res = await fetch("/api/ping", {
+          method: "HEAD",
+          cache: "no-store",
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        return res.ok;
+      } catch (_e) {
+        clearTimeout(timer);
+        return false;
+      }
+    }
+
+    function scheduleNextPoll() {
+      clearTimeout(pollTimerId);
+      if (document.visibilityState !== "visible") return;
+      const intervalMs = isOfflineMode ? 4000 : 1500;
+      pollTimerId = setTimeout(async () => {
+        if (document.visibilityState !== "visible") return;
+        if (isOfflineMode) {
+          const alive = await lightweightPing();
+          if (alive) {
+            isOfflineMode = false;
+            await refreshStatus();
+          }
+        } else {
+          await refreshStatus();
+        }
+        scheduleNextPoll();
+      }, intervalMs);
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        refreshStatus().finally(scheduleNextPoll);
+      } else {
+        clearTimeout(pollTimerId);
+      }
+    });
+
     async function refreshStatus() {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 3000);
@@ -1662,10 +1714,12 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
         });
         clearTimeout(timer);
         if (res.status === 401) {
+          isOfflineMode = false;
           openReauthPrompt();
           return;
         }
         if (!res.ok) throw new Error("HTTP " + res.status);
+        isOfflineMode = false;
         const data = await res.json();
         currentStatus = data;
 
@@ -1703,14 +1757,14 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
         }
       } catch (_e) {
         clearTimeout(timer);
-        statusText.textContent = "Offline";
+        isOfflineMode = true;
+        statusText.textContent = "Offline (ping 4s)";
         statusPill.className = "pill-status busy";
         triggerBtn.disabled = true;
       }
     }
 
-    refreshStatus();
-    setInterval(refreshStatus, 1500);
+    refreshStatus().finally(scheduleNextPoll);
   </script>
 </body>
 </html>
@@ -1754,6 +1808,21 @@ mod tests {
         let shared = Arc::new(Mutex::new(RemoteState::new(REMOTE_PORT)));
         let (base_url, token, captured) = spawn_test_remote(Arc::clone(&shared)).await;
         let client = reqwest::Client::new();
+
+        // Zero-payload lightweight HEAD & OPTIONS /api/ping endpoints for low-power PWA reconnect.
+        let ping_head = client
+            .head(format!("{base_url}/api/ping"))
+            .send()
+            .await
+            .expect("HEAD /api/ping");
+        assert_eq!(ping_head.status(), StatusCode::NO_CONTENT);
+
+        let ping_opt = client
+            .request(reqwest::Method::OPTIONS, format!("{base_url}/api/ping"))
+            .send()
+            .await
+            .expect("OPTIONS /api/ping");
+        assert_eq!(ping_opt.status(), StatusCode::NO_CONTENT);
 
         // Guest without token must get 401 Unauthorized on both HTML and API,
         // with interactive "Zatwierdzam" QR camera re-pairing prompt + PWA manifest.

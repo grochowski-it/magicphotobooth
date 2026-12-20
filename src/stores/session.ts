@@ -30,9 +30,13 @@ import { renderPrintSheet, type ComposedSheet } from '@/services/sheetRenderer'
 import { useSettingsStore } from '@/stores/settings'
 
 const LIVE_VIEW_INTERVAL_MS = 120
+const LIVE_VIEW_FIRST_FRAME_MAX_ATTEMPTS = 14
+const LIVE_VIEW_FIRST_FRAME_RETRY_MS = 160
+const MIRROR_SETTLE_MS = 350
 const COUNTDOWN_TICK_MS = 1000
 const SHUTTER_IRIS_DURATION_MS = 220
 const CAPTURE_POLL_INTERVAL_MS = 200
+const CAPTURE_POLL_AF_ATTEMPTS = 18 // 3.6s before automatic CaptureNoAf fallback
 const CAPTURE_POLL_MAX_ATTEMPTS = 40 // up to 8s waiting for USB transfer
 const IMAGE_DUPLICATE_RETRY_COUNT = 3
 const IMAGE_DUPLICATE_RETRY_MS = 250
@@ -250,12 +254,12 @@ export const useSessionStore = defineStore('session', () => {
     await startCameraLiveView()
     if (token !== runToken || lvToken !== liveViewToken) return
 
-    const pullFrame = async (): Promise<void> => {
-      if (liveViewBusy || token !== runToken || lvToken !== liveViewToken) return
+    const pullFrame = async (): Promise<boolean> => {
+      if (liveViewBusy || token !== runToken || lvToken !== liveViewToken) return false
       liveViewBusy = true
       const res = await fetchCameraLiveViewFrame()
       liveViewBusy = false
-      if (!res.ok || token !== runToken || lvToken !== liveViewToken) return
+      if (!res.ok || token !== runToken || lvToken !== liveViewToken) return false
 
       const nextUrl = arrayBufferToJpegUrl(res.value)
       const prevUrl = liveViewUrl.value
@@ -263,9 +267,18 @@ export const useSessionStore = defineStore('session', () => {
       if (prevUrl) {
         URL.revokeObjectURL(prevUrl)
       }
+      return true
     }
 
-    void pullFrame()
+    // Wait briefly until the first real Live View JPEG renders before starting the 3-2-1 countdown.
+    for (let attempt = 0; attempt < LIVE_VIEW_FIRST_FRAME_MAX_ATTEMPTS; attempt++) {
+      if (token !== runToken || lvToken !== liveViewToken) return
+      const gotFrame = await pullFrame()
+      if (gotFrame) break
+      await delay(LIVE_VIEW_FIRST_FRAME_RETRY_MS)
+    }
+    if (token !== runToken || lvToken !== liveViewToken) return
+
     liveViewTimerId = window.setInterval(() => {
       void pullFrame()
     }, LIVE_VIEW_INTERVAL_MS)
@@ -274,8 +287,9 @@ export const useSessionStore = defineStore('session', () => {
   async function waitForCapturedFilename(
     previousFilename: string,
     token: number,
+    maxAttempts: number = CAPTURE_POLL_MAX_ATTEMPTS,
   ): Promise<string | null> {
-    for (let attempt = 0; attempt < CAPTURE_POLL_MAX_ATTEMPTS; attempt++) {
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (token !== runToken) return null
       const res = await getLastCapturedFilename()
       if (res.ok) {
@@ -302,6 +316,8 @@ export const useSessionStore = defineStore('session', () => {
     const previousFilename = rawPrev === '-' || rawPrev === '?' ? '' : rawPrev
 
     await stopCameraLiveView()
+    // Let Canon EOS 1300D SLR mirror settle after Live View closes so AF / shutter never collides.
+    await delay(MIRROR_SETTLE_MS)
     if (token !== runToken) {
       return { ok: false, message: 'Sesja została anulowana' }
     }
@@ -315,7 +331,35 @@ export const useSessionStore = defineStore('session', () => {
       return { ok: false, message: captureRes.error.message }
     }
 
-    const capturedName = await waitForCapturedFilename(previousFilename, token)
+    let capturedName = await waitForCapturedFilename(
+      previousFilename,
+      token,
+      settings.useAutofocus ? CAPTURE_POLL_AF_ATTEMPTS : CAPTURE_POLL_MAX_ATTEMPTS,
+    )
+    if (token !== runToken) {
+      return { ok: false, message: 'Sesja została anulowana' }
+    }
+
+    // Smart AF fallback: if native Canon AF could not lock (dim light / close subject / MF switch),
+    // immediately fire CaptureNoAf so the booth still captures the guests' photo without hanging.
+    if (capturedName === null && settings.useAutofocus) {
+      void pushDiagnosticLog(
+        'warn',
+        'camera',
+        'Autofokus nie złapał ostrości w 3,6 s — wykonuję awaryjny strzał CaptureNoAf',
+      )
+      const fallbackRes = await triggerCameraCapture(false)
+      if (token !== runToken) {
+        return { ok: false, message: 'Sesja została anulowana' }
+      }
+      if (fallbackRes.ok) {
+        capturedName = await waitForCapturedFilename(
+          previousFilename,
+          token,
+          CAPTURE_POLL_MAX_ATTEMPTS - CAPTURE_POLL_AF_ATTEMPTS,
+        )
+      }
+    }
     if (token !== runToken) {
       return { ok: false, message: 'Sesja została anulowana' }
     }
@@ -414,15 +458,19 @@ export const useSessionStore = defineStore('session', () => {
       settings.countdownDelayMs,
     )
 
-    void startLiveViewLoop(token)
-    scheduleNextCountdownTick(token)
+    void (async () => {
+      await startLiveViewLoop(token)
+      if (token !== runToken || state.value.kind !== 'countdown') return
 
-    if (timing.leadBeforeZeroMs > 0) {
-      preTriggerTimerId = window.setTimeout(() => {
-        if (token !== runToken) return
-        pendingCapturePromise = firePhysicalCapture(token)
-      }, timing.shutterFireAtMs)
-    }
+      scheduleNextCountdownTick(token)
+
+      if (timing.leadBeforeZeroMs > 0) {
+        preTriggerTimerId = window.setTimeout(() => {
+          if (token !== runToken) return
+          pendingCapturePromise = firePhysicalCapture(token)
+        }, timing.shutterFireAtMs)
+      }
+    })()
   }
 
   async function composeCurrentSummary(): Promise<void> {

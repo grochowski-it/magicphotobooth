@@ -20,10 +20,10 @@
 - [x] **Sobota 19.12 (20:24):** Cały kod `ADR-0004` (backend Rust + frontend Vue + pilot QR+token + archiwum `C:\Zapisy z fotobudki` + ramki PNG + centrum powiadomień) ukończony i zweryfikowany.
 
 ## Bieżący status techniczny
-- **Działa:** Pełny zestaw MVP gotowy do finałowej ścieżki testowej i kompilacji `.msi`:
-  - Druk bezpośredni ZERO-GUI `DS-RX1` (`CreateDCW` + `PTConvertPrintTicketToDevMode` + `TFSM+0x78`): pełne poziome `15×10 cm` (`PC`, `1844×1240`, bez cięcia, bez ucinania twarzy) oraz `2× 5×15 cm` (`PR_4x6`, `1240×1844`, gilotyna `TFSM+0x78=1`).
-  - Aparat Canon EOS 1300D (`127.0.0.1:5513`): domyślny autofokus (`useAutofocus = true`, opcja wyłączenia dla MF + `Ustaw ostrość (AF)`), cichy start w trayu, lustrzane Live View (`scale-x-[-1]`), recenzja bez lustra, archiwum `C:\Zapisy z fotobudki\<YYYY-MM-DD Nazwa>\RAW` & `Wydruki`.
-  - Klikalny główny ekran 32" (duże napisy pod 2 m), naprawiony Panel Operatora (`660 px`, pełny QR `toDataURL`, stałe `Wyjdź z aplikacji` w stopce), 2 botaniczne ramki weselne Mock PNG 300 DPI (`public/frames/mock-wedding-{4x6,2x6}.png`) + upload `Wgraj PNG`.
-  - Pilot na telefon (`axum :3000`): 1-przyciskowa kalibracja (`Start kalibracji (Stoper + Strzał)` → `STOP` odejmuje `200 ms`), pełne PWA (Safari iOS + Android PNG ikony, `display: "fullscreen"`, `100dvh` pod Brave, WebAuthn biometria na HTTPS, `AbortController` 3 s + offline SW, `overscroll-behavior-y: contain`) oraz monit **`Zatwierdzam`** z czytnikiem QR po wygaśnięciu tokena.
-  - Dokumentacja: `README.md` oraz 32 scenariusze + 15-krokowa ścieżka „Przeklikaj po kolei” w `docs/TEST_SCENARIOS.md`.
-- **Następny konkretny krok:** Przeklikać 15 kroków z `docs/TEST_SCENARIOS.md` na żywo i zbudować finalny instalator `.msi` (`offlineInstaller`).
+- **Działa (stan na 20.12.2026 12:28 — pełny handoff w `docs/SESSION_HANDOFF.md`):**
+  - Druk bezpośredni ZERO-GUI `DS-RX1` (`CreateDCW` + `PTConvertPrintTicketToDevMode` + `TFSM+0x78`): pełne poziome `15×10 cm` (`PC`, `1844×1240`, bez cięcia) oraz `2× 5×15 cm` (`PR_4x6`, `1240×1844`, gilotyna `TFSM+0x78=1`).
+  - Aparat Canon EOS 1300D (`127.0.0.1:5513`): domyślny AF (`useAutofocus = true`), czekanie na pierwszą klatkę Live View przed `3-2-1`, `250 ms` rozruchu przed minimalizacją, `350 ms` na opadnięcie lustra + automatyczny fallback `CaptureNoAf` po `3,6 s`, cichy tray ZERO-GUI, archiwum `C:\Zapisy z fotobudki\<YYYY-MM-DD Nazwa>\RAW` & `Wydruki`.
+  - Klikalny ekran 32" (duże napisy pod 2 m), Panel Operatora (`660 px`, ostry QR `toDataURL`, stałe `Wyjdź z aplikacji`), botaniczne ramki Mock `5 mm` / `2,5 cm` @ 300 DPI (`public/frames/mock-wedding-{4x6,2x6}.png`, `STRIP_FOOTER_HEIGHT_PX = 260`, cache `v3`) + `Wgraj PNG`.
+  - Pilot PWA (`axum :3000`): Safari iOS + Android + Brave (`100dvh`, `display: "fullscreen"`, ikony PNG `/icon-192.png` i `/icon-512.png`, przycisk `⛶`), 1-przyciskowa kalibracja (`−200 ms`), bezładunkowy ping `HEAD`/`OPTIONS /api/ping` (`204`, 0 B, co 4 s przy włączonym ekranie) + auto-wznowienie z offline, monit `Zatwierdzam` z czytnikiem QR, WebAuthn biometria na HTTPS.
+  - Dokumentacja: `README.md`, `docs/TEST_SCENARIOS.md`, `docs/SESSION_HANDOFF.md` (z listą 10 subagentów), `docs/STATUS.md`, `history.md`.
+- **Następny konkretny krok:** W nowej sesji potwierdzić ostatni wydruk/ramki na żywo i zbudować finalny instalator **`.msi` (`offlineInstaller`)** poleceniem `pnpm tauri build`.

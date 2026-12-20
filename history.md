@@ -3,13 +3,25 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Etap MVP (Pilot PWA + re-parowanie QR „Zatwierdzam” gotowe!):** Do pilota operatora (`src-tauri/src/remote.rs`) dodano pełne wsparcie **PWA** (`/manifest.webmanifest`, `/sw.js`, `/icon.svg`, `apple-mobile-web-app-capable`, przycisk `Zainstaluj PWA` + auto-wznowienie tokena z `localStorage`) oraz monit **„Zatwierdzam — otwórz czytnik QR”** z wbudowanym czytnikiem QR z kamery telefonu (`getUserMedia` + `BarcodeDetector` + fallback `capture="environment"`), odpalany automatycznie przy odświeżeniu lub wygaśnięciu tokena (`401`).
-- **Weryfikacja:** `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14` z nowymi asercjami dla PWA i „Zatwierdzam” QR), `pnpm exec vue-tsc --noEmit` (0), `pnpm test` (`14/14`).
-- **Następny konkretny krok:** Audyt `PR Reviewer` → commit + push na GitHub → budowa finalnego instalatora `.msi` (`offlineInstaller`).
+- **Punkt przekazania sesji (`2026-12-20 12:28`):** Cały kod MVP (Live View czekające na 1. klatkę + `350 ms` na lustro Canona + automatyczny fallback `CaptureNoAf`, ramki Mock `5 mm / 2,5 cm` z gałązkami i cache `v3`, gilotyna `DS-RX1 TFSM+0x78`, lekki `HEAD/OPTIONS /api/ping` 0 B w PWA) jest zweryfikowany i zsynchronizowany z GitHub `origin/main`. Pełna instrukcja przejęcia wraz z listą wszystkich **10 subagentów** z tej sesji znajduje się w [`docs/SESSION_HANDOFF.md`](./docs/SESSION_HANDOFF.md).
+- **Weryfikacja:** `pnpm exec vue-tsc --noEmit` (0), `pnpm test` (`14/14`), `pnpm run build` (`2.58 s`), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14`), audyt `PR Reviewer` `APPROVE`.
+- **Następny konkretny krok:** W nowej sesji przeczytać `GEMINI.md` + `docs/SESSION_HANDOFF.md` + `history.md`, potwierdzić ewentualne ostatnie uwagi Mateusza i zbudować finalny instalator **`.msi` (`offlineInstaller`)** (`pnpm tauri build`).
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #23 — 2026-12-20 12:28 — Pełny zapis przekazania sesji (`SESSION_HANDOFF.md` + lista 10 subagentów) i push na GitHub
+- **Co zrobiono:** Utworzono kompletny dokument przejęcia `docs/SESSION_HANDOFF.md` (zasady współpracy z Mateuszem, tabela wszystkich 10 subagentów z tej sesji i ich artefaktów, odkrycia `DS-RX1 TFSM+0x78` / Canon AF / PWA `HEAD /api/ping`, zmienne MSVC do kompilacji), podpięto go w `AGENTS.md`, zaktualizowano `docs/STATUS.md` i `history.md`, wykonano audyt `PR Reviewer` i wypchnięto całość na `origin/main`.
+- **Zmienione/utworzone pliki:** `docs/SESSION_HANDOFF.md`, `AGENTS.md`, `docs/STATUS.md`, `history.md` (+ zmiany kodu z Wpisu #22).
+- **Weryfikacja:** `pnpm exec vue-tsc --noEmit` (0), `pnpm test` (`14/14`), `pnpm run build` (`2.58 s`), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14`), `PR Reviewer` `APPROVE`.
+- **Następny krok:** Nowa sesja -> finalny build `.msi` (`offlineInstaller`).
+
+### Wpis #22 — 2026-12-20 12:25 — Live View + AF fallback, ramki `5 mm / 2,5 cm` (cache v3) i zero-payload `HEAD/OPTIONS /api/ping`
+- **Co zrobiono:** Dodano czekanie na pierwszą klatkę Live View przed odliczaniem (`session.ts`) i `250 ms` rozruchu przed minimalizacją (`camera.rs`), dodano `350 ms` na opadnięcie lustra Canona i automatyczny fallback `CaptureNoAf` po 3,6 s (`session.ts`, `settings.ts`), przebudowano ramki Mock PNG (`5 mm` / `2,5 cm`, `STRIP_FOOTER_HEIGHT_PX = 260`, `STORAGE_KEY v3` z cache-busterem, `SessionView` `548:488`) oraz wdrożono lekki `HEAD`/`OPTIONS /api/ping` (`204`, 0 B) z odpytywaniem co 4 s i pauzą przy wygaszonym ekranie (`remote.rs`).
+- **Zmienione pliki:** `src-tauri/src/{camera,remote}.rs`, `src/domain/compositor.ts`, `src/stores/{session,settings}.ts`, `src/views/SessionView.vue`, `public/frames/mock-wedding-{4x6,2x6}.png`, `history.md`.
+- **Weryfikacja:** `pnpm exec vue-tsc --noEmit`, `pnpm test` (`14/14`), `pnpm run build` (`2.58 s`), `cargo fmt --check`, `cargo clippy --offline --all-targets -- -D warnings`, `cargo test --offline` (`14/14`).
+- **Następny krok:** Przetestować na żywo w `pnpm tauri dev`, potem commit/push i build `.msi`.
 
 ### Wpis #21 — 2026-12-19 21:08 — Pilot jako PWA + monit „Zatwierdzam” z czytnikiem QR z kamery
 - **Co zrobiono:** Dodano publiczne endpointy PWA (`/manifest.webmanifest`, `/sw.js`, `/icon.svg`) oraz przycisk `Zainstaluj PWA` w pilocie operatora (`src-tauri/src/remote.rs`); zapisano token w `localStorage` dla płynnego odświeżania i startu z ikony PWA; przy wygaśnięciu/odświeżeniu nieważnego tokena (`401`) wyświetlany jest monit z przyciskiem **„Zatwierdzam — otwórz czytnik QR”**, który uruchamia kamerę telefonu (`getUserMedia` + `BarcodeDetector` + fallback aparat `capture="environment"`) i automatycznie ponownie paruje pilota.
