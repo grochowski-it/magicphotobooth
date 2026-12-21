@@ -21,6 +21,7 @@ import {
   WifiIcon,
 } from '@lucide/vue'
 import CanonAutoPowerOffGuide from '@/components/CanonAutoPowerOffGuide.vue'
+import MockHardwarePanel from '@/components/MockHardwarePanel.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -39,7 +40,7 @@ import {
   MIN_COUNTDOWN_DELAY_MS,
   type PrintLayout,
 } from '@/domain/types'
-import { resolveDiagnosticEntry } from '@/services/orchestrator'
+import { isMockHardwareEnabled } from '@/services/factories'
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -47,6 +48,8 @@ const open = defineModel<boolean>('open', { required: true })
 
 const settingsStore = useSettingsStore()
 const sessionStore = useSessionStore()
+
+const isMockMode = isMockHardwareEnabled()
 
 const {
   selectedLayout,
@@ -84,6 +87,7 @@ const {
   updateEventName,
   refreshHardwareStatus,
   refreshDiagnostics,
+  resolveDiagnostic,
   regeneratePilotQr,
   toggleAutostart,
   softRestartCamera,
@@ -112,6 +116,20 @@ const activeNotifications = computed(() =>
 const archivedNotifications = computed(() =>
   diagnosticLogs.value.filter((entry) => entry.resolved).slice(0, 12),
 )
+
+const printerFlags = computed<readonly { readonly label: string; readonly alert: boolean }[]>(() => {
+  const status = printerStatus.value
+  if (!status) return []
+  const items: { label: string; alert: boolean }[] = []
+  if (!status.found) items.push({ label: 'Brak kolejki', alert: true })
+  if (status.isOffline) items.push({ label: 'Offline', alert: true })
+  if (status.isOutOfPaper) items.push({ label: 'Brak papieru / folii', alert: true })
+  if (status.isPaperJammed) items.push({ label: 'Zacięcie papieru', alert: true })
+  if (status.isDoorOpened) items.push({ label: 'Otwarta pokrywa', alert: true })
+  if (status.isInError) items.push({ label: 'Stan błędu', alert: true })
+  items.push({ label: `Zadania: ${status.jobs}`, alert: false })
+  return items
+})
 
 const delayInputValue = computed<number>({
   get: () => countdownDelayMs.value,
@@ -226,8 +244,7 @@ function handleFrameFileChange(layout: PrintLayout, event: Event): void {
 }
 
 async function handleResolveNotification(id: string): Promise<void> {
-  await resolveDiagnosticEntry(id)
-  await refreshDiagnostics()
+  await resolveDiagnostic(id)
 }
 
 async function handleExitToDesktop(): Promise<void> {
@@ -249,11 +266,11 @@ async function handleExitToDesktop(): Promise<void> {
   <Sheet v-model:open="open">
     <SheetContent
       side="right"
-      class="flex h-full w-[min(94vw,660px)] flex-col justify-between border-l border-border bg-card p-6 data-[side=right]:w-[min(94vw,660px)] data-[side=right]:sm:max-w-[660px]"
+      class="flex h-full w-[min(100vw,640px)] flex-col justify-between overflow-x-hidden border-l border-border bg-card p-5 sm:p-6 data-[side=right]:w-[min(100vw,640px)] data-[side=right]:sm:max-w-[640px]"
     >
-      <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto pr-2">
+      <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-x-hidden overflow-y-auto px-2.5">
         <SheetHeader class="p-0">
-          <div class="flex flex-wrap items-center justify-between gap-2 pr-8">
+          <div class="flex flex-wrap items-center justify-between gap-2 pr-14">
             <SheetTitle class="text-2xl font-medium tracking-[-0.02em] text-display-gold">
               Panel operatora
             </SheetTitle>
@@ -269,35 +286,37 @@ async function handleExitToDesktop(): Promise<void> {
 
         <p
           v-if="lastSettingsError"
-          class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs text-destructive"
+          class="rounded-lg border border-destructive/40 bg-destructive-bg px-3.5 py-2.5 text-xs font-medium text-[var(--destructive-text)]"
         >
           {{ lastSettingsError }}
         </p>
+
+        <MockHardwarePanel v-if="isMockMode" />
 
         <Separator />
 
         <!-- 1. Format wydruku (15x10 poziom / 2x 5x15 paski) + szybki start sesji -->
         <section class="flex flex-col gap-3">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-base font-medium text-foreground">Format wydruku i sesja</span>
             <span class="text-xs text-text-meta">
               {{ selectedLayout === 'portrait_4x6' ? 'Poziom 15×10 (bez cięcia)' : 'Pion 2× 5×15 (gilotyna)' }}
             </span>
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-2 gap-4">
             <button
               type="button"
               :class="[
-                'flex cursor-pointer flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition',
+                'touch-target flex min-h-16 min-w-0 cursor-pointer flex-col items-start justify-center gap-1 rounded-xl border p-3.5 text-left transition-colors',
                 selectedLayout === 'portrait_4x6'
-                  ? 'border-primary bg-primary/15 text-foreground shadow-sm'
+                  ? 'border-primary bg-primary/15 text-foreground'
                   : 'border-border bg-surface-deep text-muted-foreground hover:border-primary/40 hover:text-foreground',
               ]"
               @click="handleSelectLayout('portrait_4x6')"
             >
               <div class="flex items-center gap-2 text-sm font-semibold">
-                <ImageIcon class="size-4 text-primary" />
+                <ImageIcon class="size-4 shrink-0 text-primary" />
                 <span>Pełne zdjęcie 15×10</span>
               </div>
               <span class="text-xs opacity-80">1 kadr · poziom 1844×1240</span>
@@ -306,25 +325,25 @@ async function handleExitToDesktop(): Promise<void> {
             <button
               type="button"
               :class="[
-                'flex cursor-pointer flex-col items-start gap-1 rounded-xl border p-3.5 text-left transition',
+                'touch-target flex min-h-16 min-w-0 cursor-pointer flex-col items-start justify-center gap-1 rounded-xl border p-3.5 text-left transition-colors',
                 selectedLayout === 'strips_2x6'
-                  ? 'border-primary bg-primary/15 text-foreground shadow-sm'
+                  ? 'border-primary bg-primary/15 text-foreground'
                   : 'border-border bg-surface-deep text-muted-foreground hover:border-primary/40 hover:text-foreground',
               ]"
               @click="handleSelectLayout('strips_2x6')"
             >
               <div class="flex items-center gap-2 text-sm font-semibold">
-                <Columns2Icon class="size-4 text-primary" />
+                <Columns2Icon class="size-4 shrink-0 text-primary" />
                 <span>Dwa paski 5×15</span>
               </div>
               <span class="text-xs opacity-80">3 kadry · pion 1240×1844 · cięcie</span>
             </button>
           </div>
 
-          <div class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap gap-4">
             <Button
               v-if="isSessionIdle"
-              class="h-11 flex-1"
+              class="touch-target min-h-12 flex-1"
               @click="handleStartSessionFromPanel"
             >
               <PlayIcon data-icon="inline-start" />
@@ -333,7 +352,7 @@ async function handleExitToDesktop(): Promise<void> {
             <Button
               v-else
               variant="secondary"
-              class="h-11 flex-1"
+              class="touch-target min-h-12 flex-1"
               @click="handleCancelSessionFromPanel"
             >
               <RotateCcwIcon data-icon="inline-start" />
@@ -346,7 +365,7 @@ async function handleExitToDesktop(): Promise<void> {
 
         <!-- 2. Customowe ramki weselne PNG + przycisk Mock -->
         <section class="flex flex-col gap-3">
-          <div class="flex items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-base font-medium text-foreground">Ramki weselne PNG</span>
             <span class="text-xs text-text-meta">300 DPI · przezroczyste okna</span>
           </div>
@@ -373,9 +392,9 @@ async function handleExitToDesktop(): Promise<void> {
             @change="(e) => handleFrameFileChange('strips_2x6', e)"
           />
 
-          <div class="grid grid-cols-2 gap-3">
-            <div class="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3">
-              <div class="flex items-center justify-between gap-1">
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div class="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface-deep p-3.5">
+              <div class="flex items-center justify-between gap-2">
                 <span class="truncate text-xs font-medium text-foreground">Zdjęcie 15×10 (1844×1240)</span>
                 <Badge :variant="frame4x6DataUrl ? 'success' : 'secondary'" class="shrink-0 text-[10px]">
                   {{ frame4x6DataUrl ? 'Wgrana' : 'Brak' }}
@@ -387,12 +406,12 @@ async function handleExitToDesktop(): Promise<void> {
                 alt="Ramka 15x10"
                 class="h-24 w-full rounded border border-border bg-card object-contain"
               />
-              <div class="flex items-center gap-1.5">
+              <div class="flex flex-wrap items-center gap-4">
                 <Button
                   type="button"
                   variant="secondary"
                   size="sm"
-                  class="h-9 flex-1 px-2 text-xs"
+                  class="touch-target min-h-12 flex-1 px-3 text-xs"
                   @click="openFramePicker('portrait_4x6')"
                 >
                   <ImagePlusIcon data-icon="inline-start" />
@@ -402,7 +421,7 @@ async function handleExitToDesktop(): Promise<void> {
                   type="button"
                   variant="outline"
                   size="sm"
-                  class="h-9 px-2.5 text-xs"
+                  class="touch-target min-h-12 px-3.5 text-xs"
                   @click="handleLoadMockFrame('portrait_4x6')"
                 >
                   <SparklesIcon data-icon="inline-start" />
@@ -411,18 +430,20 @@ async function handleExitToDesktop(): Promise<void> {
                 <Button
                   v-if="frame4x6DataUrl"
                   type="button"
-                  variant="ghost"
-                  size="icon-sm"
+                  variant="destructive"
+                  size="sm"
+                  class="touch-target min-h-12 px-3.5 text-xs"
                   aria-label="Usuń ramkę 15×10"
                   @click="setFrameForLayout('portrait_4x6', null)"
                 >
-                  <Trash2Icon class="size-4" />
+                  <Trash2Icon data-icon="inline-start" class="size-4" />
+                  Usuń
                 </Button>
               </div>
             </div>
 
-            <div class="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3">
-              <div class="flex items-center justify-between gap-1">
+            <div class="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface-deep p-3.5">
+              <div class="flex items-center justify-between gap-2">
                 <span class="truncate text-xs font-medium text-foreground">2 paski 5×15 (1240×1844)</span>
                 <Badge :variant="frame2x6DataUrl ? 'success' : 'secondary'" class="shrink-0 text-[10px]">
                   {{ frame2x6DataUrl ? 'Wgrana' : 'Brak' }}
@@ -434,12 +455,12 @@ async function handleExitToDesktop(): Promise<void> {
                 alt="Ramka 5x15"
                 class="h-24 w-full rounded border border-border bg-card object-contain"
               />
-              <div class="flex items-center gap-1.5">
+              <div class="flex flex-wrap items-center gap-4">
                 <Button
                   type="button"
                   variant="secondary"
                   size="sm"
-                  class="h-9 flex-1 px-2 text-xs"
+                  class="touch-target min-h-12 flex-1 px-3 text-xs"
                   @click="openFramePicker('strips_2x6')"
                 >
                   <ImagePlusIcon data-icon="inline-start" />
@@ -449,7 +470,7 @@ async function handleExitToDesktop(): Promise<void> {
                   type="button"
                   variant="outline"
                   size="sm"
-                  class="h-9 px-2.5 text-xs"
+                  class="touch-target min-h-12 px-3.5 text-xs"
                   @click="handleLoadMockFrame('strips_2x6')"
                 >
                   <SparklesIcon data-icon="inline-start" />
@@ -458,12 +479,14 @@ async function handleExitToDesktop(): Promise<void> {
                 <Button
                   v-if="frame2x6DataUrl"
                   type="button"
-                  variant="ghost"
-                  size="icon-sm"
+                  variant="destructive"
+                  size="sm"
+                  class="touch-target min-h-12 px-3.5 text-xs"
                   aria-label="Usuń ramkę 5×15"
                   @click="setFrameForLayout('strips_2x6', null)"
                 >
-                  <Trash2Icon class="size-4" />
+                  <Trash2Icon data-icon="inline-start" class="size-4" />
+                  Usuń
                 </Button>
               </div>
             </div>
@@ -472,9 +495,9 @@ async function handleExitToDesktop(): Promise<void> {
 
         <Separator />
 
-        <!-- 3. Pilot operatora (QR dataURL bez ucinania + token offline) -->
+        <!-- 3. Pilot operatora (QR dataURL + token offline + jawny błąd portu/LAN) -->
         <section class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-surface-deep p-4 sm:flex-nowrap">
-          <div class="flex min-w-0 flex-1 flex-col gap-2">
+          <div class="flex min-w-0 flex-1 flex-col gap-2.5">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-base font-medium text-foreground">Pilot na telefon</span>
               <Badge :variant="remoteInfo?.active && remoteInfo?.lanAvailable ? 'success' : 'destructive'">
@@ -482,17 +505,30 @@ async function handleExitToDesktop(): Promise<void> {
                 {{
                   remoteInfo?.active && remoteInfo?.lanAvailable
                     ? 'Gotowy w Wi-Fi'
-                    : 'Brak sieci Wi-Fi'
+                    : !remoteInfo?.active
+                      ? 'Port :3000 nieaktywny'
+                      : 'Brak sieci Wi-Fi'
                 }}
               </Badge>
             </div>
             <p class="text-xs leading-relaxed text-muted-foreground">
               Zeskanuj kod QR aparatem telefonu. Dostęp zabezpieczony tokenem (wyłącznie dla operatora).
             </p>
+            <p
+              v-if="remoteInfo?.error"
+              class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs font-medium text-[var(--destructive-text)]"
+            >
+              {{ remoteInfo.error }}
+            </p>
             <span class="truncate text-xs text-text-meta tabular-nums">
-              {{ remoteInfo?.url ?? 'http://127.0.0.1:3000' }}
+              {{ remoteInfo?.url || 'http://127.0.0.1:3000' }}
             </span>
-            <Button variant="secondary" size="sm" class="self-start" @click="regeneratePilotQr">
+            <Button
+              variant="secondary"
+              size="sm"
+              class="touch-target min-h-12 self-start px-4"
+              @click="regeneratePilotQr"
+            >
               <RefreshCwIcon data-icon="inline-start" />
               Nowy kod QR
             </Button>
@@ -510,7 +546,7 @@ async function handleExitToDesktop(): Promise<void> {
           </div>
         </section>
 
-        <!-- 4. Opóźnienie odliczania (BEZ SUWAKA — pole liczbowe + ±50 ms!) -->
+        <!-- 4. Opóźnienie odliczania (pole liczbowe + ±50 ms) -->
         <section class="flex flex-col gap-3">
           <div class="flex items-center justify-between">
             <span class="text-base font-medium text-foreground">Opóźnienie migawki (ms)</span>
@@ -519,10 +555,10 @@ async function handleExitToDesktop(): Promise<void> {
             </span>
           </div>
 
-          <div class="grid grid-cols-[auto_1fr_auto] items-center gap-3">
+          <div class="grid grid-cols-[auto_1fr_auto] items-center gap-4">
             <Button
               variant="secondary"
-              class="h-11 px-4 tabular-nums"
+              class="touch-target min-h-12 px-4 tabular-nums"
               @click="adjustCountdownDelay(-COUNTDOWN_DELAY_STEP_MS)"
             >
               −50 ms
@@ -533,12 +569,12 @@ async function handleExitToDesktop(): Promise<void> {
               :min="MIN_COUNTDOWN_DELAY_MS"
               :max="MAX_COUNTDOWN_DELAY_MS"
               :step="COUNTDOWN_DELAY_STEP_MS"
-              class="h-11 bg-surface-deep text-center text-lg font-semibold text-display-gold tabular-nums"
+              class="min-h-12 bg-surface-deep text-center text-lg font-semibold text-display-gold tabular-nums"
               aria-label="Opóźnienie odliczania w milisekundach"
             />
             <Button
               variant="secondary"
-              class="h-11 px-4 tabular-nums"
+              class="touch-target min-h-12 px-4 tabular-nums"
               @click="adjustCountdownDelay(COUNTDOWN_DELAY_STEP_MS)"
             >
               +50 ms
@@ -546,17 +582,17 @@ async function handleExitToDesktop(): Promise<void> {
           </div>
 
           <p class="text-xs text-text-meta">
-            Domyślnie 550 ms (zmierzony cykl Canon EOS 1300D). Zwiększ, jeśli zdjęcie wypada po zerze.
+            Domyślnie 280 ms (zmierzony cykl Canon EOS 1300D WPD :5513). Zwiększ, jeśli zdjęcie wypada po zerze.
           </p>
         </section>
 
         <Separator />
 
-        <!-- 5. Test światła, ostrości AF i druku -->
+        <!-- 5. Test światła, ostrości AF i druku + pełne flagi DS-RX1 -->
         <section class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="text-base font-medium text-foreground">Test światła, ostrości i druku</span>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <Badge :variant="isCameraConnected ? 'success' : 'destructive'">
                 Aparat: {{ isCameraConnected ? 'OK' : 'Brak' }}
               </Badge>
@@ -566,13 +602,45 @@ async function handleExitToDesktop(): Promise<void> {
             </div>
           </div>
 
+          <!-- Jawne flagi sprzętowe drukarki DS-RX1 -->
+          <div
+            v-if="printerStatus"
+            class="flex flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3.5"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-medium text-foreground">
+                Kolejka {{ printerStatus.queueName }}:
+              </span>
+              <span
+                v-for="flag in printerFlags"
+                :key="flag.label"
+                :class="
+                  flag.alert
+                    ? 'rounded-full border border-destructive/40 bg-destructive-bg px-2.5 py-0.5 text-xs font-medium text-[var(--destructive-text)]'
+                    : 'rounded-full border border-border bg-card px-2.5 py-0.5 text-xs text-muted-foreground tabular-nums'
+                "
+              >
+                {{ flag.label }}
+              </span>
+            </div>
+            <p
+              :class="
+                printerStatus.ready
+                  ? 'text-xs text-muted-foreground'
+                  : 'rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs font-medium text-[var(--destructive-text)]'
+              "
+            >
+              {{ printerStatus.detail }}
+            </p>
+          </div>
+
           <!-- Sterowanie autofokusem Canon -->
-          <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-deep px-3.5 py-2.5">
-            <label class="flex cursor-pointer items-center gap-2.5 text-xs text-foreground">
+          <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-surface-deep px-3.5 py-2">
+            <label class="flex min-h-12 flex-1 cursor-pointer items-center gap-3 text-xs text-foreground">
               <input
                 type="checkbox"
                 :checked="useAutofocus"
-                class="size-4 shrink-0 accent-[#D6BA73]"
+                class="size-5 shrink-0 accent-[#D6BA73]"
                 @change="(e) => setUseAutofocus((e.target as HTMLInputElement).checked)"
               />
               <span>Autofokus (AF) przed każdym zdjęciem (domyślnie włączony; odznacz dla MF)</span>
@@ -580,7 +648,7 @@ async function handleExitToDesktop(): Promise<void> {
             <Button
               variant="outline"
               size="sm"
-              class="h-8 shrink-0 text-xs"
+              class="touch-target min-h-12 shrink-0 px-3.5 text-xs"
               :disabled="isFocusingCamera"
               @click="runCameraAutofocus"
             >
@@ -589,9 +657,9 @@ async function handleExitToDesktop(): Promise<void> {
             </Button>
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-2 gap-4">
             <Button
-              class="h-11 w-full px-3 text-xs sm:text-sm"
+              class="touch-target min-h-12 w-full px-3 text-xs sm:text-sm"
               :disabled="isRunningTestShot"
               @click="runStudioTestShot"
             >
@@ -600,7 +668,7 @@ async function handleExitToDesktop(): Promise<void> {
             </Button>
             <Button
               variant="secondary"
-              class="h-11 w-full px-3 text-xs sm:text-sm"
+              class="touch-target min-h-12 w-full px-3 text-xs sm:text-sm"
               :disabled="isRunningTestPrint"
               @click="runStudioTestPrint"
             >
@@ -618,15 +686,11 @@ async function handleExitToDesktop(): Promise<void> {
             alt="Podgląd próbnego zdjęcia"
             class="max-h-56 w-full rounded-xl border border-primary/35 bg-surface-deep object-contain"
           />
-
-          <p v-if="printerStatus && !printerStatus.ready" class="text-xs text-destructive">
-            Drukarka {{ printerStatus.queueName }}: {{ printerStatus.detail }}
-          </p>
         </section>
 
         <Separator />
 
-        <!-- 6. Archiwum imprezy (Chmurka 5-2) -->
+        <!-- 6. Archiwum imprezy -->
         <section class="flex flex-col gap-3">
           <div class="flex items-center gap-2">
             <FolderArchiveIcon class="size-4 text-primary" />
@@ -635,7 +699,7 @@ async function handleExitToDesktop(): Promise<void> {
           <Input
             v-model="eventNameInput"
             placeholder="Opcjonalna nazwa imprezy (np. Wesele Ani i Tomka)"
-            class="h-11 bg-surface-deep text-sm"
+            class="min-h-12 bg-surface-deep text-sm"
             aria-label="Nazwa imprezy do folderu archiwum"
           />
           <p class="break-all text-xs text-text-meta tabular-nums">
@@ -649,29 +713,29 @@ async function handleExitToDesktop(): Promise<void> {
         <section class="flex flex-col gap-3">
           <CanonAutoPowerOffGuide />
 
-          <label class="flex cursor-pointer items-center gap-3 rounded-xl border border-border bg-surface-deep px-4 py-3 text-sm text-foreground">
+          <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border border-border bg-surface-deep px-4 py-2.5 text-sm text-foreground">
             <input
               type="checkbox"
               :checked="autoPowerOffConfirmed"
-              class="size-4 shrink-0 accent-[#D6BA73]"
+              class="size-5 shrink-0 accent-[#D6BA73]"
               @change="(e) => setAutoPowerOffConfirmed((e.target as HTMLInputElement).checked)"
             />
             <span>Potwierdzam: wyłączyłem Auto Power Off w aparacie Canon</span>
           </label>
 
-          <label class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-surface-deep px-4 py-3 text-sm text-foreground">
+          <label class="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-surface-deep px-4 py-2.5 text-sm text-foreground">
             <span>Uruchamiaj MagicPhotobooth przy starcie Windowsa</span>
             <input
               type="checkbox"
               :checked="autostartEnabled"
-              class="size-4 shrink-0 accent-[#D6BA73]"
+              class="size-5 shrink-0 accent-[#D6BA73]"
               @change="(e) => toggleAutostart((e.target as HTMLInputElement).checked)"
             />
           </label>
 
           <Button
             variant="secondary"
-            class="h-11"
+            class="touch-target min-h-12"
             :disabled="isRestartingCamera"
             @click="softRestartCamera"
           >
@@ -694,13 +758,13 @@ async function handleExitToDesktop(): Promise<void> {
             </Badge>
           </div>
 
-          <div v-if="activeNotifications.length > 0" class="flex flex-col gap-2">
+          <div v-if="activeNotifications.length > 0" class="flex flex-col gap-3">
             <div
               v-for="item in activeNotifications"
               :key="item.id"
-              class="flex flex-col gap-2 rounded-xl border border-destructive/45 bg-destructive-bg p-3"
+              class="flex flex-col gap-2.5 rounded-xl border border-destructive/45 bg-destructive-bg p-3.5"
             >
-              <div class="flex items-center justify-between text-xs font-semibold text-destructive">
+              <div class="flex items-center justify-between text-xs font-semibold text-[var(--destructive-text)]">
                 <span>● AKTYWNE · {{ item.source }}</span>
               </div>
               <p class="text-sm text-foreground">{{ item.message }}</p>
@@ -710,7 +774,7 @@ async function handleExitToDesktop(): Promise<void> {
               <Button
                 variant="secondary"
                 size="sm"
-                class="self-start"
+                class="touch-target min-h-12 self-start px-4"
                 @click="handleResolveNotification(item.id)"
               >
                 <CheckIcon data-icon="inline-start" />
@@ -737,17 +801,17 @@ async function handleExitToDesktop(): Promise<void> {
       </div>
 
       <!-- Stała stopka: Wyjście z aplikacji zawsze widoczne bez przewijania -->
-      <SheetFooter class="flex flex-row items-center justify-between gap-3 border-t border-border p-0 pt-4">
+      <SheetFooter class="flex flex-row items-center justify-between gap-4 border-t border-border px-2.5 pt-4 pb-0">
         <Button
           variant="destructive"
-          class="h-11 px-4 text-xs sm:text-sm"
+          class="touch-target min-h-12 px-4 text-xs sm:text-sm"
           @click="handleExitToDesktop"
         >
           <LogOutIcon data-icon="inline-start" />
           {{ exitArmed ? 'Potwierdź wyjście z apki' : 'Wyjdź z aplikacji' }}
         </Button>
 
-        <Button variant="secondary" class="h-11 px-6" @click="open = false">
+        <Button variant="secondary" class="touch-target min-h-12 px-6" @click="open = false">
           Zamknij panel
         </Button>
       </SheetFooter>

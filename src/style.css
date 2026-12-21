@@ -7,6 +7,7 @@
 @import "shadcn-vue/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant portrait-stack (@media (max-aspect-ratio: 11/10));
 
 @layer base {
   :root {
@@ -21,6 +22,49 @@
   * {
     @apply border-border outline-ring/50;
   }
+
+  button,
+  [role="button"],
+  input,
+  label {
+    touch-action: manipulation;
+  }
+}
+
+@utility touch-target {
+  position: relative;
+  touch-action: manipulation;
+  &:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+    pointer-events: auto;
+  }
+}
+
+@utility wysiwyg-stage {
+  container-type: size;
+}
+
+@utility wysiwyg-4x6 {
+  aspect-ratio: 1844 / 1240;
+  width: min(100cqi, calc(100cqh * 1844 / 1240));
+  height: auto;
+}
+
+@utility wysiwyg-2x6-sheet {
+  aspect-ratio: 1240 / 1844;
+  width: min(100cqi, calc(100cqh * 1240 / 1844));
+  height: auto;
+}
+
+@utility wysiwyg-2x6-slot {
+  aspect-ratio: 548 / 534;
+  width: min(100cqi, calc(100cqh * 548 / 534));
+  height: auto;
 }
 
 @theme inline {
@@ -41,11 +85,12 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
-  --color-text-meta: var(--text-meta);
+  --color-text-meta: var(--meta-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-bg: var(--destructive-bg);
+  --color-destructive-text: var(--destructive-text);
   --color-status-ok: var(--status-ok);
   --color-status-ok-bg: var(--status-ok-bg);
   --color-border: var(--border);
@@ -76,15 +121,30 @@
   --secondary-foreground: #f1efea;
   --muted: #1f2b42;
   --muted-foreground: #b6b9c2;
-  --text-meta: #8e96a6;
+  --meta-foreground: #8e96a6;
   --accent: #1f2b42;
   --accent-foreground: #f1efea;
   --destructive: #e5484d;
   --destructive-bg: #2a1520;
+  --destructive-text: #ff8c90;
   --status-ok: #4cc38a;
   --status-ok-bg: #102422;
   --border: rgba(214, 186, 115, 0.16);
   --input: rgba(241, 239, 234, 0.14);
   --ring: rgba(214, 186, 115, 0.45);
   --radius: 0.75rem;
+
+  /* Fluid RWD typography & IR touch ergonomics tokens */
+  --text-display: clamp(1.85rem, 4.6vmin, 4rem);
+  --text-title: clamp(1.45rem, 3.6vmin, 3rem);
+  --text-lead: clamp(0.95rem, 1.85vmin, 1.35rem);
+  --text-cta: clamp(1.0625rem, 2.05vmin, 1.5rem);
+  --text-body: clamp(0.9rem, 1.6vmin, 1.15rem);
+  --text-meta: clamp(0.8125rem, 1.25vmin, 0.95rem);
+  --kiosk-edge: clamp(1.5rem, 2.5vmin, 2.75rem);
+  --gap-fluid: clamp(0.875rem, 1.8vmin, 1.5rem);
+  --gap-safe: clamp(1.75rem, 2.8vmin, 2.25rem);
+  --cta-h: clamp(3.75rem, 7.2vmin, 5rem);
+  --btn-h: clamp(3.25rem, 6vmin, 4rem);
+  --safe-op-r: clamp(5.5rem, 8.5vmin, 7rem);
 }

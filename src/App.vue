@@ -11,6 +11,7 @@ import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 
 const OPERATOR_HOLD_MS = 3000
+const OPERATOR_HOLD_SLOP_PX = 24
 const RING_CIRCUMFERENCE = 2 * Math.PI * 22
 
 const sessionStore = useSessionStore()
@@ -30,6 +31,10 @@ let statusPollId: number | null = null
 let holdRafId: number | null = null
 let holdStartedAt = 0
 let tapHintTimer: number | null = null
+let activePointerId: number | null = null
+let holdStartX = 0
+let holdStartY = 0
+let capturedEl: HTMLElement | null = null
 
 const activeAlertCount = computed(
   () => diagnosticLogs.value.filter((entry) => !entry.resolved).length,
@@ -63,11 +68,26 @@ function showTapHint(): void {
   }, 2200)
 }
 
+function releaseActivePointerCapture(): void {
+  if (capturedEl && activePointerId !== null) {
+    try {
+      if (capturedEl.hasPointerCapture(activePointerId)) {
+        capturedEl.releasePointerCapture(activePointerId)
+      }
+    } catch {
+      // Synthetic pointer events in headless tests may not own capture.
+    }
+  }
+  capturedEl = null
+  activePointerId = null
+}
+
 function stopOperatorHold(showHintIfShort: boolean): void {
   const wasHolding = isHoldingOperator.value
   const elapsed = wasHolding ? performance.now() - holdStartedAt : 0
   isHoldingOperator.value = false
   holdProgress.value = 0
+  releaseActivePointerCapture()
   if (holdRafId !== null) {
     window.cancelAnimationFrame(holdRafId)
     holdRafId = null
@@ -90,12 +110,42 @@ function tickOperatorHold(): void {
   holdRafId = window.requestAnimationFrame(tickOperatorHold)
 }
 
-function startOperatorHold(): void {
+function startOperatorHold(event: PointerEvent): void {
   stopOperatorHold(false)
   tapHintVisible.value = false
   isHoldingOperator.value = true
   holdStartedAt = performance.now()
+  activePointerId = event.pointerId
+  holdStartX = event.clientX
+  holdStartY = event.clientY
+  const el = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  if (el) {
+    capturedEl = el
+    try {
+      el.setPointerCapture(event.pointerId)
+    } catch {
+      // Ignore when pointerId is synthetic.
+    }
+  }
   holdRafId = window.requestAnimationFrame(tickOperatorHold)
+}
+
+function handleOperatorPointerMove(event: PointerEvent): void {
+  if (!isHoldingOperator.value || activePointerId !== event.pointerId) return
+  const distance = Math.hypot(event.clientX - holdStartX, event.clientY - holdStartY)
+  if (distance > OPERATOR_HOLD_SLOP_PX) {
+    stopOperatorHold(false)
+  }
+}
+
+function handleOperatorPointerUp(event: PointerEvent): void {
+  if (activePointerId !== null && activePointerId !== event.pointerId) return
+  stopOperatorHold(true)
+}
+
+function handleOperatorPointerCancel(event: PointerEvent): void {
+  if (activePointerId !== null && activePointerId !== event.pointerId) return
+  stopOperatorHold(false)
 }
 
 function handleKeydown(event: KeyboardEvent): void {
@@ -141,11 +191,13 @@ onUnmounted(() => {
   <SessionView v-else-if="activeScreen === 'session'" />
   <PrintView v-else />
 
-  <!-- Global discreet 3-second hold operator trigger available on EVERY screen (closes 6-A1/6-A2) -->
-  <div class="fixed top-4 right-5 z-40 flex items-center gap-3">
+  <!-- Global discreet 3-second hold operator trigger: safe >= 24px from IR bezel & bottom-right in portrait -->
+  <div
+    class="fixed top-[var(--kiosk-edge)] right-[var(--kiosk-edge)] portrait-stack:top-auto portrait-stack:bottom-[var(--kiosk-edge)] portrait-stack:right-[var(--kiosk-edge)] z-40 flex items-center gap-3"
+  >
     <span
       v-if="tapHintVisible"
-      class="rounded-full border border-primary/40 bg-surface-deep/90 px-4 py-1.5 text-xs text-display-gold shadow-lg backdrop-blur-sm"
+      class="rounded-full border border-primary/40 bg-surface-deep/92 px-4 py-1.5 text-[length:var(--text-meta)] text-display-gold backdrop-blur-sm"
     >
       Przytrzymaj 3 sekundy, aby otworzyć panel operatora
     </span>
@@ -155,16 +207,16 @@ onUnmounted(() => {
       aria-label="Przytrzymaj 3 sekundy, aby otworzyć panel operatora"
       :class="
         cn(
-          'relative flex size-12 items-center justify-center rounded-full border bg-surface-deep/75 text-muted-foreground transition-colors backdrop-blur-sm cursor-pointer select-none',
+          'relative flex size-12 cursor-pointer touch-none items-center justify-center rounded-full border bg-surface-deep/80 text-muted-foreground transition-colors backdrop-blur-sm select-none after:absolute after:-inset-2.5 after:content-[\'\']',
           isHoldingOperator
             ? 'border-primary text-primary'
             : 'border-border/70 hover:border-primary/50 hover:text-foreground',
         )
       "
       @pointerdown.prevent="startOperatorHold"
-      @pointerup="stopOperatorHold(true)"
-      @pointerleave="stopOperatorHold(false)"
-      @pointercancel="stopOperatorHold(false)"
+      @pointermove="handleOperatorPointerMove"
+      @pointerup="handleOperatorPointerUp"
+      @pointercancel="handleOperatorPointerCancel"
     >
       <svg
         v-if="isHoldingOperator"
