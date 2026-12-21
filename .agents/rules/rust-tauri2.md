@@ -16,19 +16,15 @@ description: Tauri 2.0 backend safety, async Rust rules, and frozen hardware/LAN
    - Never block the async runtime: offload blocking filesystem/image work via **`tokio::task::spawn_blocking`** or `tauri::async_runtime::spawn_blocking`, or use `tokio::fs` / async `reqwest`.
    - Use **`tokio::sync::Mutex`** (never `std::sync::Mutex`) whenever a lock must be held across `.await`.
 
-3. **Frozen Hardware & LAN Integration Specs (`Snapshot v8`)**:
-   - **Camera (`digiCamControl` on `http://localhost:5513`)**:
-     - Start Live View: `/?CMD=LiveViewWnd_Show`
-     - Live View frame: `/liveview.jpg` (or MJPEG stream)
-     - Stop Live View: `/?CMD=LiveViewWnd_Hide`
-     - Trigger shutter: `/?CMD=Capture`
-     - Last captured file: `/?slc=get&param1=lastcaptured&param2=`
-     - Last photo preview: `/preview.jpg`
-     - Minimize windows: `/?CMD=All_Minimize`
-   - **Printer (`DNP Hot Folder Print` — DNP DS-RX1HS)**:
-     - Write composed `1240 x 1844 px` (300 DPI) JPEG sheets to the configured monitored folders:
-       - Scenario 1 (`10x15` portrait, no cut): **`4x6 Default`**
-       - Scenario 2 (`5x15` dual strips, auto-cut): **`2x6 Default (DriverCut)`**
-     - Copies: write `N` files with unique filename prefixes so HFP prints and archives each copy.
-   - **LAN Remote Trigger (`axum :3000`)**:
-     - Lightweight `axum` HTTP server on port **`3000`** serving a simple mobile HTML trigger page for starting a session in front of the mounted camera (no WebRTC in MVP).
+3. **Frozen Hardware & LAN Integration Specs (`ADR-0004` + `ADR-0005`, ZERO-GUI)**:
+   - **Camera (Canon EOS 1300D — NativeAOT WPD Sidecar `magicphotobooth-camera.exe` on `http://127.0.0.1:5513`, ZERO `digiCamControl`)**:
+     - Bundled via Tauri `externalBin` (`src-tauri/binaries/magicphotobooth-camera-x86_64-pc-windows-msvc.exe`), built by `pnpm run build:camera` (`scripts/build-camera-sidecar.ps1`, `SharpAstro.Canon.SDK 6.0.1751` MIT, Zero-LGPL `dumpbin /symbols` gate).
+     - Starts silently as headless daemon (`serve --port 5513`) over Windows `WPD (raw ioctl)`; shuts down cleanly in `RunEvent::Exit`.
+     - Single-click capture `0x9128(3, 1)` + `0x9129(3)` while Live View stays active (`~280 ms`, `DEFAULT_COUNTDOWN_DELAY_MS = 280`), non-blocking AF tracking `AfBusy` + `CancelAutoFocus`, full `5184×3456` sRGB JPEG.
+     - *(Legacy `digiCamControl` integration is archived on backup branch `feature-backup-working-copy`.)*
+   - **Printer (Direct Win32 `DS-RX1` via `CreateDCW` + `PTConvertPrintTicketToDevMode` + `TFSM+0x78`, ZERO `HotFolderPrint.exe`)**:
+     - Scenario 1 (`photo_4x6`): full landscape `15×10 cm` (`1844 × 1240 px` @ 300 DPI, `PC`, `TFSM+0x78 = 0`, no cut).
+     - Scenario 2 (`strips_2x6`): dual identical strips `5×15 cm` (`1240 × 1844 px` @ 300 DPI, `PR_4x6`, `SAFE_MARGIN = 36 px`, `STRIP_FOOTER_HEIGHT_PX = 120`, `TFSM+0x78 = 1`, automatic guillotine cut).
+     - Emergency Plan B fallback: HFP folders (`C:\DNP\HotFolderPrint\Prints\s4x6` and `s6x2_2`).
+   - **LAN Remote Trigger (`axum :3000`, Operator Pilot PWA)**:
+     - Lightweight `axum` HTTP server on port **`3000`** with QR + session token (`401` without token), zero-payload `HEAD`/`OPTIONS /api/ping` (`204 No Content`), PWA (`/manifest.webmanifest`, `/sw.js`, PNG icons), and Windows Firewall TCP `3000` rule in `src-tauri/wix/installer-hooks.wxs` (no WebRTC in MVP).

@@ -18,7 +18,7 @@
 - **Werdykt:** wyłącznie `APPROVE` albo `REQUEST CHANGES` z konkretnymi uwagami `plik:linia`.
 
 ### DevOps / Release & Hardware Operator Bridge
-- **Zakres:** budowa instalatora `.msi` (`offlineInstaller`) na natywnym Windows 11, higiena lokalnych commitów Git (Conventional Commits, zakaz operacji destrukcyjnych), uruchamianie procedury `.agents/skills/hardware-handoff/SKILL.md` przy testach z Canon EOS 1300D (`digiCamControl :5513`), DNP DS-RX1HS (`DNP Hot Folder Print`) i kalibracji stoperem.
+- **Zakres:** budowa sidecara NativeAOT (`pnpm run build:camera` + bramka Zero-LGPL) i instalatora `.msi` (`offlineInstaller`, WiX `installer-hooks.wxs`) na natywnym Windows 11, higiena lokalnych commitów Git (Conventional Commits, zakaz operacji destrukcyjnych), uruchamianie procedury `.agents/skills/hardware-handoff/SKILL.md` przy testach z Canon EOS 1300D (sidecar WPD `:5513` wg `ADR-0005`), DNP DS-RX1HS (bezpośredni druk ZERO-GUI `TFSM+0x78` wg `ADR-0004`) i kalibracji stoperem.
 - **Operacje zdalne (`git push`, `gh`):** wyłącznie po jawnym potwierdzeniu użytkownika i po werdykcie `APPROVE` od **PR Reviewer**.
 
 ---
@@ -27,9 +27,9 @@
 
 Aby dowolny lokalny model AI (bez dostępu do chmury i bez historii czatu Antigravity) mógł natychmiast kontynuować pracę:
 
-1. **Przeczytaj najpierw [`GEMINI.md`](./GEMINI.md)** — zamrożony stack, reguły i granice zatrzymania.
-2. **Przeczytaj [`docs/SESSION_HANDOFF.md`](./docs/SESSION_HANDOFF.md)** (pełny handoff z listą 10 subagentów, odkryć sprzętowych `DS-RX1 TFSM+0x78` / Canon AF i zmiennych MSVC) oraz [`docs/CLOUD_VM_HANDOFF.md`](./docs/CLOUD_VM_HANDOFF.md) (jeśli pracujesz bez sprzętu).
+1. **Przeczytaj najpierw [`GEMINI.md`](./GEMINI.md)** — zasady współpracy (**Darek**, zero przeprosin, ostrzeganie przed ruchem sprzętu), aktualny stack (`ADR-0001`–`ADR-0005`) i granice zatrzymania.
+2. **Przeczytaj [`docs/SESSION_HANDOFF.md`](./docs/SESSION_HANDOFF.md)** (pełny handoff stanu `08ae2ac`, lista subagentów, odkrycia sprzętowe `ADR-0005` WPD / `DS-RX1 TFSM+0x78` i zmienne MSVC) oraz [`docs/CLOUD_VM_HANDOFF.md`](./docs/CLOUD_VM_HANDOFF.md) (jeśli pracujesz bez sprzętu).
 3. **Przeczytaj [`history.md`](./history.md)** — sekcję `## Aktualny punkt stopu` oraz ostatnie 3–5 mikro-raportów (każdy ma 4–6 linijek: co zrobiono, zmienione pliki, wynik weryfikacji, następny krok).
-4. **Przeczytaj [`docs/STATUS.md`](./docs/STATUS.md)** oraz właściwy **`docs/adr/*.md`** dla bieżącego etapu (`0001`–`0004`).
-4. **Sprawdź stan repozytorium:** `git status` oraz `git log -n 5 --oneline`.
-5. **Kontynuuj w trybie `TAK / POPRAW`:** wykonaj jeden spójny krok, uruchom weryfikację (`pnpm exec vue-tsc --noEmit` / `cargo check`), zaktualizuj `history.md` (4–6 linijek po polsku) oraz `docs/STATUS.md`, a następnie zrób lokalny commit.
+4. **Przeczytaj [`docs/STATUS.md`](./docs/STATUS.md)** oraz właściwy **`docs/adr/*.md`** dla bieżącego etapu (`0001`–`0005`).
+5. **Sprawdź stan repozytorium:** `git status` oraz `git log -n 5 --oneline`.
+6. **Kontynuuj w trybie `TAK / POPRAW`:** wykonaj jeden spójny krok, uruchom weryfikację (`pnpm exec vue-tsc --noEmit` / `cargo check`), zaktualizuj `history.md` (4–6 linijek po polsku) oraz `docs/STATUS.md`, a następnie zrób lokalny commit.

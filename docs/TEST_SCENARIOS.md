@@ -8,7 +8,7 @@ Kompletna checklista testów automatycznych i manualnych (sprzęt + UX + Pilot P
 
 Wykonaj te kroki dokładnie w tej kolejności przy podłączonym aparacie (obiektyw na **AF**, dummy battery, wyłączone *Auto power off*) i włączonej drukarce `DS-RX1`:
 
-1. **[ ] Uruchom aplikację:** odpal `MagicPhotobooth` (albo `pnpm tauri dev`) — nie uruchamiaj ręcznie `digiCamControl` ani `HotFolderPrint`. Sprawdź, że okno otworzyło się na cały ekran i nic obcego nie wyskoczyło na wierzch.
+1. **[ ] Uruchom aplikację:** odpal `MagicPhotobooth` (albo `pnpm tauri dev`) — nie uruchamiaj ręcznie żadnych zewnętrznych programów (`digiCamControl` ani `HotFolderPrint` nie są wymagane — działa wbudowany sidecar `magicphotobooth-camera.exe`). Sprawdź, że okno otworzyło się na cały ekran i nic obcego nie wyskoczyło na wierzch.
 2. **[ ] Stań ~2 m przed ekranem:** sprawdź, czy napisy, kafelki **`Zdjęcie 15×10`**, **`2 paski 5×15`** i przycisk **`Zrób zdjęcia`** są duże i czytelne.
 3. **[ ] Przeklikaj formaty na ekranie głównym:** kliknij **`Zdjęcie 15×10`** (podgląd po prawej ma być poziomy) → kliknij **`2 paski 5×15`** (podgląd pionowy z dwoma paskami).
 4. **[ ] Otwórz Panel Operatora:** przytrzymaj **3 sekundy** prawy górny róg ekranu (złote kółko postępu) — panel ma się wysunąć szeroko, bez poziomego scrolla i bez uciętego kodu QR. Zamknij panel (`Zamknij panel`) i otwórz ponownie skrótem **`Ctrl + Shift + O`**.
@@ -64,10 +64,10 @@ Wykonaj te kroki dokładnie w tej kolejności przy podłączonym aparacie (obiek
 
 | ID | Scenariusz | Kroki | Oczekiwany wynik |
 | --- | --- | --- | --- |
-| **HW-01** | Cichy start ZERO-GUI | Uruchom `MagicPhotobooth` bez ręcznego włączania `digiCamControl` ani `HotFolderPrint.exe`. | Aplikacja startuje pełnoekranowo (`alwaysOnTop`). `digiCamControl` uruchamia się cicho w zasobniku bez wyskakiwania okien nad kioskiem. `HotFolderPrint.exe` nie jest wymagane. |
+| **HW-01** | Cichy start ZERO-GUI | Uruchom `MagicPhotobooth` bez ręcznego włączania żadnych zewnętrznych aplikacji aparatu/drukarki. | Aplikacja startuje pełnoekranowo (`alwaysOnTop`). Wbudowany sidecar NativeAOT `magicphotobooth-camera.exe` (`externalBin`, `ADR-0005`) uruchamia się cicho w tle na `127.0.0.1:5513` bez żadnych okien. `digiCamControl` i `HotFolderPrint.exe` nie są wymagane. |
 | **HW-02** | Wykrywanie aparatu i drukarki | Otwórz Panel Operatora (`Ctrl+Shift+O` lub przytrzymaj 3 s prawy górny róg). | Statusy: **`Aparat: OK`** (Canon EOS 1300D po `127.0.0.1:5513`) oraz **`DS-RX1: OK`** (`USB001`, gotowa kolejka Windows). |
 | **HW-03** | Autofokus aparatu (AF domyślnie ON) | Sprawdź, czy suwak na obiektywie Canona jest na **`AF`**. Kliknij **`Ustaw ostrość (AF)`**, potem **`Próbne zdjęcie`**. | Checkbox **Autofokus (AF)** jest domyślnie zaznaczony. Aparat ostrzy na twarz/obiekt i wyświetla ostre próbne zdjęcie (`5184×3456 px`, ~5–7 MB) w panelu oraz na pilocie. |
-| **HW-04** | Przełączenie na MF (opcjonalne) | Przełącz obiektyw na `MF`, odznacz checkbox **Autofokus (AF)** w Panelu Operatora, zrób próbne zdjęcie. | Migawka wyzwala się przez `CaptureNoAf` (~550 ms) bez oczekiwania na AF. |
+| **HW-04** | Przełączenie na MF (opcjonalne) | Przełącz obiektyw na `MF`, odznacz checkbox **Autofokus (AF)** w Panelu Operatora, zrób próbne zdjęcie. | Migawka wyzwala się pojedynczym strzałem `0x9128(3,1)` bez oczekiwania na AF (~`280 ms`, bez podwójnego klapania lustrem). |
 | **HW-05** | Blokada usypiania Canona | Pozostaw włączoną budkę przez 15 minut w bezczynności (przy zasilaczu dummy battery i wyłączonym *Auto power off* w menu aparatu). | Aparat nie usypia się, Live View i strzał działają od razu po powrocie. |
 
 ---
@@ -127,5 +127,5 @@ Wykonaj te kroki dokładnie w tej kolejności przy podłączonym aparacie (obiek
 | --- | --- | --- | --- |
 | **ER-01** | Rozłączenie aparatu / drukarki podczas imprezy | Odłącz kabel USB aparatu lub otwórz pokrywę drukarki `DS-RX1` i spróbuj zrobić sesję/wydruk. | Goście na dużym ekranie widzą wyłącznie spokojną planszę **„Chwileczkę… Przygotowujemy stanowisko”** (zero technicznego żargonu, portów ani stacktrace'ów). Dokładny błąd i instrukcja naprawy trafiają na pilota (zakładka **Diagnostyka**) oraz do Panelu Operatora. |
 | **ER-02** | Centrum Powiadomień z ptaszkiem „Wykonane” | Po usunięciu usterki kliknij **`✓ Oznacz jako wykonane`** (na pilocie lub w Panelu Operatora). | Alert nie znika bez śladu — zmienia status na **`✓ Wykonane`** i spada na dół listy do sekcji **Wykonane / Archiwum**. |
-| **ER-03** | Logi na WhatsApp i miękki restart | W zakładce **Diagnostyka** na pilocie kliknij **`Kopiuj logi`** / **`Wyślij WhatsApp`**, a potem przetestuj dwuklik **`Miękki restart sesji i aparatu`**. | Logi zawierają zwięzłą historię zdarzeń gotową do wysłania zdalnemu wsparciu. Miękki restart wymaga 2 kliknięć w 5 s i czysto restartuje połączenie z `digiCamControl`. |
+| **ER-03** | Logi na WhatsApp i miękki restart | W zakładce **Diagnostyka** na pilocie kliknij **`Kopiuj logi`** / **`Wyślij WhatsApp`**, a potem przetestuj dwuklik **`Miękki restart sesji i aparatu`**. | Logi zawierają zwięzłą historię zdarzeń gotową do wysłania zdalnemu wsparciu. Miękki restart wymaga 2 kliknięć w 5 s i czysto restartuje połączenie z sidecarem `magicphotobooth-camera.exe` (WPD). |
 | **ER-04** | Awaryjny Plan B (gdyby zawiódł bezpośredni druk) | Sprawdź procedurę w [docs/PLAN_B_EMERGENCY_CARD.md](PLAN_B_EMERGENCY_CARD.md). | Operator ma jednoznaczny plan przełączenia w 60 s bez paniki przed gośćmi. |
