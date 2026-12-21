@@ -23,6 +23,7 @@ import {
   getAutostartEnabled,
   getDiagnosticLogs,
   pushDiagnosticLog,
+  resolveDiagnosticEntry,
   setAutostartEnabled,
   softRestartCameraBackend,
   type DiagnosticEntry,
@@ -336,13 +337,47 @@ export const useSettingsStore = defineStore('settings', () => {
 
     if (camRes.ok) {
       cameraStatus.value = camRes.value
+    } else {
+      cameraStatus.value = {
+        connected: false,
+        baseUrl: cameraStatus.value?.baseUrl ?? 'http://127.0.0.1:5513',
+        lastCaptured: null,
+      }
+      lastSettingsError.value = camRes.error.message
     }
+
     if (prnRes.ok) {
       printerStatus.value = prnRes.value
+    } else {
+      printerStatus.value = {
+        queueName: printerStatus.value?.queueName ?? 'DS-RX1',
+        found: false,
+        ready: false,
+        isOffline: true,
+        isInError: true,
+        isOutOfPaper: false,
+        isPaperJammed: false,
+        isDoorOpened: false,
+        jobs: 0,
+        detail: prnRes.error.message,
+      }
+      lastSettingsError.value = prnRes.error.message
     }
+
     if (remoteRes.ok) {
       remoteInfo.value = remoteRes.value
+    } else {
+      remoteInfo.value = {
+        active: false,
+        lanAvailable: false,
+        port: remoteInfo.value?.port ?? 3000,
+        url: '',
+        operatorUrl: '',
+        token: '',
+        error: remoteRes.error.message,
+      }
     }
+
     if (archRes && archRes.ok) {
       archivePaths.value = archRes.value
     }
@@ -353,6 +388,17 @@ export const useSettingsStore = defineStore('settings', () => {
     if (res.ok) {
       diagnosticLogs.value = res.value
     }
+  }
+
+  async function resolveDiagnostic(id: string): Promise<boolean> {
+    lastSettingsError.value = null
+    const res = await resolveDiagnosticEntry(id)
+    if (!res.ok) {
+      lastSettingsError.value = res.error.message
+      return false
+    }
+    await refreshDiagnostics()
+    return res.value
   }
 
   async function clearAlert(): Promise<void> {
@@ -588,6 +634,7 @@ export const useSettingsStore = defineStore('settings', () => {
     saveHfpFolders,
     refreshHardwareStatus,
     refreshDiagnostics,
+    resolveDiagnostic,
     clearAlert,
     regeneratePilotQr,
     toggleAutostart,

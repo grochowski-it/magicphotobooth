@@ -1,16 +1,11 @@
 import type { Result } from '@/domain/result'
-import { invokeResult, type BackendError } from '@/services/ipc'
+import { getHardwarePorts } from '@/services/factories'
+import type { BackendError } from '@/services/ipc'
+import type { BackendHealth } from '@/services/ports'
 
-export interface BackendHealth {
-  readonly status: 'ready'
-  readonly appVersion: string
-}
+export type { BackendHealth }
 
-/** Verifies Tauri 2.0 IPC bridge responsiveness via async Rust command. */
+/** Verifies Tauri 2.0 IPC bridge responsiveness via async Rust command (or active mock port). */
 export function checkBackendHealth(): Promise<Result<BackendHealth, BackendError>> {
-  return invokeResult<BackendHealth>(
-    'health_check',
-    undefined,
-    'Nie udało się zweryfikować backendu Tauri',
-  )
+  return getHardwarePorts().health.checkBackendHealth()
 }

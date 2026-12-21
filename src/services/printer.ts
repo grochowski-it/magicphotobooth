@@ -1,115 +1,63 @@
 import type { Result } from '@/domain/result'
 import type { PrintLayout } from '@/domain/types'
-import { invokeResult, type BackendError } from '@/services/ipc'
+import { getHardwarePorts } from '@/services/factories'
+import type { BackendError } from '@/services/ipc'
+import type {
+  ArchivePaths,
+  DirectPrinterStatus,
+  HfpFolderStatus,
+  PrintJobResult,
+  SubmitPrintSheetRequest,
+} from '@/services/ports'
 
-export type { PrintLayout }
-
-export interface DirectPrinterStatus {
-  readonly queueName: string
-  readonly found: boolean
-  readonly ready: boolean
-  readonly isOffline: boolean
-  readonly isInError: boolean
-  readonly isOutOfPaper: boolean
-  readonly isPaperJammed: boolean
-  readonly isDoorOpened: boolean
-  readonly jobs: number
-  readonly detail: string
-}
-
-export interface ArchivePaths {
-  readonly rootDir: string
-  readonly eventDir: string
-  readonly rawDir: string
-  readonly printsDir: string
-  readonly eventName: string
-}
-
-export interface HfpFolderStatus {
-  readonly folder4x6: string
-  readonly folder4x6Ready: boolean
-  readonly folder2x6: string
-  readonly folder2x6Ready: boolean
-}
-
-export interface PrintJobResult {
-  readonly layout: PrintLayout
-  readonly targetFolder: string
-  readonly copiesWritten: number
-  readonly writtenFiles: readonly string[]
-}
-
-export interface SubmitPrintSheetRequest {
-  readonly layout: PrintLayout
-  readonly copies: number
-  readonly sheetJpegBase64: string
+export type {
+  ArchivePaths,
+  DirectPrinterStatus,
+  HfpFolderStatus,
+  PrintJobResult,
+  PrintLayout,
+  SubmitPrintSheetRequest,
 }
 
 export function getDirectPrinterStatus(): Promise<Result<DirectPrinterStatus, BackendError>> {
-  return invokeResult<DirectPrinterStatus>(
-    'printer_get_status',
-    undefined,
-    'Nie udało się sprawdzić statusu kolejki drukarki DNP',
-  )
+  return getHardwarePorts().printer.getDirectStatus()
 }
 
 export function setPrinterQueueName(
   name: string,
 ): Promise<Result<DirectPrinterStatus, BackendError>> {
-  return invokeResult<DirectPrinterStatus>(
-    'printer_set_queue_name',
-    { name },
-    'Nie udało się ustawić nazwy kolejki drukarki',
-  )
+  return getHardwarePorts().printer.setQueueName(name)
 }
 
 export function getArchivePaths(): Promise<Result<ArchivePaths, BackendError>> {
-  return invokeResult<ArchivePaths>(
-    'archive_get_paths',
-    undefined,
-    'Nie udało się przygotować folderu Zapisy z fotobudki',
-  )
+  return getHardwarePorts().printer.getArchivePaths()
 }
 
 export function setArchiveEventName(
   eventName: string,
 ): Promise<Result<ArchivePaths, BackendError>> {
-  return invokeResult<ArchivePaths>(
-    'archive_set_event_name',
-    { eventName },
-    'Nie udało się zapisać nazwy imprezy w folderze archiwum',
-  )
+  return getHardwarePorts().printer.setArchiveEventName(eventName)
 }
 
 export function getHfpFolders(): Promise<Result<HfpFolderStatus, BackendError>> {
-  return invokeResult<HfpFolderStatus>(
-    'printer_get_folders',
-    undefined,
-    'Nie udało się sprawdzić folderów wydruku',
-  )
+  return getHardwarePorts().printer.getHfpFolders()
 }
 
 export function setHfpFolders(
   folder4x6: string,
   folder2x6: string,
 ): Promise<Result<HfpFolderStatus, BackendError>> {
-  return invokeResult<HfpFolderStatus>(
-    'printer_set_folders',
-    { folder4x6, folder2x6 },
-    'Nie udało się zaktualizować ścieżek folderów',
-  )
+  return getHardwarePorts().printer.setHfpFolders(folder4x6, folder2x6)
 }
 
 export function submitPrintSheet(
   request: SubmitPrintSheetRequest,
 ): Promise<Result<PrintJobResult, BackendError>> {
-  return invokeResult<PrintJobResult>(
-    'printer_submit_sheet',
-    {
-      layout: request.layout,
-      copies: request.copies,
-      sheetJpegBase64: request.sheetJpegBase64,
-    },
-    'Nie udało się wysłać arkusza do drukarki DNP',
-  )
+  return getHardwarePorts().printer.submitSheet(request)
+}
+
+export function submitHfpSheet(
+  request: SubmitPrintSheetRequest,
+): Promise<Result<PrintJobResult, BackendError>> {
+  return getHardwarePorts().printer.submitHfpSheet(request)
 }

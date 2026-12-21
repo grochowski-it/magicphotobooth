@@ -1,0 +1,193 @@
+import type { Result } from '@/domain/result'
+import type { PrintLayout } from '@/domain/types'
+import type { BackendError } from '@/services/ipc'
+
+export type UnlistenFn = () => void
+
+export interface BackendHealth {
+  readonly status: 'ready'
+  readonly appVersion: string
+}
+
+export interface CameraStatus {
+  readonly connected: boolean
+  readonly baseUrl: string
+  readonly lastCaptured: string | null
+}
+
+export interface DirectPrinterStatus {
+  readonly queueName: string
+  readonly found: boolean
+  readonly ready: boolean
+  readonly isOffline: boolean
+  readonly isInError: boolean
+  readonly isOutOfPaper: boolean
+  readonly isPaperJammed: boolean
+  readonly isDoorOpened: boolean
+  readonly jobs: number
+  readonly detail: string
+}
+
+export interface ArchivePaths {
+  readonly rootDir: string
+  readonly eventDir: string
+  readonly rawDir: string
+  readonly printsDir: string
+  readonly eventName: string
+}
+
+export interface HfpFolderStatus {
+  readonly folder4x6: string
+  readonly folder4x6Ready: boolean
+  readonly folder2x6: string
+  readonly folder2x6Ready: boolean
+}
+
+export interface PrintJobResult {
+  readonly layout: PrintLayout
+  readonly targetFolder: string
+  readonly copiesWritten: number
+  readonly writtenFiles: readonly string[]
+}
+
+export interface SubmitPrintSheetRequest {
+  readonly layout: PrintLayout
+  readonly copies: number
+  readonly sheetJpegBase64: string
+}
+
+export interface OrchestrationReport {
+  readonly dccSettingsPatched: boolean
+  readonly dccSpawned: boolean
+  readonly dccReachable: boolean
+  readonly jpegQualityConfigured: boolean
+  readonly detail: string
+}
+
+export type DiagnosticLevel = 'info' | 'warn' | 'error'
+
+export interface DiagnosticEntry {
+  readonly id: string
+  readonly timestampMs: number
+  readonly level: DiagnosticLevel
+  readonly source: string
+  readonly message: string
+  readonly instruction: string | null
+  readonly resolved: boolean
+  readonly resolvedAtMs: number | null
+}
+
+export interface RemoteServerInfo {
+  readonly active: boolean
+  readonly lanAvailable: boolean
+  readonly port: number
+  readonly url: string
+  readonly operatorUrl: string
+  readonly token: string
+  readonly error: string | null
+}
+
+export interface RemoteTriggerPayload {
+  readonly layout: PrintLayout
+  readonly triggeredAtMs: number
+}
+
+export interface RemoteOperatorAction {
+  readonly action: string
+  readonly layout: PrintLayout | null
+  readonly copies: number | null
+  readonly deltaMs: number | null
+  readonly issuedAtMs: number
+}
+
+export interface KioskSyncPayload {
+  readonly ready: boolean
+  readonly sessionKind: string
+  readonly selectedLayout: PrintLayout
+  readonly shotIndex: number
+  readonly totalShots: number
+  readonly copies: number
+  readonly countdownDelayMs: number
+  readonly cameraConnected: boolean
+  readonly printerReady: boolean
+  readonly printerDetail: string
+}
+
+export interface HealthPort {
+  readonly checkBackendHealth: () => Promise<Result<BackendHealth, BackendError>>
+}
+
+export interface CameraPort {
+  readonly checkStatus: () => Promise<Result<CameraStatus, BackendError>>
+  readonly startLiveView: () => Promise<Result<void, BackendError>>
+  readonly fetchLiveViewFrame: () => Promise<Result<ArrayBuffer, BackendError>>
+  readonly stopLiveView: () => Promise<Result<void, BackendError>>
+  readonly capture: (useAutofocus?: boolean) => Promise<Result<void, BackendError>>
+  readonly autofocus: () => Promise<Result<void, BackendError>>
+  readonly getLastCaptured: () => Promise<Result<string, BackendError>>
+  readonly fetchPreviewImage: () => Promise<Result<ArrayBuffer, BackendError>>
+  readonly fetchCapturedImage: (filename: string) => Promise<Result<ArrayBuffer, BackendError>>
+  readonly minimizeWindows: () => Promise<Result<void, BackendError>>
+}
+
+export interface PrinterPort {
+  readonly getDirectStatus: () => Promise<Result<DirectPrinterStatus, BackendError>>
+  readonly setQueueName: (name: string) => Promise<Result<DirectPrinterStatus, BackendError>>
+  readonly submitSheet: (
+    request: SubmitPrintSheetRequest,
+  ) => Promise<Result<PrintJobResult, BackendError>>
+  readonly submitHfpSheet: (
+    request: SubmitPrintSheetRequest,
+  ) => Promise<Result<PrintJobResult, BackendError>>
+  readonly getHfpFolders: () => Promise<Result<HfpFolderStatus, BackendError>>
+  readonly setHfpFolders: (
+    folder4x6: string,
+    folder2x6: string,
+  ) => Promise<Result<HfpFolderStatus, BackendError>>
+  readonly getArchivePaths: () => Promise<Result<ArchivePaths, BackendError>>
+  readonly setArchiveEventName: (eventName: string) => Promise<Result<ArchivePaths, BackendError>>
+}
+
+export interface OrchestratorPort {
+  readonly ensureCameraBackend: () => Promise<Result<OrchestrationReport, BackendError>>
+  readonly softRestartCamera: () => Promise<Result<OrchestrationReport, BackendError>>
+  readonly getAutostartEnabled: () => Promise<Result<boolean, BackendError>>
+  readonly setAutostartEnabled: (enabled: boolean) => Promise<Result<boolean, BackendError>>
+  readonly exitToDesktop: () => Promise<Result<void, BackendError>>
+  readonly getDiagnosticLogs: () => Promise<Result<DiagnosticEntry[], BackendError>>
+  readonly pushDiagnosticLog: (
+    level: DiagnosticLevel,
+    source: string,
+    message: string,
+  ) => Promise<Result<void, BackendError>>
+  readonly clearDiagnosticAlert: () => Promise<Result<void, BackendError>>
+  readonly resolveDiagnosticEntry: (id: string) => Promise<Result<boolean, BackendError>>
+}
+
+export interface RemotePort {
+  readonly getServerInfo: () => Promise<Result<RemoteServerInfo, BackendError>>
+  readonly regenerateToken: () => Promise<Result<RemoteServerInfo, BackendError>>
+  readonly setKioskReady: (
+    ready: boolean,
+    selectedLayout: PrintLayout,
+  ) => Promise<Result<RemoteServerInfo, BackendError>>
+  readonly syncKioskState: (payload: KioskSyncPayload) => Promise<Result<void, BackendError>>
+  readonly publishTestShot: (
+    jpegBase64: string,
+    label: string,
+  ) => Promise<Result<void, BackendError>>
+  readonly listenTrigger: (
+    handler: (payload: RemoteTriggerPayload) => void,
+  ) => Promise<UnlistenFn>
+  readonly listenOperatorAction: (
+    handler: (payload: RemoteOperatorAction) => void,
+  ) => Promise<UnlistenFn>
+}
+
+export interface HardwarePorts {
+  readonly health: HealthPort
+  readonly camera: CameraPort
+  readonly printer: PrinterPort
+  readonly orchestrator: OrchestratorPort
+  readonly remote: RemotePort
+}
