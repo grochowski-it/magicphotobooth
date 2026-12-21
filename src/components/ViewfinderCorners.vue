@@ -5,8 +5,8 @@ withDefaults(
     sizeClass?: string
   }>(),
   {
-    insetClass: 'inset-6',
-    sizeClass: 'size-7',
+    insetClass: 'inset-[clamp(0.75rem,2.2vmin,2rem)]',
+    sizeClass: 'size-[clamp(1.25rem,2.8vmin,2.5rem)]',
   },
 )
 </script>

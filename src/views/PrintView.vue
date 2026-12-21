@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
-import { CheckCircle2Icon, MinusIcon, PlusIcon, PrinterIcon, RotateCcwIcon } from '@lucide/vue'
+import {
+  CheckCircle2Icon,
+  HomeIcon,
+  MinusIcon,
+  PlusIcon,
+  PrinterIcon,
+  RotateCcwIcon,
+} from '@lucide/vue'
+import { cn } from 'cn'
 import ViewfinderCorners from '@/components/ViewfinderCorners.vue'
 import { Button } from '@/components/ui/button'
 import { getLayoutSpec, MAX_COPIES, MIN_COPIES } from '@/domain/types'
@@ -20,6 +28,10 @@ const layoutSpec = computed(() => {
   if (state.value.kind === 'idle') return getLayoutSpec('strips_2x6')
   return getLayoutSpec(state.value.layout)
 })
+
+const sheetAspectClass = computed(() =>
+  layoutSpec.value.id === 'portrait_4x6' ? 'wysiwyg-4x6' : 'wysiwyg-2x6-sheet',
+)
 
 const isPrinting = computed(() => state.value.kind === 'printing')
 const isPrinted = computed(() => state.value.kind === 'printed')
@@ -48,151 +60,204 @@ const copiesSummaryText = computed(() => {
 </script>
 
 <template>
-  <!-- Ekran podsumowania i druku: duże napisy na 32" + pełne sterowanie na ekranie ORAZ z pilota -->
-  <div class="grid h-screen w-screen grid-cols-[56%_44%] overflow-hidden bg-background text-foreground select-none">
-    <section class="relative flex flex-col items-center justify-center gap-6 bg-surface-deep p-12">
-      <ViewfinderCorners inset-class="inset-10" size-class="size-10" />
+  <!-- Ekran podsumowania i druku: 100% WYSIWYG container queries + ergonomia dotyku IR -->
+  <div
+    class="grid h-dvh w-screen grid-cols-[minmax(0,1fr)_clamp(21.5rem,42%,36rem)] portrait-stack:grid-cols-1 portrait-stack:grid-rows-[minmax(0,1fr)_auto] overflow-hidden bg-background text-foreground select-none"
+  >
+    <section
+      class="relative flex min-h-0 flex-col items-center justify-center bg-surface-deep p-[var(--kiosk-edge)]"
+    >
+      <ViewfinderCorners />
 
-      <div
-        v-if="isComposing"
-        class="flex h-[560px] w-[420px] items-center justify-center rounded-xl border border-border bg-card/50 text-2xl text-muted-foreground"
-      >
-        Przygotowuję Twoje zdjęcie…
-      </div>
-
-      <div
-        v-else-if="composedSheet"
-        class="relative flex max-h-[82vh] max-w-full items-center justify-center"
-      >
-        <img
-          :src="composedSheet.previewUrl"
-          alt="Podgląd gotowego zdjęcia do druku"
-          class="max-h-[82vh] max-w-full rounded-[8px] object-contain shadow-2xl"
-        />
+      <div class="wysiwyg-stage flex min-h-0 w-full flex-1 items-center justify-center">
         <div
-          v-if="layoutSpec.autoCut"
-          aria-hidden="true"
-          class="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l-2 border-dashed border-primary/70"
-        />
+          v-if="isComposing"
+          :class="
+            cn(
+              'flex items-center justify-center rounded-xl border border-border bg-card/50 px-6 text-center text-[length:var(--text-lead)] text-muted-foreground',
+              sheetAspectClass,
+            )
+          "
+        >
+          Przygotowuję Twoje zdjęcie…
+        </div>
+
+        <div
+          v-else-if="composedSheet"
+          :class="
+            cn(
+              'relative flex items-center justify-center overflow-hidden rounded-[8px] shadow-2xl',
+              sheetAspectClass,
+            )
+          "
+        >
+          <img
+            :src="composedSheet.previewUrl"
+            alt="Podgląd gotowego zdjęcia do druku"
+            class="h-full w-full object-contain"
+          />
+          <div
+            v-if="layoutSpec.autoCut"
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l-2 border-dashed border-primary/70"
+          />
+        </div>
       </div>
     </section>
 
-    <aside class="flex flex-col justify-center gap-8 border-l border-border bg-card px-14 py-12">
-      <div v-if="isError" class="flex flex-col gap-5">
-        <h1 class="text-5xl font-medium leading-[1.12] tracking-[-0.02em] text-display-gold">
-          Chwileczkę…
-        </h1>
-        <p class="text-2xl leading-relaxed text-muted-foreground">
-          Przygotowujemy wydruk — sprawdź drukarkę w Panelu Operatora.
-        </p>
-        <Button variant="secondary" size="lg" class="h-16 rounded-full text-xl" @click="cancelSession">
-          Wróć na ekran startowy
-        </Button>
+    <aside
+      class="flex min-h-0 flex-col justify-center gap-[var(--gap-fluid)] border-l border-border bg-card p-[var(--kiosk-edge)] portrait-stack:border-l-0 portrait-stack:border-t portrait-stack:pb-[calc(var(--kiosk-edge)+4.25rem)]"
+    >
+      <!-- Recovery po błędzie druku bez utraty skomponowanych zdjęć -->
+      <div v-if="isError" class="flex flex-col gap-[var(--gap-fluid)]">
+        <div class="flex flex-col gap-2">
+          <h1 class="text-[length:var(--text-title)] font-medium leading-[1.12] tracking-[-0.02em] text-display-gold">
+            Chwileczkę…
+          </h1>
+          <p class="text-[length:var(--text-lead)] leading-relaxed text-muted-foreground">
+            Przygotowujemy wydruk — sprawdź drukarkę w Panelu Operatora, a następnie ponów druk.
+          </p>
+        </div>
+
+        <div class="flex flex-col gap-[var(--gap-safe)]">
+          <Button
+            size="lg"
+            class="touch-target min-h-[var(--cta-h)] w-full rounded-full px-5 text-[length:var(--text-cta)] font-semibold"
+            @click="printCurrentSheet"
+          >
+            <PrinterIcon class="size-[clamp(1.25rem,2.2vmin,1.75rem)]" data-icon="inline-start" />
+            Spróbuj wydrukować ponownie
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="lg"
+            class="touch-target min-h-[var(--btn-h)] w-full rounded-full px-5 text-[length:var(--text-body)]"
+            @click="cancelSession"
+          >
+            <HomeIcon class="size-[clamp(1.125rem,2vmin,1.5rem)]" data-icon="inline-start" />
+            Wróć na ekran startowy
+          </Button>
+        </div>
       </div>
 
-      <div v-else-if="isPrinted && state.kind === 'printed'" class="flex flex-col gap-6">
+      <div v-else-if="isPrinted && state.kind === 'printed'" class="flex flex-col gap-[var(--gap-fluid)]">
         <div class="flex items-center gap-3 text-status-ok">
-          <CheckCircle2Icon class="size-10" />
-          <span class="text-xl font-medium">Wysłano do drukarki</span>
+          <CheckCircle2Icon class="size-[clamp(1.75rem,3.4vmin,2.5rem)] shrink-0" />
+          <span class="text-[length:var(--text-lead)] font-medium">Wysłano do drukarki</span>
         </div>
-        <h1 class="text-5xl font-medium leading-[1.1] tracking-[-0.02em] text-display-gold xl:text-6xl">
+        <h1 class="text-[length:var(--text-title)] font-medium leading-[1.1] tracking-[-0.02em] text-display-gold text-balance">
           Odbierz zdjęcia pod ekranem
         </h1>
-        <p class="text-2xl text-muted-foreground">
+        <p class="text-[length:var(--text-lead)] text-muted-foreground">
           Drukujemy {{ state.copiesPrinted }}
           {{ pluralPl(state.copiesPrinted, 'kopię', 'kopie', 'kopii') }} — gotowe za kilkanaście sekund.
         </p>
-        <p v-if="inactivitySecondsRemaining !== null" class="text-lg text-text-meta tabular-nums">
+        <p v-if="inactivitySecondsRemaining !== null" class="text-[length:var(--text-meta)] text-text-meta tabular-nums">
           Powrót na ekran powitalny za {{ inactivitySecondsRemaining }} s
         </p>
-        <Button size="lg" class="h-20 rounded-full text-2xl font-semibold" @click="cancelSession">
+        <Button
+          size="lg"
+          class="touch-target min-h-[var(--cta-h)] w-full rounded-full px-5 text-[length:var(--text-cta)] font-semibold"
+          @click="cancelSession"
+        >
           Nowa sesja zdjęciowa
         </Button>
       </div>
 
-      <div v-else-if="isPrinting" class="flex flex-col gap-6">
+      <div v-else-if="isPrinting" class="flex flex-col gap-[var(--gap-fluid)]">
         <div class="flex items-center gap-3 text-primary">
-          <PrinterIcon class="size-10" />
-          <span class="text-xl font-medium">Drukowanie w toku</span>
+          <PrinterIcon class="size-[clamp(1.75rem,3.4vmin,2.5rem)] shrink-0" />
+          <span class="text-[length:var(--text-lead)] font-medium">Drukowanie w toku</span>
         </div>
-        <h1 class="text-5xl font-medium leading-[1.1] tracking-[-0.02em] text-display-gold xl:text-6xl">
+        <h1 class="text-[length:var(--text-title)] font-medium leading-[1.1] tracking-[-0.02em] text-display-gold text-balance">
           Twoje zdjęcia już się drukują
         </h1>
-        <p class="text-2xl text-muted-foreground tabular-nums">
+        <p class="text-[length:var(--text-lead)] text-muted-foreground tabular-nums">
           {{ copiesSummaryText }}
         </p>
       </div>
 
-      <div v-else class="flex flex-col gap-6">
-        <p class="text-base font-medium tracking-[0.06em] text-primary uppercase">
-          Gotowe do wydruku
-        </p>
-        <h1 class="text-5xl font-medium leading-[1.1] tracking-[-0.02em] text-display-gold xl:text-6xl">
-          Piękne ujęcia!
-        </h1>
-        <p class="text-xl leading-relaxed text-muted-foreground">
-          {{
-            layoutSpec.autoCut
-              ? 'Dwa identyczne paski 5×15 cm z automatycznym rozcięciem gilotyną.'
-              : 'Pełne poziome zdjęcie fotograficzne 15×10 cm.'
-          }}
-        </p>
-
-        <!-- Stepper liczby kopii -->
-        <div class="flex items-center justify-between gap-4 rounded-2xl border border-border bg-background/60 px-6 py-4">
-          <Button
-            variant="secondary"
-            size="icon"
-            class="size-14 rounded-full"
-            :disabled="copies <= MIN_COPIES"
-            aria-label="Zmniejsz liczbę kopii"
-            @click="decrementCopies"
-          >
-            <MinusIcon class="size-6" />
-          </Button>
-          <span class="text-2xl font-semibold text-display-gold tabular-nums">
-            {{ copiesSummaryText }}
-          </span>
-          <Button
-            variant="secondary"
-            size="icon"
-            class="size-14 rounded-full"
-            :disabled="copies >= MAX_COPIES"
-            aria-label="Zwiększ liczbę kopii"
-            @click="incrementCopies"
-          >
-            <PlusIcon class="size-6" />
-          </Button>
+      <div v-else class="flex flex-col gap-[var(--gap-fluid)]">
+        <div class="flex flex-col gap-[clamp(0.375rem,1vmin,0.75rem)]">
+          <p class="text-[length:var(--text-meta)] font-medium tracking-[0.04em] text-primary">
+            Gotowe do wydruku
+          </p>
+          <h1 class="text-[length:var(--text-title)] font-medium leading-[1.1] tracking-[-0.02em] text-display-gold">
+            Piękne ujęcia
+          </h1>
+          <p class="text-[length:var(--text-body)] leading-relaxed text-muted-foreground">
+            {{
+              layoutSpec.autoCut
+                ? 'Dwa identyczne paski 5×15 cm z automatycznym rozcięciem gilotyną.'
+                : 'Pełne poziome zdjęcie fotograficzne 15×10 cm.'
+            }}
+          </p>
         </div>
 
-        <Button
-          size="lg"
-          class="h-20 w-full rounded-full text-2xl font-semibold shadow-xl"
-          :disabled="isComposing || !composedSheet"
-          @click="printCurrentSheet"
-        >
-          <PrinterIcon class="size-7" data-icon="inline-start" />
-          Drukuj teraz
-        </Button>
+        <!-- Stepper liczby kopii z czytelną etykietą i dużymi celami IR -->
+        <div class="flex flex-col gap-2 rounded-2xl border border-border bg-background/60 px-[clamp(0.875rem,1.8vmin,1.5rem)] py-[clamp(0.625rem,1.4vmin,1rem)]">
+          <span class="text-center text-[length:var(--text-meta)] font-medium text-text-meta">
+            Liczba kopii
+          </span>
+          <div class="flex items-center justify-between gap-3">
+            <Button
+              variant="secondary"
+              size="icon"
+              class="touch-target min-h-[clamp(3.25rem,5.8vmin,3.75rem)] min-w-[clamp(3.25rem,5.8vmin,3.75rem)] rounded-full"
+              :disabled="copies <= MIN_COPIES"
+              aria-label="Zmniejsz liczbę kopii"
+              @click="decrementCopies"
+            >
+              <MinusIcon class="size-6" />
+            </Button>
+            <span class="min-w-0 flex-1 text-center text-[length:var(--text-lead)] font-semibold text-display-gold text-balance tabular-nums">
+              {{ copiesSummaryText }}
+            </span>
+            <Button
+              variant="secondary"
+              size="icon"
+              class="touch-target min-h-[clamp(3.25rem,5.8vmin,3.75rem)] min-w-[clamp(3.25rem,5.8vmin,3.75rem)] rounded-full"
+              :disabled="copies >= MAX_COPIES"
+              aria-label="Zwiększ liczbę kopii"
+              @click="incrementCopies"
+            >
+              <PlusIcon class="size-6" />
+            </Button>
+          </div>
+        </div>
 
-        <div class="grid grid-cols-2 gap-4">
+        <div class="flex flex-col gap-[var(--gap-safe)]">
           <Button
-            variant="secondary"
             size="lg"
-            class="h-14 rounded-full text-lg"
-            @click="restartSeries"
+            class="touch-target min-h-[var(--cta-h)] w-full rounded-full px-5 text-[length:var(--text-cta)] font-semibold"
+            :disabled="isComposing || !composedSheet"
+            @click="printCurrentSheet"
           >
-            <RotateCcwIcon class="size-5" data-icon="inline-start" />
-            Powtórz sesję
+            <PrinterIcon class="size-[clamp(1.25rem,2.2vmin,1.75rem)]" data-icon="inline-start" />
+            Drukuj teraz
           </Button>
-          <Button
-            variant="secondary"
-            size="lg"
-            class="h-14 rounded-full text-lg"
-            @click="cancelSession"
-          >
-            Ekran startowy
-          </Button>
+
+          <div class="grid grid-cols-2 gap-[clamp(1.25rem,2vmin,1.5rem)]">
+            <Button
+              variant="secondary"
+              size="lg"
+              class="touch-target min-h-[var(--btn-h)] w-full rounded-full px-4 text-[length:var(--text-body)]"
+              @click="restartSeries"
+            >
+              <RotateCcwIcon class="size-5" data-icon="inline-start" />
+              Powtórz sesję
+            </Button>
+            <Button
+              variant="secondary"
+              size="lg"
+              class="touch-target min-h-[var(--btn-h)] w-full rounded-full px-4 text-[length:var(--text-body)]"
+              @click="cancelSession"
+            >
+              <HomeIcon class="size-5" data-icon="inline-start" />
+              Ekran startowy
+            </Button>
+          </div>
         </div>
       </div>
     </aside>

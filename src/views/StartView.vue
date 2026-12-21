@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
-import { ApertureIcon, CameraIcon, Columns2Icon, ImageIcon } from '@lucide/vue'
+import { ApertureIcon, CameraIcon, CheckIcon, Columns2Icon, ImageIcon } from '@lucide/vue'
 import { cn } from 'cn'
 import ViewfinderCorners from '@/components/ViewfinderCorners.vue'
 import { Button } from '@/components/ui/button'
 import type { PrintLayout } from '@/domain/types'
+import { isMockHardwareEnabled } from '@/services/factories'
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -22,7 +23,14 @@ const {
 const { setSelectedLayout } = settingsStore
 const { startSession } = sessionStore
 
+const isMockMode = isMockHardwareEnabled()
 const isHardwareReady = computed(() => isCameraConnected.value && isPrinterReady.value)
+
+const startCtaLabel = computed(() =>
+  selectedLayout.value === 'portrait_4x6'
+    ? 'Zrób zdjęcie (15×10 cm)'
+    : 'Zrób zdjęcia (2× 5×15 cm)',
+)
 
 function handleChooseLayout(layout: PrintLayout): void {
   setSelectedLayout(layout)
@@ -34,35 +42,50 @@ async function handleStartSession(): Promise<void> {
 </script>
 
 <template>
-  <!-- Ekran startowy zoptymalizowany pod czytelność z 2 m na ekranie 32" + klikalny wybór formatu i start -->
-  <div class="flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground select-none">
-    <header class="flex h-20 shrink-0 items-center justify-between border-b border-border px-10 pr-24">
-      <div class="flex items-center gap-4">
+  <!-- Ekran startowy: Fluid RWD + ergonomia dotyku IR (landscape 16:9/4:3/16:10 + portrait-stack 9:16/3:4) -->
+  <div class="flex h-dvh w-screen flex-col overflow-hidden bg-background text-foreground select-none">
+    <header
+      class="flex min-h-[calc(var(--kiosk-edge)*2+3rem)] shrink-0 items-center justify-between gap-3 border-b border-border px-[var(--kiosk-edge)] pr-[var(--safe-op-r)] portrait-stack:pr-[var(--kiosk-edge)]"
+    >
+      <div class="flex min-w-0 items-center gap-3">
         <span
           :class="
             cn(
-              'size-3.5 rounded-full',
+              'size-3 shrink-0 rounded-full',
               isHardwareReady ? 'bg-status-ok' : 'bg-primary/55',
             )
           "
         />
-        <span class="text-3xl font-medium tracking-[-0.015em] text-display-gold">
+        <span class="truncate text-[clamp(1.15rem,2.4vmin,1.875rem)] font-medium tracking-[-0.015em] text-display-gold">
           Magiczny Moment
         </span>
-        <span class="text-lg text-text-meta">Fotobudka</span>
+        <span class="hidden text-[length:var(--text-meta)] text-text-meta sm:inline">Fotobudka</span>
       </div>
+
+      <span
+        v-if="isMockMode"
+        class="shrink-0 rounded-full border border-primary/40 bg-primary/10 px-3 py-1 text-[length:var(--text-meta)] font-medium text-display-gold"
+      >
+        Tryb testowy (Mock)
+      </span>
     </header>
 
-    <main class="grid min-h-0 flex-1 grid-cols-[50%_50%]">
-      <section class="flex flex-col justify-center gap-8 border-r border-border bg-background px-14 py-10">
-        <div class="flex flex-col gap-4">
-          <p class="text-base font-medium tracking-[0.08em] text-primary uppercase">
+    <main
+      class="grid min-h-0 flex-1 grid-cols-[minmax(22rem,46%)_minmax(0,1fr)] portrait-stack:grid-cols-1 portrait-stack:grid-rows-[minmax(0,1fr)_auto]"
+    >
+      <section
+        class="flex min-h-0 flex-col justify-center gap-[var(--gap-fluid)] border-r border-border bg-background p-[var(--kiosk-edge)] portrait-stack:order-2 portrait-stack:border-r-0 portrait-stack:border-t portrait-stack:pb-[calc(var(--kiosk-edge)+4.25rem)]"
+      >
+        <div class="flex flex-col gap-[clamp(0.5rem,1.2vmin,1rem)]">
+          <p class="text-[length:var(--text-meta)] font-medium tracking-[0.04em] text-primary">
             Pamiątka fotograficzna
           </p>
-          <h1 class="text-6xl font-medium leading-[1.08] tracking-[-0.025em] text-display-gold xl:text-7xl">
+          <h1
+            class="text-[length:var(--text-display)] font-medium leading-[1.08] tracking-[-0.025em] text-display-gold text-balance"
+          >
             Ustaw się<br />przed obiektywem
           </h1>
-          <p class="max-w-xl text-2xl leading-relaxed text-muted-foreground">
+          <p class="max-w-xl text-[length:var(--text-lead)] leading-relaxed text-muted-foreground">
             {{
               isHardwareReady
                 ? 'Wybierz format wydruku poniżej i rozpocznij sesję zdjęciową.'
@@ -71,46 +94,62 @@ async function handleStartSession(): Promise<void> {
           </p>
         </div>
 
-        <!-- Klikalny wybór formatu wydruku w głównym ekranie -->
-        <div class="grid grid-cols-2 gap-5">
+        <!-- Klikalny wybór formatu wydruku z wysokim komfortem dotyku IR -->
+        <div class="grid grid-cols-2 gap-[clamp(1.25rem,2vmin,1.5rem)]">
           <button
             type="button"
+            :aria-pressed="selectedLayout === 'portrait_4x6'"
             :class="
               cn(
-                'flex cursor-pointer flex-col items-start gap-2 rounded-2xl border-2 px-6 py-6 text-left transition',
+                'touch-target flex min-h-[clamp(4.5rem,9vmin,7rem)] min-w-0 cursor-pointer flex-col items-start justify-center gap-1.5 rounded-2xl border-2 px-[clamp(0.875rem,1.8vmin,1.5rem)] py-[clamp(0.75rem,1.6vmin,1.25rem)] text-left transition-[transform,color,background-color,border-color] duration-200',
                 selectedLayout === 'portrait_4x6'
-                  ? 'border-primary bg-primary/15 text-foreground shadow-lg'
-                  : 'border-border bg-card/70 text-muted-foreground hover:border-primary/45 hover:text-foreground',
+                  ? 'border-primary bg-card text-foreground'
+                  : 'border-border bg-surface-deep/70 text-muted-foreground hover:border-primary/45 hover:text-foreground',
               )
             "
             @click="handleChooseLayout('portrait_4x6')"
           >
-            <div class="flex items-center gap-3 text-2xl font-semibold text-foreground xl:text-3xl">
-              <ImageIcon class="size-7 shrink-0 text-primary" />
+            <span
+              v-if="selectedLayout === 'portrait_4x6'"
+              aria-hidden="true"
+              class="absolute top-2.5 right-2.5 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground"
+            >
+              <CheckIcon class="size-3.5" />
+            </span>
+            <div class="flex items-center gap-2 pr-6 text-[length:var(--text-cta)] font-semibold leading-tight text-foreground">
+              <ImageIcon class="size-[clamp(1.25rem,2.2vmin,1.75rem)] shrink-0 text-primary" />
               <span>Zdjęcie 15×10</span>
             </div>
-            <span class="text-lg leading-snug text-muted-foreground">
+            <span class="text-[length:var(--text-meta)] leading-snug text-muted-foreground">
               1 duże poziome zdjęcie · pełny kadr bez cięcia
             </span>
           </button>
 
           <button
             type="button"
+            :aria-pressed="selectedLayout === 'strips_2x6'"
             :class="
               cn(
-                'flex cursor-pointer flex-col items-start gap-2 rounded-2xl border-2 px-6 py-6 text-left transition',
+                'touch-target flex min-h-[clamp(4.5rem,9vmin,7rem)] min-w-0 cursor-pointer flex-col items-start justify-center gap-1.5 rounded-2xl border-2 px-[clamp(0.875rem,1.8vmin,1.5rem)] py-[clamp(0.75rem,1.6vmin,1.25rem)] text-left transition-[transform,color,background-color,border-color] duration-200',
                 selectedLayout === 'strips_2x6'
-                  ? 'border-primary bg-primary/15 text-foreground shadow-lg'
-                  : 'border-border bg-card/70 text-muted-foreground hover:border-primary/45 hover:text-foreground',
+                  ? 'border-primary bg-card text-foreground'
+                  : 'border-border bg-surface-deep/70 text-muted-foreground hover:border-primary/45 hover:text-foreground',
               )
             "
             @click="handleChooseLayout('strips_2x6')"
           >
-            <div class="flex items-center gap-3 text-2xl font-semibold text-foreground xl:text-3xl">
-              <Columns2Icon class="size-7 shrink-0 text-primary" />
+            <span
+              v-if="selectedLayout === 'strips_2x6'"
+              aria-hidden="true"
+              class="absolute top-2.5 right-2.5 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground"
+            >
+              <CheckIcon class="size-3.5" />
+            </span>
+            <div class="flex items-center gap-2 pr-6 text-[length:var(--text-cta)] font-semibold leading-tight text-foreground">
+              <Columns2Icon class="size-[clamp(1.25rem,2.2vmin,1.75rem)] shrink-0 text-primary" />
               <span>2 paski 5×15</span>
             </div>
-            <span class="text-lg leading-snug text-muted-foreground">
+            <span class="text-[length:var(--text-meta)] leading-snug text-muted-foreground">
               3 zdjęcia w serii · cięte gilotyną na 2 paski
             </span>
           </button>
@@ -118,68 +157,82 @@ async function handleStartSession(): Promise<void> {
 
         <Button
           size="lg"
-          class="h-20 w-full rounded-full text-2xl font-semibold tracking-[0.01em] shadow-xl xl:text-3xl"
+          class="touch-target min-h-[var(--cta-h)] w-full rounded-full px-6 text-[length:var(--text-cta)] font-semibold tracking-[0.01em]"
           @click="handleStartSession"
         >
-          <CameraIcon class="size-8" data-icon="inline-start" />
-          Zrób zdjęcia ({{ selectedLayout === 'portrait_4x6' ? '15×10 cm' : '2× 5×15 cm' }})
+          <CameraIcon class="size-[clamp(1.35rem,2.4vmin,1.85rem)]" data-icon="inline-start" />
+          {{ startCtaLabel }}
         </Button>
       </section>
 
-      <section class="relative flex flex-col items-center justify-center gap-6 bg-surface-deep p-12">
-        <ViewfinderCorners inset-class="inset-10" size-class="size-10" />
+      <section
+        class="relative flex min-h-0 flex-col items-center justify-center gap-[var(--gap-fluid)] bg-surface-deep p-[var(--kiosk-edge)] portrait-stack:order-1 portrait-stack:border-b portrait-stack:border-border"
+      >
+        <ViewfinderCorners />
 
-        <!-- Podgląd poziomego zdjęcia 15x10 cm (1844 x 1240 px) -->
-        <div
-          v-if="selectedLayout === 'portrait_4x6'"
-          class="relative flex aspect-[1844/1240] w-[min(100%,640px)] flex-col overflow-hidden rounded-[8px] bg-[#F7F5EF] p-4 shadow-2xl"
-        >
-          <div class="flex flex-1 flex-col items-center justify-center rounded-[4px] bg-card">
-            <ApertureIcon class="size-16 text-primary/45" />
-            <span class="mt-4 text-xl font-medium text-muted-foreground">
-              Pełne zdjęcie 15×10 cm (poziom)
-            </span>
+        <div class="wysiwyg-stage flex min-h-0 w-full flex-1 items-center justify-center">
+          <!-- Podgląd poziomego zdjęcia 15x10 cm (1844 x 1240 px) -->
+          <div
+            v-if="selectedLayout === 'portrait_4x6'"
+            class="wysiwyg-4x6 relative flex flex-col overflow-hidden rounded-[8px] bg-[#F7F5EF] p-[clamp(0.5rem,1.4vmin,1rem)] shadow-2xl"
+          >
+            <div class="flex flex-1 flex-col items-center justify-center rounded-[4px] bg-card px-4 text-center">
+              <ApertureIcon class="size-[clamp(2.25rem,5.5vmin,4rem)] text-primary/45" />
+              <span class="mt-3 text-[length:var(--text-body)] font-medium text-muted-foreground">
+                Pełne zdjęcie 15×10 cm (poziom)
+              </span>
+            </div>
+            <img
+              v-if="frame4x6DataUrl"
+              :src="frame4x6DataUrl"
+              alt="Podgląd wybranej ramki 15x10"
+              class="pointer-events-none absolute inset-0 h-full w-full object-fill"
+            />
           </div>
-          <img
-            v-if="frame4x6DataUrl"
-            :src="frame4x6DataUrl"
-            alt="Podgląd wybranej ramki 15x10"
-            class="pointer-events-none absolute inset-0 h-full w-full object-fill"
-          />
+
+          <!-- Podgląd dwóch pasków 5x15 cm (1240 x 1844 px) z linią cięcia gilotyny -->
+          <div
+            v-else
+            class="wysiwyg-2x6-sheet relative flex items-center justify-center overflow-hidden rounded-[8px] bg-[#F7F5EF] p-[clamp(0.375rem,1.1vmin,0.75rem)] shadow-2xl"
+          >
+            <div class="grid h-full w-full grid-cols-2 gap-[clamp(0.375rem,1vmin,0.75rem)]">
+              <div class="flex flex-col gap-[clamp(0.25rem,0.7vmin,0.5rem)]">
+                <div class="flex-1 rounded-[3px] bg-card" />
+                <div class="flex-1 rounded-[3px] bg-card" />
+                <div class="flex-1 rounded-[3px] bg-card" />
+                <p
+                  v-if="!frame2x6DataUrl"
+                  class="pt-0.5 text-center text-[clamp(0.6rem,1.1vmin,0.875rem)] font-medium text-background"
+                >
+                  Magiczny Moment
+                </p>
+              </div>
+              <div class="flex flex-col gap-[clamp(0.25rem,0.7vmin,0.5rem)]">
+                <div class="flex-1 rounded-[3px] bg-card" />
+                <div class="flex-1 rounded-[3px] bg-card" />
+                <div class="flex-1 rounded-[3px] bg-card" />
+                <p
+                  v-if="!frame2x6DataUrl"
+                  class="pt-0.5 text-center text-[clamp(0.6rem,1.1vmin,0.875rem)] font-medium text-background"
+                >
+                  Magiczny Moment
+                </p>
+              </div>
+            </div>
+            <div
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l-2 border-dashed border-primary/65"
+            />
+            <img
+              v-if="frame2x6DataUrl"
+              :src="frame2x6DataUrl"
+              alt="Podgląd wybranej ramki pasków"
+              class="pointer-events-none absolute inset-0 h-full w-full object-fill"
+            />
+          </div>
         </div>
 
-        <!-- Podgląd dwóch pasków 5x15 cm (1240 x 1844 px) -->
-        <div
-          v-else
-          class="relative flex aspect-[1240/1844] h-[min(74vh,640px)] items-center justify-center overflow-hidden rounded-[8px] bg-[#F7F5EF] p-3 shadow-2xl"
-        >
-          <div class="grid h-full w-full grid-cols-2 gap-3">
-            <div class="flex flex-col gap-2">
-              <div class="flex-1 rounded-[3px] bg-card" />
-              <div class="flex-1 rounded-[3px] bg-card" />
-              <div class="flex-1 rounded-[3px] bg-card" />
-              <p v-if="!frame2x6DataUrl" class="pt-1 text-center text-sm font-medium text-background">
-                Magiczny Moment
-              </p>
-            </div>
-            <div class="flex flex-col gap-2">
-              <div class="flex-1 rounded-[3px] bg-card" />
-              <div class="flex-1 rounded-[3px] bg-card" />
-              <div class="flex-1 rounded-[3px] bg-card" />
-              <p v-if="!frame2x6DataUrl" class="pt-1 text-center text-sm font-medium text-background">
-                Magiczny Moment
-              </p>
-            </div>
-          </div>
-          <img
-            v-if="frame2x6DataUrl"
-            :src="frame2x6DataUrl"
-            alt="Podgląd wybranej ramki pasków"
-            class="pointer-events-none absolute inset-0 h-full w-full object-fill"
-          />
-        </div>
-
-        <p class="text-xl text-muted-foreground">
+        <p class="shrink-0 text-center text-[length:var(--text-body)] text-muted-foreground">
           {{
             selectedLayout === 'portrait_4x6'
               ? frame4x6DataUrl

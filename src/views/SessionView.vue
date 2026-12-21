@@ -47,26 +47,63 @@ const ringDashOffset = computed(() => {
   return ringCircumference * (1 - fraction)
 })
 
-// Exact WYSIWYG aspect ratio matching compositor.ts:
-// 15x10 cm landscape = 1844x1240 (~3:2), 2x 5x15 strip slot = 548x534
-const activeLayoutAspectClass = computed(() => {
-  if (state.value.kind === 'idle') return 'aspect-[548/534]'
-  return state.value.layout === 'portrait_4x6' ? 'aspect-[1844/1240]' : 'aspect-[548/534]'
+// Exact WYSIWYG container-query frame matching compositor.ts:
+// 15x10 cm landscape = 1844x1240 (1.487), 2x 5x15 strip slot = 548x534 (1.026).
+const activeWysiwygFrameClass = computed(() => {
+  if (state.value.kind === 'idle') return 'wysiwyg-2x6-slot'
+  return state.value.layout === 'portrait_4x6' ? 'wysiwyg-4x6' : 'wysiwyg-2x6-slot'
 })
 </script>
 
 <template>
-  <!-- Podstan 2A: Pełny podgląd Live View z lustrzanym odbiciem (scale-x-[-1]) i czytelnym odliczaniem z 2 m -->
+  <!-- Podstan 2A: Pełny podgląd Live View z osobnym górnym HUD (zero kolizji) i lustrzanym odbiciem -->
   <div
     v-if="isChromeHidden"
-    class="relative flex h-screen w-screen items-center justify-center overflow-hidden bg-surface-deep text-foreground select-none"
+    class="relative flex h-dvh w-screen flex-col overflow-hidden bg-surface-deep text-foreground select-none"
   >
-    <div class="relative flex h-full w-full items-center justify-center p-4">
+    <header
+      class="flex shrink-0 flex-wrap items-center justify-between gap-3 px-[var(--kiosk-edge)] pt-[var(--kiosk-edge)] pb-2 pr-[var(--safe-op-r)] portrait-stack:pr-[var(--kiosk-edge)]"
+    >
+      <div class="flex items-center gap-3 rounded-full border border-border bg-surface-deep/85 px-4 py-2 backdrop-blur-sm">
+        <div class="flex items-center gap-2">
+          <span
+            v-for="n in totalShots"
+            :key="n"
+            :class="
+              cn(
+                'size-2.5 rounded-full',
+                n < currentShotNumber
+                  ? 'bg-status-ok'
+                  : n === currentShotNumber
+                    ? 'bg-primary'
+                    : 'bg-muted-foreground/35',
+              )
+            "
+          />
+        </div>
+        <span class="text-[length:var(--text-body)] font-medium text-foreground tabular-nums">
+          Zdjęcie {{ currentShotNumber }} z {{ totalShots }}
+        </span>
+      </div>
+
+      <div
+        class="flex items-center gap-2.5 rounded-full border-2 border-primary/65 bg-surface-deep/90 px-[clamp(1.25rem,3vmin,2.25rem)] py-[clamp(0.5rem,1.2vmin,0.875rem)] text-[length:var(--text-cta)] font-semibold text-display-gold backdrop-blur-sm"
+      >
+        <ArrowUpIcon class="size-[clamp(1.25rem,2.4vmin,1.75rem)] shrink-0" />
+        <span>Patrz w obiektyw</span>
+      </div>
+    </header>
+
+    <div
+      class="wysiwyg-stage relative flex min-h-0 w-full flex-1 items-center justify-center p-[var(--kiosk-edge)] pt-2 portrait-stack:pb-[calc(var(--kiosk-edge)+3.75rem)]"
+    >
+      <ViewfinderCorners />
+
       <div
         :class="
           cn(
-            'relative flex h-full max-h-full max-w-full items-center justify-center overflow-hidden border-2 border-primary/55 bg-background/30',
-            activeLayoutAspectClass,
+            'relative flex items-center justify-center overflow-hidden rounded-xl border-2 border-primary/55 bg-background/30',
+            activeWysiwygFrameClass,
           )
         "
       >
@@ -80,112 +117,86 @@ const activeLayoutAspectClass = computed(() => {
           v-else
           class="flex flex-col items-center gap-4 px-8 text-center text-muted-foreground"
         >
-          <ApertureIcon class="size-16 text-primary/45" />
-          <span class="text-2xl">Uruchamiam podgląd na żywo…</span>
+          <ApertureIcon class="size-[clamp(2.5rem,6vmin,4rem)] text-primary/45" />
+          <span class="text-[length:var(--text-lead)]">Uruchamiam podgląd na żywo…</span>
         </div>
       </div>
-    </div>
 
-    <ViewfinderCorners inset-class="inset-8" size-class="size-10" />
-
-    <div class="pointer-events-none absolute inset-x-0 top-8 flex items-center justify-between px-10 pr-24">
-      <div class="flex items-center gap-3.5 rounded-full border border-border bg-surface-deep/80 px-6 py-3 backdrop-blur-sm">
-        <div class="flex items-center gap-2">
+      <div
+        v-if="state.kind === 'countdown'"
+        class="pointer-events-none absolute inset-0 flex items-center justify-center"
+      >
+        <div class="relative flex items-center justify-center">
+          <svg class="size-[clamp(10rem,28vmin,18rem)] -rotate-90" viewBox="0 0 240 240">
+            <circle
+              cx="120"
+              cy="120"
+              r="108"
+              fill="none"
+              stroke="rgba(214, 186, 115, 0.25)"
+              stroke-width="4"
+            />
+            <circle
+              cx="120"
+              cy="120"
+              r="108"
+              fill="none"
+              stroke="#D6BA73"
+              stroke-width="6"
+              stroke-linecap="round"
+              :stroke-dasharray="ringCircumference"
+              :stroke-dashoffset="ringDashOffset"
+              class="transition-[stroke-dashoffset] duration-300 ease-out"
+            />
+          </svg>
           <span
-            v-for="n in totalShots"
-            :key="n"
-            :class="
-              cn(
-                'size-3 rounded-full',
-                n < currentShotNumber
-                  ? 'bg-status-ok'
-                  : n === currentShotNumber
-                    ? 'bg-primary'
-                    : 'bg-muted-foreground/35',
-              )
-            "
-          />
+            class="absolute text-[clamp(4.75rem,15vmin,10rem)] font-semibold leading-none text-foreground drop-shadow-lg tabular-nums"
+          >
+            {{ state.secondsRemaining }}
+          </span>
         </div>
-        <span class="text-xl font-medium text-foreground tabular-nums">
-          Zdjęcie {{ currentShotNumber }} z {{ totalShots }}
-        </span>
       </div>
 
-      <div class="flex items-center gap-3 rounded-full border-2 border-primary/65 bg-surface-deep/85 px-9 py-4 text-3xl font-semibold text-display-gold backdrop-blur-sm xl:text-4xl">
-        <ArrowUpIcon class="size-8" />
-        <span>Patrz w obiektyw</span>
+      <div
+        v-else-if="state.kind === 'shutter_iris'"
+        class="pointer-events-none absolute inset-0 flex items-center justify-center bg-surface-deep/70 transition-opacity duration-200"
+      >
+        <div
+          class="flex size-[clamp(9rem,24vmin,15rem)] items-center justify-center rounded-full border-2 border-primary bg-surface-deep/85"
+        >
+          <ApertureIcon class="size-[clamp(4rem,11vmin,7rem)] text-primary" />
+        </div>
       </div>
 
-      <div class="w-24" />
-    </div>
-
-    <div
-      v-if="state.kind === 'countdown'"
-      class="pointer-events-none absolute flex items-center justify-center"
-    >
-      <svg class="size-72 -rotate-90" viewBox="0 0 240 240">
-        <circle
-          cx="120"
-          cy="120"
-          r="108"
-          fill="none"
-          stroke="rgba(214, 186, 115, 0.25)"
-          stroke-width="4"
-        />
-        <circle
-          cx="120"
-          cy="120"
-          r="108"
-          fill="none"
-          stroke="#D6BA73"
-          stroke-width="6"
-          stroke-linecap="round"
-          :stroke-dasharray="ringCircumference"
-          :stroke-dashoffset="ringDashOffset"
-          class="transition-[stroke-dashoffset] duration-300 ease-out"
-        />
-      </svg>
-      <span class="absolute text-[176px] font-semibold leading-none text-foreground drop-shadow-lg tabular-nums">
-        {{ state.secondsRemaining }}
-      </span>
-    </div>
-
-    <div
-      v-else-if="state.kind === 'shutter_iris'"
-      class="pointer-events-none absolute inset-0 flex items-center justify-center bg-surface-deep/70 transition-opacity duration-200"
-    >
-      <div class="flex size-64 items-center justify-center rounded-full border-2 border-primary bg-surface-deep/85">
-        <ApertureIcon class="size-28 text-primary" />
+      <div
+        v-else-if="state.kind === 'capturing'"
+        class="pointer-events-none absolute bottom-[clamp(1.25rem,3.5vmin,3.5rem)] rounded-full border-2 border-primary/50 bg-surface-deep/92 px-[clamp(1.25rem,3vmin,2rem)] py-[clamp(0.625rem,1.4vmin,1rem)] text-[length:var(--text-lead)] font-medium text-display-gold backdrop-blur-sm"
+      >
+        Zapisuję zdjęcie {{ currentShotNumber }} z {{ totalShots }}…
       </div>
-    </div>
-
-    <div
-      v-else-if="state.kind === 'capturing'"
-      class="pointer-events-none absolute bottom-14 rounded-full border-2 border-primary/50 bg-surface-deep/90 px-8 py-4 text-2xl font-medium text-display-gold backdrop-blur-sm"
-    >
-      Zapisuję zdjęcie {{ currentShotNumber }} z {{ totalShots }}…
     </div>
   </div>
 
-  <!-- Podstan 2B: Recenzja 64/36 bez odbicia lustrzanego — klikalna na ekranie ORAZ z pilota -->
+  <!-- Podstan 2B: Recenzja bez odbicia lustrzanego — 100% WYSIWYG + panel decyzji w zasięgu dłoni -->
   <div
     v-else-if="state.kind === 'review'"
-    class="grid h-screen w-screen grid-cols-[62%_38%] overflow-hidden bg-background text-foreground select-none"
+    class="grid h-dvh w-screen grid-cols-[minmax(0,1fr)_clamp(21rem,38%,33rem)] portrait-stack:grid-cols-1 portrait-stack:grid-rows-[minmax(0,1fr)_auto] overflow-hidden bg-background text-foreground select-none"
   >
-    <section class="relative flex flex-col bg-surface-deep p-8">
-      <div class="flex items-center justify-between pb-4">
-        <span class="text-xl font-medium text-muted-foreground tabular-nums">
+    <section class="relative flex min-h-0 flex-col gap-3 bg-surface-deep p-[var(--kiosk-edge)]">
+      <div class="flex shrink-0 items-center justify-between pr-[var(--safe-op-r)] portrait-stack:pr-0">
+        <span class="text-[length:var(--text-body)] font-medium text-muted-foreground tabular-nums">
           Podgląd · Zdjęcie {{ state.shotIndex + 1 }} z {{ state.totalShots }}
         </span>
       </div>
 
-      <div class="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl border border-border bg-background/40 p-4">
+      <div
+        class="wysiwyg-stage relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden rounded-2xl border border-border bg-background/40 p-[clamp(0.5rem,1.5vmin,1.25rem)]"
+      >
         <div
           :class="
             cn(
-              'relative flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-xl border-2 border-primary/45',
-              state.layout === 'portrait_4x6' ? 'w-full' : 'h-full',
-              activeLayoutAspectClass,
+              'relative flex items-center justify-center overflow-hidden rounded-xl border-2 border-primary/45',
+              activeWysiwygFrameClass,
             )
           "
         >
@@ -198,51 +209,59 @@ const activeLayoutAspectClass = computed(() => {
       </div>
     </section>
 
-    <aside class="flex flex-col justify-center gap-8 border-l border-border bg-card px-12 py-10">
-      <div class="flex flex-col gap-4">
-        <p class="text-lg font-medium text-primary tabular-nums">
+    <aside
+      class="flex min-h-0 flex-col justify-center gap-[var(--gap-fluid)] border-l border-border bg-card p-[var(--kiosk-edge)] portrait-stack:border-l-0 portrait-stack:border-t portrait-stack:pb-[calc(var(--kiosk-edge)+4.25rem)]"
+    >
+      <div class="flex flex-col gap-[clamp(0.375rem,1vmin,0.875rem)]">
+        <p class="text-[length:var(--text-meta)] font-medium text-primary tabular-nums">
           Zdjęcie {{ state.shotIndex + 1 }} z {{ state.totalShots }}
         </p>
-        <h1 class="text-5xl font-medium leading-[1.12] tracking-[-0.02em] text-display-gold">
+        <h1
+          class="text-[length:var(--text-title)] font-medium leading-[1.12] tracking-[-0.02em] text-display-gold text-balance"
+        >
           Podoba się to ujęcie?
         </h1>
-        <p class="text-xl leading-relaxed text-muted-foreground">
+        <p class="text-[length:var(--text-lead)] leading-relaxed text-muted-foreground">
           Zatwierdź, aby przejść dalej, albo powtórz to ujęcie.
         </p>
       </div>
 
-      <div class="flex flex-col gap-4">
+      <div class="flex flex-col gap-[var(--gap-safe)]">
         <Button
           size="lg"
-          class="h-20 w-full rounded-full text-2xl font-semibold"
+          class="touch-target min-h-[var(--cta-h)] w-full rounded-full px-5 text-[length:var(--text-cta)] font-semibold"
           @click="acceptCurrentShot"
         >
-          <CheckIcon class="size-7" data-icon="inline-start" />
-          {{ state.shotIndex + 1 >= state.totalShots ? 'Akceptuj i podgląd wydruku' : 'Akceptuj — kolejne zdjęcie' }}
+          <CheckIcon class="size-[clamp(1.25rem,2.2vmin,1.75rem)]" data-icon="inline-start" />
+          {{
+            state.shotIndex + 1 >= state.totalShots
+              ? 'Akceptuj i podgląd wydruku'
+              : 'Akceptuj — kolejne zdjęcie'
+          }}
         </Button>
 
         <Button
           variant="secondary"
           size="lg"
-          class="h-16 w-full rounded-full text-xl font-medium"
+          class="touch-target min-h-[var(--btn-h)] w-full rounded-full px-5 text-[length:var(--text-body)] font-medium"
           @click="retakeCurrentShot"
         >
-          <RotateCcwIcon class="size-6" data-icon="inline-start" />
+          <RotateCcwIcon class="size-[clamp(1.125rem,2vmin,1.5rem)]" data-icon="inline-start" />
           Powtórz to ujęcie
         </Button>
       </div>
 
-      <div class="flex flex-col gap-3">
-        <span class="text-sm font-medium tracking-[0.02em] text-text-meta">
+      <div class="flex flex-col gap-2">
+        <span class="text-[length:var(--text-meta)] font-medium tracking-[0.02em] text-text-meta">
           Postęp serii
         </span>
-        <div class="grid grid-cols-3 gap-3">
+        <div class="grid grid-cols-3 gap-2.5">
           <div
             v-for="slotNum in state.totalShots"
             :key="slotNum"
             :class="
               cn(
-                'flex h-16 items-center justify-center gap-1.5 rounded-xl border text-xl font-medium tabular-nums',
+                'flex h-[clamp(2.75rem,5.5vmin,4rem)] items-center justify-center gap-1.5 rounded-xl border text-[length:var(--text-body)] font-medium tabular-nums',
                 slotNum < state.shotIndex + 1
                   ? 'border-status-ok/35 bg-status-ok-bg text-status-ok'
                   : slotNum === state.shotIndex + 1
@@ -252,7 +271,7 @@ const activeLayoutAspectClass = computed(() => {
             "
           >
             <span>{{ slotNum }}</span>
-            <CheckIcon v-if="slotNum < state.shotIndex + 1" class="size-5" />
+            <CheckIcon v-if="slotNum < state.shotIndex + 1" class="size-4" />
           </div>
         </div>
       </div>
@@ -262,18 +281,23 @@ const activeLayoutAspectClass = computed(() => {
   <!-- Spokojna plansza przerwy dla gości (szczegóły błędu lecą do Centrum Powiadomień) -->
   <div
     v-else-if="state.kind === 'error'"
-    class="relative flex h-screen w-screen items-center justify-center bg-surface-deep p-12 text-foreground select-none"
+    class="relative flex h-dvh w-screen items-center justify-center overflow-hidden bg-surface-deep p-[var(--kiosk-edge)] text-foreground select-none"
   >
-    <ViewfinderCorners inset-class="inset-10" size-class="size-10" />
-    <div class="flex max-w-2xl flex-col items-center gap-6 text-center">
-      <ApertureIcon class="size-20 text-primary/70" />
-      <h1 class="text-5xl font-medium tracking-[-0.02em] text-display-gold xl:text-6xl">
+    <ViewfinderCorners />
+    <div class="flex max-w-2xl flex-col items-center gap-[var(--gap-fluid)] text-center">
+      <ApertureIcon class="size-[clamp(3rem,7vmin,5rem)] text-primary/70" />
+      <h1 class="text-[length:var(--text-display)] font-medium tracking-[-0.02em] text-display-gold">
         Chwileczkę…
       </h1>
-      <p class="text-2xl leading-relaxed text-muted-foreground">
-        Przygotowujemy stanowisko do kolejnego ujęcia. Za moment wracamy!
+      <p class="text-[length:var(--text-lead)] leading-relaxed text-muted-foreground">
+        Przygotowujemy stanowisko do kolejnego ujęcia. Za moment wracamy.
       </p>
-      <Button variant="secondary" size="lg" class="mt-2 h-16 rounded-full px-10 text-xl" @click="cancelSession">
+      <Button
+        variant="secondary"
+        size="lg"
+        class="touch-target mt-2 min-h-[var(--btn-h)] rounded-full px-10 text-[length:var(--text-body)]"
+        @click="cancelSession"
+      >
         Wróć na ekran startowy
       </Button>
     </div>
