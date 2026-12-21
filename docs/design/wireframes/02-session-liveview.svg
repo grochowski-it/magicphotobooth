@@ -1,130 +1,200 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <!-- 02-session-liveview.svg — SessionView (1920x1080, 16:9): 2A Live View (shrink-0 HUD + WYSIWYG 548x534) + 2B Review (62/38) -->
+
   <g id="layer-background">
     <rect x="0" y="0" width="1920" height="1080" fill="#0E1729"/>
   </g>
 
+  <!-- Presentation board header -->
   <g id="layer-header">
-    <text x="48" y="48" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="26" font-weight="600" fill="#DFC88A">SessionView — 2A Otwarty wizjer odliczania → 2B Recenzja 64 / 36</text>
-    <text x="1872" y="48" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#A9B0BE">Editorial Atelier · Sentence case · zero zbędnego GUI podczas odliczania</text>
-    <line x1="48" y1="68" x2="1872" y2="68" stroke="#D6BA73" stroke-opacity="0.16" stroke-width="1"/>
+    <text x="40" y="48" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="25" font-weight="600" fill="#DFC88A">SessionView — 2A Live View (shrink-0 HUD + WYSIWYG) → 2B Recenzja 62 / 38</text>
+    <text x="1880" y="48" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="400" fill="#B6B9C2">Editorial Atelier · Canon EOS 1300D WPD :5513 · opóźnienie 280 ms · ergonomia IR</text>
+    <line x1="40" y1="66" x2="1880" y2="66" stroke="#D6BA73" stroke-opacity="0.16" stroke-width="1"/>
   </g>
 
-  <!-- LEFT: STATE 2A — FULL-BLEED LIVE VIEW WITH OPEN HAIRLINE COUNTDOWN RING -->
+  <!-- LEFT PANEL: STATE 2A — LIVE VIEW WITH SHRINK-0 HUD & WYSIWYG 548x534 FRAME -->
   <g id="layer-state-2a">
-    <text x="48" y="106" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#D6BA73">Stan 2A — Odliczanie i migawka (całe otaczające GUI ukryte)</text>
+    <text x="40" y="100" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="600" fill="#D6BA73">Podstan 2A — Live View i odliczanie (osobny górny HUD shrink-0, zero kolizji z kadrem i triggerem)</text>
 
-    <rect x="48" y="124" width="896" height="504" rx="16" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.28" stroke-width="1"/>
-    <rect x="118" y="140" width="756" height="472" rx="10" fill="#131E33"/>
+    <!-- 16:9 Scaled Viewport Frame (904 x 508 px) -->
+    <rect x="40" y="116" width="904" height="508" rx="16" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.28" stroke-width="1.2"/>
 
-    <!-- Subtle subject silhouettes -->
-    <circle cx="430" cy="340" r="46" fill="#1F2E4A"/>
-    <path d="M352 540 C352 444 508 444 508 540" fill="#1F2E4A"/>
-    <circle cx="562" cy="352" r="42" fill="#253655"/>
-    <path d="M492 540 C492 454 632 454 632 540" fill="#253655"/>
+    <!-- Dedicated shrink-0 top HUD bar (y=116..180, pr safe-op-r so no collision with top-right trigger) -->
+    <rect x="41" y="117" width="902" height="62" rx="15" fill="#0B1220"/>
+    <line x1="41" y1="179" x2="943" y2="179" stroke="#D6BA73" stroke-opacity="0.10" stroke-width="1"/>
 
-    <!-- Razor-thin viewfinder corner brackets -->
-    <path d="M138 184 L138 158 L164 158" fill="none" stroke="#D6BA73" stroke-opacity="0.72" stroke-width="1.8"/>
-    <path d="M854 184 L854 158 L828 158" fill="none" stroke="#D6BA73" stroke-opacity="0.72" stroke-width="1.8"/>
-    <path d="M138 568 L138 594 L164 594" fill="none" stroke="#D6BA73" stroke-opacity="0.72" stroke-width="1.8"/>
-    <path d="M854 568 L854 594 L828 594" fill="none" stroke="#D6BA73" stroke-opacity="0.72" stroke-width="1.8"/>
+    <!-- Left HUD pill: shot progress dots + Zdjęcie 1 z 3 -->
+    <rect x="60" y="130" width="188" height="36" rx="18" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.26" stroke-width="1"/>
+    <circle cx="80" cy="148" r="4.5" fill="#D6BA73"/>
+    <circle cx="95" cy="148" r="4.5" fill="#B6B9C2" fill-opacity="0.35"/>
+    <circle cx="110" cy="148" r="4.5" fill="#B6B9C2" fill-opacity="0.35"/>
+    <text x="126" y="153" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#F1EFEA">Zdjęcie 1 z 3</text>
 
-    <!-- Top left: discrete shot progress dots -->
-    <rect x="72" y="154" width="154" height="34" rx="17" fill="#0B1220" fill-opacity="0.76" stroke="#D6BA73" stroke-opacity="0.26" stroke-width="1"/>
-    <circle cx="92" cy="171" r="4" fill="#4CC38A"/>
-    <circle cx="106" cy="171" r="4" fill="#D6BA73"/>
-    <circle cx="120" cy="171" r="4" fill="#F1EFEA" fill-opacity="0.22"/>
-    <text x="136" y="176" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="500" fill="#F1EFEA">Ujęcie 2 z 3</text>
+    <!-- Right-aligned HUD pill (safe before operator trigger): Patrz w obiektyw ↑ -->
+    <rect x="614" y="126" width="246" height="44" rx="22" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.68" stroke-width="1.6"/>
+    <text x="724" y="154" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#DFC88A">Patrz w obiektyw</text>
+    <path d="M826 155 L826 141 M820 147 L826 141 L832 147" fill="none" stroke="#DFC88A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
 
-    <!-- Top center: sleek lens cue (Sentence case) -->
-    <rect x="376" y="152" width="240" height="44" rx="22" fill="#0B1220" fill-opacity="0.80" stroke="#D6BA73" stroke-opacity="0.48" stroke-width="1.2"/>
-    <path d="M406 181 L406 167 M400 173 L406 167 L412 173" fill="none" stroke="#D6BA73" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="506" y="180" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="19" font-weight="500" fill="#DFC88A">Patrz w obiektyw</text>
+    <!-- Discreet operator trigger in top-right corner of viewport (no collision!) -->
+    <rect x="892" y="132" width="32" height="32" rx="16" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.32" stroke-width="1"/>
+    <line x1="901" y1="143" x2="915" y2="143" stroke="#B6B9C2" stroke-width="1.3" stroke-linecap="round"/>
+    <line x1="901" y1="148" x2="915" y2="148" stroke="#B6B9C2" stroke-width="1.3" stroke-linecap="round"/>
+    <line x1="901" y1="153" x2="915" y2="153" stroke="#B6B9C2" stroke-width="1.3" stroke-linecap="round"/>
 
-    <!-- Open hairline progress arc + luminous serif numeral (no opaque blob covering faces) -->
-    <circle cx="496" cy="378" r="96" fill="none" stroke="#D6BA73" stroke-opacity="0.24" stroke-width="1.5"/>
-    <path d="M496 282 A96 96 0 1 1 400 378" fill="none" stroke="#D6BA73" stroke-width="2.5" stroke-linecap="round"/>
-    <text x="496" y="422" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="126" font-weight="500" fill="#F1EFEA">3</text>
+    <!-- ViewfinderCorners inside stage below HUD -->
+    <path d="M64 218 L64 194 L88 194" fill="none" stroke="#D6BA73" stroke-opacity="0.52" stroke-width="1.5"/>
+    <path d="M920 218 L920 194 L896 194" fill="none" stroke="#D6BA73" stroke-opacity="0.52" stroke-width="1.5"/>
+    <path d="M64 576 L64 600 L88 600" fill="none" stroke="#D6BA73" stroke-opacity="0.52" stroke-width="1.5"/>
+    <path d="M920 576 L920 600 L896 600" fill="none" stroke="#D6BA73" stroke-opacity="0.52" stroke-width="1.5"/>
 
-    <text x="496" y="608" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#A9B0BE">Synchronizacja migawki: opóźnienie 450 ms</text>
+    <!-- Central WYSIWYG 548x534 frame (1.0262 ratio -> 408 x 398 px, centered at x=288..696, y=198..596) -->
+    <rect x="288" y="198" width="408" height="398" rx="12" fill="#162033" stroke="#D6BA73" stroke-opacity="0.55" stroke-width="1.8"/>
 
-    <!-- Bottom timeline card -->
-    <rect x="48" y="656" width="896" height="376" rx="16" fill="#111B2E" stroke="#D6BA73" stroke-opacity="0.16" stroke-width="1"/>
-    <text x="80" y="702" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="500" fill="#DFC88A">Rytm odliczania i przesłony migawki</text>
-    <text x="80" y="732" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" fill="#A9B0BE">Otwarty pierścień postępu nie zasłania twarzy gości w trakcie ustawiania kadru</text>
+    <!-- Mirrored guest silhouettes inside WYSIWYG frame -->
+    <circle cx="436" cy="368" r="42" fill="#1F2B42"/>
+    <path d="M364 568 C364 472 508 472 508 568" fill="#1F2B42"/>
+    <circle cx="556" cy="380" r="38" fill="#263552"/>
+    <path d="M492 568 C492 482 620 482 620 568" fill="#263552"/>
 
-    <rect x="80" y="770" width="116" height="64" rx="32" fill="#1A263D"/>
-    <text x="138" y="810" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="26" font-weight="500" fill="#7D8698">4</text>
-    <rect x="214" y="770" width="116" height="64" rx="32" fill="#1A263D" stroke="#D6BA73" stroke-width="1.8"/>
-    <text x="272" y="810" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="26" font-weight="600" fill="#DFC88A">3</text>
-    <rect x="348" y="770" width="116" height="64" rx="32" fill="#0E1729" stroke="#F1EFEA" stroke-opacity="0.12"/>
-    <text x="406" y="810" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="26" font-weight="500" fill="#7D8698">2</text>
-    <rect x="482" y="770" width="116" height="64" rx="32" fill="#0E1729" stroke="#F1EFEA" stroke-opacity="0.12"/>
-    <text x="540" y="810" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="26" font-weight="500" fill="#7D8698">1</text>
+    <!-- Open hairline countdown SVG ring + crisp Lora numeral 3 -->
+    <circle cx="492" cy="397" r="96" fill="none" stroke="#D6BA73" stroke-opacity="0.25" stroke-width="4"/>
+    <path d="M492 301 A96 96 0 1 1 396 397" fill="none" stroke="#D6BA73" stroke-width="6" stroke-linecap="round"/>
+    <text x="492" y="440" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="122" font-weight="600" fill="#F1EFEA">3</text>
 
-    <rect x="616" y="770" width="296" height="64" rx="32" fill="#1A263D" stroke="#D6BA73" stroke-opacity="0.4"/>
-    <circle cx="656" cy="802" r="16" fill="none" stroke="#D6BA73" stroke-width="1.8"/>
-    <circle cx="656" cy="802" r="5" fill="#0E1729" stroke="#D6BA73" stroke-width="1.4"/>
-    <text x="784" y="799" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="500" fill="#F1EFEA">Przesłona migawki</text>
-    <text x="784" y="819" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#A9B0BE">opóźnienie: 450 ms</text>
+    <!-- Bottom-left card: Countdown rhythm & ADR-0005 WPD sidecar sequence -->
+    <rect x="40" y="646" width="904" height="394" rx="16" fill="#162033" stroke="#D6BA73" stroke-opacity="0.18" stroke-width="1"/>
+    <text x="72" y="692" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="500" fill="#DFC88A">Rytm odliczania i sidecar Canon EOS 1300D WPD (:5513)</text>
+    <text x="72" y="722" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" fill="#B6B9C2">Otwarty pierścień postępu nie zasłania twarzy gości; kadr odpowiada 1:1 okienku na pasku (548×534 px).</text>
 
-    <rect x="80" y="868" width="832" height="132" rx="12" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.14"/>
-    <text x="104" y="906" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="500" fill="#F1EFEA">Sekwencja techniczna (digiCamControl :5513):</text>
-    <text x="104" y="936" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#A9B0BE">1. Start sesji uruchamia LiveViewWnd_Show i pełnoekranowy podgląd /liveview.jpg bez GUI.</text>
-    <text x="104" y="964" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#A9B0BE">2. W punkcie 0 (po kompensacji opóźnienia) następuje LiveViewWnd_Hide, Capture i pobranie /preview.jpg.</text>
+    <!-- Countdown step pills -->
+    <rect x="72" y="756" width="108" height="60" rx="30" fill="#1F2B42"/>
+    <text x="126" y="795" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="24" font-weight="500" fill="#8E96A6">4</text>
+
+    <rect x="196" y="756" width="108" height="60" rx="30" fill="#1F2B42" stroke="#D6BA73" stroke-width="2"/>
+    <text x="250" y="795" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="24" font-weight="600" fill="#DFC88A">3</text>
+
+    <rect x="320" y="756" width="108" height="60" rx="30" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.18"/>
+    <text x="374" y="795" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="24" font-weight="500" fill="#8E96A6">2</text>
+
+    <rect x="444" y="756" width="108" height="60" rx="30" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.18"/>
+    <text x="498" y="795" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="24" font-weight="500" fill="#8E96A6">1</text>
+
+    <rect x="568" y="756" width="344" height="60" rx="30" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.50"/>
+    <circle cx="606" cy="786" r="15" fill="none" stroke="#D6BA73" stroke-width="1.8"/>
+    <circle cx="606" cy="786" r="5" fill="#0E1729" stroke="#D6BA73" stroke-width="1.5"/>
+    <text x="756" y="783" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">Przesłona migawki · strzał WPD</text>
+    <text x="756" y="803" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#DFC88A">Domyślnie 280 ms (DEFAULT_COUNTDOWN_DELAY_MS)</text>
+
+    <!-- Technical note box (ADR-0005) -->
+    <rect x="72" y="844" width="840" height="164" rx="12" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.16"/>
+    <text x="96" y="878" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="600" fill="#DFC88A">Sekwencja techniczna (ADR-0005 · NativeAOT sidecar WPD :5513, tryb ZERO-GUI):</text>
+    <text x="96" y="908" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#B6B9C2">1. Aktywny podgląd Live View /liveview.jpg w odbiciu lustrzanym (scale-x-[-1]) bez zewnętrznych okien.</text>
+    <text x="96" y="936" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#B6B9C2">2. Pojedynczy strzał 0x9128(3,1) + 0x9129(3) w trakcie aktywnego Live View (~280 ms), nieblokujący AF (AfBusy).</text>
+    <text x="96" y="964" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#B6B9C2">3. Zapis pełnego JPEG 5184×3456 sRGB do archiwum RAW i natychmiastowe przejście do podstanu 2B Recenzja.</text>
+    <text x="96" y="992" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#8E96A6">Górny HUD ma shrink-0 i prawy margines --safe-op-r, więc nigdy nie wchodzi na kadr ani na trigger operatora.</text>
   </g>
 
-  <!-- RIGHT: STATE 2B — CLEAN 64 / 36 REVIEW RAIL -->
+  <!-- RIGHT PANEL: STATE 2B — REVIEW 62 / 38 (NO MIRROR, SAFE GAP >= 28px) -->
   <g id="layer-state-2b">
-    <text x="976" y="106" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#D6BA73">Stan 2B — Recenzja 64 / 36 (jednoznaczny wybór, bez zdublowanej miniatury)</text>
+    <text x="976" y="100" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="600" fill="#D6BA73">Podstan 2B — Recenzja 62 / 38 (bez odbicia lustrzanego · bezpieczna separacja CTA &gt;= 28 px)</text>
 
-    <rect x="976" y="124" width="896" height="504" rx="16" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.28" stroke-width="1"/>
-    <!-- Left 64% preview -->
-    <text x="1000" y="156" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#A9B0BE">Podgląd · Ujęcie 2 z 3</text>
-    <rect x="1434" y="136" width="104" height="30" rx="15" fill="#162033" stroke="#F1EFEA" stroke-opacity="0.14"/>
-    <text x="1486" y="156" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#A9B0BE">Anuluj sesję</text>
+    <!-- 16:9 Scaled Viewport Frame (904 x 508 px): Left 62% (560px) + Right 38% (344px) -->
+    <rect x="976" y="116" width="904" height="508" rx="16" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.28" stroke-width="1.2"/>
 
-    <rect x="1000" y="178" width="538" height="426" rx="12" fill="#152036" stroke="#D6BA73" stroke-opacity="0.20"/>
-    <circle cx="1224" cy="356" r="36" fill="#223252"/>
-    <path d="M1160 500 C1160 426 1288 426 1288 500" fill="#223252"/>
-    <circle cx="1322" cy="368" r="32" fill="#2A3D61"/>
-    <path d="M1268 500 C1268 434 1376 434 1376 500" fill="#2A3D61"/>
+    <!-- Left 62% Preview area (x=976..1536) -->
+    <text x="1000" y="148" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#B6B9C2">Podgląd · Zdjęcie 2 z 3</text>
+    <rect x="1000" y="164" width="512" height="438" rx="14" fill="#0E1729" fill-opacity="0.45" stroke="#D6BA73" stroke-opacity="0.16"/>
 
-    <!-- Right 36% decision rail -->
-    <rect x="1556" y="124" width="316" height="504" rx="0" fill="#111B2E"/>
-    <line x1="1556" y1="124" x2="1556" y2="628" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
+    <!-- Exact WYSIWYG 548x534 frame (1.0262 -> 406 x 396 px) inside review stage -->
+    <rect x="1053" y="185" width="406" height="396" rx="12" fill="#162033" stroke="#D6BA73" stroke-opacity="0.45" stroke-width="1.8"/>
+    <circle cx="1208" cy="356" r="40" fill="#223252"/>
+    <path d="M1140 546 C1140 456 1276 456 1276 546" fill="#223252"/>
+    <circle cx="1318" cy="368" r="36" fill="#2A3D61"/>
+    <path d="M1256 546 C1256 468 1380 468 1380 546" fill="#2A3D61"/>
 
-    <text x="1584" y="168" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#7D8698">Dwa paski 5×15 · seria 3 ujęć</text>
-    <text x="1584" y="202" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="24" font-weight="500" fill="#DFC88A">Podoba się to ujęcie?</text>
+    <!-- Right 38% Decision Rail (x=1536..1880, width=344, #162033) -->
+    <path d="M1536 117 L1864 117 Q1879 117 1879 132 L1879 608 Q1879 623 1864 623 L1536 623 Z" fill="#162033"/>
+    <line x1="1536" y1="117" x2="1536" y2="623" stroke="#D6BA73" stroke-opacity="0.18" stroke-width="1"/>
 
-    <text x="1584" y="248" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#7D8698">Postęp serii</text>
-    <rect x="1584" y="262" width="80" height="60" rx="8" fill="#1B2942" stroke="#4CC38A" stroke-opacity="0.6"/>
-    <text x="1624" y="297" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#4CC38A">1 ✓</text>
-    <rect x="1674" y="262" width="80" height="60" rx="8" fill="#1F2E4A" stroke="#D6BA73" stroke-width="1.8"/>
-    <text x="1714" y="297" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#DFC88A">2</text>
-    <rect x="1764" y="262" width="80" height="60" rx="8" fill="#0E1729" stroke="#F1EFEA" stroke-opacity="0.18" stroke-dasharray="4 3"/>
-    <text x="1804" y="297" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#7D8698">3</text>
+    <text x="1564" y="182" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="500" fill="#D6BA73">Zdjęcie 2 z 3</text>
+    <text x="1564" y="218" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="28" font-weight="500" fill="#DFC88A">Podoba się to ujęcie?</text>
+    <text x="1564" y="246" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#B6B9C2">Zatwierdź, aby przejść dalej, albo</text>
+    <text x="1564" y="266" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#B6B9C2">powtórz to ujęcie.</text>
 
-    <!-- Clear 2-button decision stack -->
-    <rect x="1584" y="428" width="260" height="52" rx="26" fill="#D6BA73"/>
-    <text x="1714" y="460" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#0E1729">Kolejne zdjęcie (3/3)</text>
+    <!-- Primary Gold CTA: Akceptuj — kolejne zdjęcie -->
+    <rect x="1564" y="300" width="288" height="58" rx="29" fill="#D6BA73"/>
+    <path d="M1586 329 L1591 334 L1600 324" fill="none" stroke="#0E1729" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="1718" y="335" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="600" fill="#0E1729">Akceptuj — kolejne zdjęcie</text>
 
-    <rect x="1584" y="494" width="260" height="46" rx="23" fill="#1A263D" stroke="#D6BA73" stroke-opacity="0.24"/>
-    <text x="1714" y="522" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="500" fill="#F1EFEA">Powtórz to ujęcie</text>
+    <!-- Safe separation >= 28px (y=358..388 = 30px) -->
 
-    <text x="1714" y="578" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#7D8698">Zacznij całą serię od nowa</text>
+    <!-- Secondary Button: Powtórz to ujęcie -->
+    <rect x="1564" y="388" width="288" height="50" rx="25" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.22"/>
+    <text x="1708" y="418" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="500" fill="#F1EFEA">↺ Powtórz to ujęcie</text>
 
-    <!-- Bottom right: 1:1 touch scale summary -->
-    <rect x="976" y="656" width="896" height="376" rx="16" fill="#111B2E" stroke="#D6BA73" stroke-opacity="0.16" stroke-width="1"/>
-    <text x="1008" y="702" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="500" fill="#DFC88A">Skala 1:1 kontrolek recenzji (zero konfliktu przycisków)</text>
-    <text x="1008" y="734" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" fill="#A9B0BE">„Kolejne zdjęcie” automatycznie akceptuje bieżący kadr; licznik kopii żyje wyłącznie w PrintView.</text>
+    <!-- Series progress 1 ✓ · 2 · 3 -->
+    <text x="1564" y="476" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="500" fill="#8E96A6">Postęp serii</text>
+    <rect x="1564" y="488" width="88" height="54" rx="12" fill="#102422" stroke="#4CC38A" stroke-opacity="0.40"/>
+    <text x="1608" y="521" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#4CC38A">1 ✓</text>
 
-    <rect x="1008" y="778" width="420" height="64" rx="32" fill="#D6BA73"/>
-    <text x="1218" y="818" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="600" fill="#0E1729">Kolejne zdjęcie (3/3)</text>
+    <rect x="1664" y="488" width="88" height="54" rx="12" fill="#1F2B42" stroke="#D6BA73" stroke-width="1.8"/>
+    <text x="1708" y="521" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">2</text>
 
-    <rect x="1452" y="782" width="388" height="56" rx="28" fill="#1A263D" stroke="#D6BA73" stroke-opacity="0.26"/>
-    <text x="1646" y="817" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="19" font-weight="500" fill="#F1EFEA">Powtórz to ujęcie</text>
+    <rect x="1764" y="488" width="88" height="54" rx="12" fill="#0B1220" fill-opacity="0.50" stroke="#D6BA73" stroke-opacity="0.22" stroke-dasharray="4 3"/>
+    <text x="1808" y="521" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="500" fill="#8E96A6">3</text>
 
-    <text x="1008" y="904" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#7D8698">Dla formatu Portret 10×15 (1 ujęcie) oraz po ostatnim ujęciu w serii główna pigułka zmienia etykietę na „Przejdź do wydruku”.</text>
+    <!-- Bottom-right card: 1:1 IR Touch Ergonomics & Safe Separation -->
+    <rect x="976" y="646" width="904" height="394" rx="16" fill="#162033" stroke="#D6BA73" stroke-opacity="0.18" stroke-width="1"/>
+    <text x="1008" y="692" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="500" fill="#DFC88A">Ergonomia dotyku IR w recenzji 2B (skala 1:1)</text>
+    <text x="1008" y="722" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" fill="#B6B9C2">Odstęp --gap-safe &gt;= 28 px (30 px) eliminuje przypadkowe kliknięcie „Powtórz” zamiast „Akceptuj”.</text>
+
+    <!-- 1:1 Primary CTA -->
+    <rect x="1008" y="756" width="540" height="76" rx="38" fill="#D6BA73"/>
+    <path d="M1110 794 L1116 800 L1128 788" fill="none" stroke="#0E1729" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="1292" y="802" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="600" fill="#0E1729">Akceptuj — kolejne zdjęcie</text>
+
+    <!-- 30px vertical gap -> 1:1 Secondary CTA -->
+    <rect x="1008" y="862" width="540" height="64" rx="32" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.24"/>
+    <text x="1278" y="901" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="20" font-weight="500" fill="#F1EFEA">↺ Powtórz to ujęcie</text>
+
+    <!-- 1:1 Progress summary on right of card -->
+    <text x="1592" y="772" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#8E96A6">Postęp serii (1:1)</text>
+    <rect x="1592" y="786" width="80" height="58" rx="12" fill="#102422" stroke="#4CC38A" stroke-opacity="0.45"/>
+    <text x="1632" y="822" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#4CC38A">1 ✓</text>
+
+    <rect x="1684" y="786" width="80" height="58" rx="12" fill="#1F2B42" stroke="#D6BA73" stroke-width="2"/>
+    <text x="1724" y="822" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#F1EFEA">2</text>
+
+    <rect x="1776" y="786" width="80" height="58" rx="12" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.22" stroke-dasharray="5 4"/>
+    <text x="1816" y="822" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="500" fill="#8E96A6">3</text>
+
+    <text x="1592" y="880" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#B6B9C2">Ostatnie ujęcie (lub 15×10):</text>
+    <text x="1592" y="902" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#DFC88A">„Akceptuj i podgląd wydruku”</text>
+
+    <text x="1008" y="982" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#8E96A6">Recenzja 2B nie ma odbicia lustrzanego (dokładny podgląd jak na wydruku); licznik kopii żyje wyłącznie w PrintView.</text>
+    <text x="1008" y="1006" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#8E96A6">Przy błędzie aparatu wyświetla się spokojna plansza „Chwileczkę…”, a szczegóły lecą do Centrum Powiadomień.</text>
+  </g>
+
+  <!-- Toggleable Fluid RWD & IR Ergonomics annotations layer -->
+  <g id="layer-fluid-annotations" opacity="0.85">
+    <!-- 2A shrink-0 HUD band annotation -->
+    <rect x="44" y="120" width="896" height="56" rx="12" fill="none" stroke="#4CC38A" stroke-opacity="0.65" stroke-width="1.2" stroke-dasharray="5 4"/>
+    <rect x="278" y="135" width="308" height="24" rx="12" fill="#102422" stroke="#4CC38A" stroke-opacity="0.60"/>
+    <text x="432" y="151" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#4CC38A">shrink-0 HUD · pr(--safe-op-r) · zero kolizji</text>
+
+    <!-- 2A WYSIWYG 548x534 badge -->
+    <rect x="336" y="566" width="312" height="24" rx="12" fill="#102422" stroke="#4CC38A" stroke-opacity="0.60"/>
+    <text x="492" y="582" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#4CC38A">WYSIWYG 548×534 (1.026) · mirror Live View</text>
+
+    <!-- 2B safe gap >= 28px callout inside right panel -->
+    <rect x="1564" y="358" width="288" height="30" fill="#4CC38A" fill-opacity="0.14" stroke="#4CC38A" stroke-opacity="0.65" stroke-width="1" stroke-dasharray="4 3"/>
+    <text x="1708" y="377" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" font-weight="600" fill="#4CC38A">--gap-safe &gt;= 28 px (30 px)</text>
+
+    <!-- 1:1 card .touch-target::after (+16px) & 30px gap band -->
+    <rect x="1000" y="748" width="556" height="92" rx="46" fill="none" stroke="#D6BA73" stroke-opacity="0.60" stroke-width="1.2" stroke-dasharray="5 4"/>
+    <rect x="1000" y="854" width="556" height="80" rx="40" fill="none" stroke="#D6BA73" stroke-opacity="0.60" stroke-width="1.2" stroke-dasharray="5 4"/>
+    <rect x="1008" y="832" width="540" height="30" fill="#4CC38A" fill-opacity="0.14" stroke="#4CC38A" stroke-opacity="0.65" stroke-width="1" stroke-dasharray="4 3"/>
+    <text x="1278" y="851" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#4CC38A">Separacja --gap-safe: 30 px (&gt;= 28 px) · strefy ::after (+16 px) nie nachodzą na siebie</text>
   </g>
 </svg>
