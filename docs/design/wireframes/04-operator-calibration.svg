@@ -1,96 +1,297 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
-  <!-- Dimmed backdrop -->
-  <g id="layer-backdrop">
-    <rect x="0" y="0" width="1920" height="1080" fill="#080D18"/>
-    <text x="640" y="548" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="36" font-weight="500" fill="#DFC88A" fill-opacity="0.24">Magiczny Moment</text>
+  <!-- 04-operator-calibration.svg — OperatorDrawer (640px Sheet on dimmed StartView backdrop, ADR-0004 + ADR-0005 + MockHardwarePanel callout) -->
+
+  <!-- Dimmed StartView backdrop -->
+  <g id="layer-backdrop-startview">
+    <rect x="0" y="0" width="1920" height="1080" fill="#0E1729"/>
+    <rect x="883" y="102" width="1037" height="978" fill="#0B1220"/>
+    <line x1="0" y1="102" x2="1920" y2="102" stroke="#D6BA73" stroke-opacity="0.12"/>
+    <line x1="883" y1="102" x2="883" y2="1080" stroke="#D6BA73" stroke-opacity="0.12"/>
+
+    <!-- Ghosted StartView content -->
+    <g opacity="0.28">
+      <circle cx="33" cy="51" r="6" fill="#4CC38A"/>
+      <text x="51" y="60" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="28" font-weight="500" fill="#DFC88A">Magiczny Moment</text>
+      <text x="44" y="344" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" fill="#D6BA73">Pamiątka fotograficzna</text>
+      <text x="44" y="416" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="56" font-weight="500" fill="#DFC88A">Ustaw się</text>
+      <text x="44" y="480" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="56" font-weight="500" fill="#DFC88A">przed obiektywem</text>
+      <rect x="44" y="580" width="380" height="112" rx="16" fill="#162033" stroke="#D6BA73" stroke-width="2"/>
+      <rect x="446" y="580" width="380" height="112" rx="16" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.25"/>
+      <rect x="44" y="724" width="782" height="78" rx="39" fill="#D6BA73"/>
+      <rect x="960" y="310" width="320" height="440" rx="8" fill="#F7F5EF" fill-opacity="0.35"/>
+    </g>
+
+    <!-- Scrim overlay -->
+    <rect x="0" y="0" width="1280" height="1080" fill="#060A14" fill-opacity="0.62"/>
   </g>
 
-  <!-- Right shadcn-vue Sheet (580px wide, #111B2E) -->
-  <g id="layer-sheet">
-    <rect x="1340" y="0" width="580" height="1080" fill="#111B2E"/>
-    <line x1="1340" y1="0" x2="1340" y2="1080" stroke="#D6BA73" stroke-opacity="0.22" stroke-width="1"/>
+  <!-- Conditional MockHardwarePanel preview card (v-if="isMockMode", rendered cleanly as callout beside the 640px Sheet) -->
+  <g id="layer-mock-hardware-callout">
+    <rect x="650" y="128" width="584" height="398" rx="16" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.45" stroke-width="1.5"/>
+    <rect x="670" y="114" width="302" height="24" rx="12" fill="#162033" stroke="#D6BA73" stroke-opacity="0.55"/>
+    <text x="821" y="130" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#DFC88A">Sekcja warunkowa: v-if="isMockMode"</text>
 
-    <!-- SheetHeader -->
-    <text x="1380" y="56" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="30" font-weight="500" fill="#DFC88A">Panel operatora</text>
-    <text x="1380" y="84" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#A9B0BE">Kalibracja stoperem, aparat, foldery HFP i pilot LAN</text>
-    <rect x="1840" y="32" width="40" height="40" rx="20" fill="#1A263D"/>
-    <path d="M1854 46 L1866 58 M1866 46 L1854 58" stroke="#A9B0BE" stroke-width="1.8" stroke-linecap="round"/>
-    <line x1="1380" y1="112" x2="1880" y2="112" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
+    <!-- Header -->
+    <text x="674" y="168" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#DFC88A">Symulator sprzętu (TRYB MOCK)</text>
+    <rect x="1108" y="148" width="104" height="26" rx="13" fill="#1F2B42"/>
+    <text x="1160" y="165" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#F1EFEA">Wydruki: 2</text>
 
-    <!-- Section 1: Calibration (rounded-lg input + rounded-full nudge buttons) -->
-    <g id="section-calibration">
-      <text x="1380" y="156" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="600" fill="#F1EFEA">Opóźnienie odliczania</text>
-      <text x="1880" y="156" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="600" fill="#D6BA73">450 ms</text>
+    <!-- 2x2 select grid -->
+    <text x="674" y="204" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#B6B9C2">Aparat Canon WPD (:5513)</text>
+    <rect x="674" y="212" width="260" height="48" rx="8" fill="#162033" stroke="#D6BA73" stroke-opacity="0.20"/>
+    <text x="688" y="241" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#F1EFEA">Sprawny (OK)</text>
+    <text x="916" y="241" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#8E96A6">▾</text>
 
-      <rect x="1380" y="182" width="500" height="6" rx="3" fill="#1A263D"/>
-      <rect x="1380" y="182" width="160" height="6" rx="3" fill="#D6BA73"/>
-      <circle cx="1540" cy="185" r="10" fill="#F1EFEA" stroke="#D6BA73" stroke-width="2.5"/>
+    <text x="952" y="204" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#B6B9C2">Drukarka DNP DS-RX1</text>
+    <rect x="952" y="212" width="260" height="48" rx="8" fill="#162033" stroke="#D6BA73" stroke-opacity="0.20"/>
+    <text x="966" y="241" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#F1EFEA">Gotowa (DS-RX1 · 655 odbitek)</text>
+    <text x="1196" y="241" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#8E96A6">▾</text>
 
-      <rect x="1380" y="212" width="150" height="44" rx="22" fill="#1A263D" stroke="#D6BA73" stroke-opacity="0.22"/>
-      <text x="1455" y="239" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#F1EFEA">−50 ms</text>
+    <text x="674" y="286" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#B6B9C2">Archiwum RAW / Wydruki</text>
+    <rect x="674" y="294" width="260" height="48" rx="8" fill="#162033" stroke="#D6BA73" stroke-opacity="0.20"/>
+    <text x="688" y="323" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#F1EFEA">Zapis OK</text>
+    <text x="916" y="323" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#8E96A6">▾</text>
 
-      <rect x="1544" y="212" width="172" height="44" rx="8" fill="#0B1220" stroke="#F1EFEA" stroke-opacity="0.16"/>
-      <text x="1630" y="240" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="500" fill="#F1EFEA">450</text>
+    <text x="952" y="286" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#B6B9C2">Pilot LAN (:3000)</text>
+    <rect x="952" y="294" width="260" height="48" rx="8" fill="#162033" stroke="#D6BA73" stroke-opacity="0.20"/>
+    <text x="966" y="323" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" fill="#F1EFEA">Aktywny LAN (:3000)</text>
+    <text x="1196" y="323" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#8E96A6">▾</text>
 
-      <rect x="1730" y="212" width="150" height="44" rx="22" fill="#1A263D" stroke="#D6BA73" stroke-opacity="0.22"/>
-      <text x="1805" y="239" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#F1EFEA">+50 ms</text>
+    <!-- Reset faults button (48px) -->
+    <rect x="674" y="366" width="538" height="48" rx="24" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.24"/>
+    <text x="943" y="395" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="500" fill="#F1EFEA">↺ Resetuj błędy symulatora</text>
 
-      <text x="1380" y="284" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#A9B0BE">Pokaż stoper w telefonie do obiektywu. Zwiększ wartość, jeśli strzał pada po zerze.</text>
+    <!-- Fault injection capabilities note -->
+    <text x="674" y="446" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#8E96A6">Pozwala symulować: Sidecar :5513 nieosiągalny, Canon uśpiony, Brak papieru / folii,</text>
+    <text x="674" y="466" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#8E96A6">Zacięcie papieru, Otwarta pokrywa, Port :3000 zajęty — natychmiast aktualizuje</text>
+    <text x="674" y="486" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#8E96A6">flagi DS-RX1 oraz Centrum Powiadomień bez fizycznego sprzętu (tryb dev / testy).</text>
+
+    <!-- Dashed connector to top of OperatorDrawer -->
+    <line x1="1234" y1="156" x2="1280" y2="108" stroke="#D6BA73" stroke-opacity="0.70" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <circle cx="1280" cy="108" r="4" fill="#D6BA73"/>
+  </g>
+
+  <!-- RIGHT SHEET: OperatorDrawer (640px wide: x=1280..1920, #162033) -->
+  <g id="layer-operator-sheet">
+    <rect x="1280" y="0" width="640" height="1080" fill="#162033"/>
+    <line x1="1280" y1="0" x2="1280" y2="1080" stroke="#D6BA73" stroke-opacity="0.26" stroke-width="1.2"/>
+
+    <!-- Subtle scroll track indicator on far right -->
+    <rect x="1910" y="102" width="5" height="886" rx="2.5" fill="#0B1220"/>
+    <rect x="1910" y="114" width="5" height="320" rx="2.5" fill="#D6BA73" fill-opacity="0.35"/>
+
+    <!-- SheetHeader (y=0..92) -->
+    <g id="sheet-header">
+      <text x="1312" y="48" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="25" font-weight="500" fill="#DFC88A">Panel operatora</text>
+      <!-- Auto-save success badge -->
+      <rect x="1508" y="26" width="110" height="26" rx="13" fill="#102422" stroke="#4CC38A" stroke-opacity="0.45"/>
+      <text x="1563" y="43" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#4CC38A">✓ Zapisano</text>
+      <text x="1312" y="74" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#B6B9C2">Wszystkie zmiany zapisują się automatycznie · tryb ZERO-GUI · skrót Ctrl+Shift+O</text>
+
+      <!-- Close X button: 48x48 (x=1844, y=20, hit-area 64x64 annotated) -->
+      <rect x="1844" y="20" width="48" height="48" rx="24" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.24"/>
+      <path d="M1861 37 L1875 51 M1875 37 L1861 51" stroke="#F1EFEA" stroke-width="2" stroke-linecap="round"/>
+
+      <line x1="1312" y1="92" x2="1892" y2="92" stroke="#D6BA73" stroke-opacity="0.16"/>
     </g>
 
-    <line x1="1380" y1="316" x2="1880" y2="316" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
+    <!-- Section 1: Hardware Status (Canon WPD :5513 + DNP DS-RX1 explicit flags) & Test Buttons (y=104..264) -->
+    <g id="section-hardware-status">
+      <text x="1312" y="122" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">Test światła, ostrości i druku</text>
 
-    <!-- Section 2: Camera -->
-    <g id="section-camera">
-      <text x="1380" y="360" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="600" fill="#F1EFEA">Canon EOS 1300D</text>
-      <rect x="1722" y="340" width="158" height="28" rx="14" fill="#102422"/>
-      <circle cx="1738" cy="354" r="3.5" fill="#4CC38A"/>
-      <text x="1808" y="359" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#4CC38A">Połączono :5513</text>
+      <rect x="1674" y="103" width="102" height="24" rx="12" fill="#102422" stroke="#4CC38A" stroke-opacity="0.40"/>
+      <text x="1725" y="119" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" font-weight="600" fill="#4CC38A">Aparat: OK</text>
 
-      <text x="1380" y="388" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#7D8698">http://localhost:5513 · MF · Wi-Fi OFF</text>
+      <rect x="1784" y="103" width="108" height="24" rx="12" fill="#102422" stroke="#4CC38A" stroke-opacity="0.40"/>
+      <text x="1838" y="119" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" font-weight="600" fill="#4CC38A">DS-RX1: OK</text>
 
-      <rect x="1380" y="410" width="242" height="46" rx="23" fill="#1A263D" stroke="#F1EFEA" stroke-opacity="0.12"/>
-      <text x="1501" y="438" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#F1EFEA">Minimalizuj okna</text>
+      <!-- Hardware flags card -->
+      <rect x="1312" y="134" width="580" height="72" rx="12" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.16"/>
+      <text x="1326" y="156" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#F1EFEA">Canon EOS 1300D · sidecar WPD :5513 (AF przed zdjęciem aktywny)</text>
 
-      <rect x="1638" y="410" width="242" height="46" rx="23" fill="#1A263D" stroke="#D6BA73" stroke-opacity="0.45"/>
-      <text x="1759" y="438" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#DFC88A">Test strzału</text>
+      <!-- Explicit DS-RX1 queue flags row -->
+      <text x="1326" y="186" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11.5" font-weight="600" fill="#DFC88A">Kolejka DS-RX1:</text>
+
+      <rect x="1428" y="170" width="110" height="22" rx="11" fill="#162033" stroke="#D6BA73" stroke-opacity="0.18"/>
+      <text x="1483" y="185" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#B6B9C2">Brak papieru: 0</text>
+
+      <rect x="1546" y="170" width="90" height="22" rx="11" fill="#162033" stroke="#D6BA73" stroke-opacity="0.18"/>
+      <text x="1591" y="185" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#B6B9C2">Zacięcie: 0</text>
+
+      <rect x="1644" y="170" width="104" height="22" rx="11" fill="#162033" stroke="#D6BA73" stroke-opacity="0.18"/>
+      <text x="1696" y="185" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#B6B9C2">Pokrywa: OK</text>
+
+      <rect x="1756" y="170" width="94" height="22" rx="11" fill="#162033" stroke="#D6BA73" stroke-opacity="0.18"/>
+      <text x="1803" y="185" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#F1EFEA">Zadania: 0</text>
+
+      <!-- Test Shot + Test Print buttons (48px height) -->
+      <rect x="1312" y="216" width="282" height="48" rx="24" fill="#D6BA73"/>
+      <text x="1453" y="245" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#0E1729">Próbne zdjęcie</text>
+
+      <rect x="1610" y="216" width="282" height="48" rx="24" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.22"/>
+      <text x="1751" y="245" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#F1EFEA">Wydruk próbny (1 szt.)</text>
     </g>
 
-    <line x1="1380" y1="490" x2="1880" y2="490" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
+    <line x1="1312" y1="278" x2="1892" y2="278" stroke="#D6BA73" stroke-opacity="0.16"/>
 
-    <!-- Section 3: DNP Hot Folder Print (crisp rounded-lg shadcn Inputs) -->
-    <g id="section-printer">
-      <text x="1380" y="534" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="600" fill="#F1EFEA">Foldery DNP Hot Folder Print</text>
+    <!-- Section 2: Countdown Shutter Delay — Default 280 ms (y=290..396) -->
+    <g id="section-delay-calibration">
+      <text x="1312" y="308" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">Opóźnienie migawki (ms)</text>
+      <text x="1892" y="308" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="600" fill="#DFC88A">280 ms</text>
 
-      <text x="1380" y="572" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#A9B0BE">Portret 10×15 (4x6 Default)</text>
-      <text x="1880" y="572" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#4CC38A">Dostępny</text>
-      <rect x="1380" y="584" width="500" height="44" rx="8" fill="#0B1220" stroke="#F1EFEA" stroke-opacity="0.16"/>
-      <text x="1396" y="611" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#F1EFEA">C:\DNP\HotFolderPrint\Prints\4x6 Default</text>
+      <!-- -50 ms | Input 280 | +50 ms (48px height) -->
+      <rect x="1312" y="320" width="112" height="48" rx="24" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.22"/>
+      <text x="1368" y="349" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#F1EFEA">−50 ms</text>
 
-      <text x="1380" y="664" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#A9B0BE">Dwa paski 5×15 (2x6 DriverCut)</text>
-      <text x="1880" y="664" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#4CC38A">Dostępny</text>
-      <rect x="1380" y="676" width="500" height="44" rx="8" fill="#0B1220" stroke="#F1EFEA" stroke-opacity="0.16"/>
-      <text x="1396" y="703" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#F1EFEA">C:\DNP\HotFolderPrint\Prints\2x6 Default (DriverCut)</text>
+      <rect x="1440" y="320" width="324" height="48" rx="8" fill="#0B1220" stroke="#F1EFEA" stroke-opacity="0.18"/>
+      <text x="1602" y="350" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="19" font-weight="600" fill="#DFC88A">280</text>
+
+      <rect x="1780" y="320" width="112" height="48" rx="24" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.22"/>
+      <text x="1836" y="349" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#F1EFEA">+50 ms</text>
+
+      <text x="1312" y="388" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#8E96A6">Domyślnie 280 ms (zmierzony cykl Canon EOS 1300D WPD :5513). Zwiększ, jeśli zdjęcie wypada po zerze.</text>
     </g>
 
-    <line x1="1380" y1="756" x2="1880" y2="756" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
+    <line x1="1312" y1="404" x2="1892" y2="404" stroke="#D6BA73" stroke-opacity="0.16"/>
 
-    <!-- Section 4: Recessed LAN Remote info card -->
-    <g id="section-lan-remote">
-      <rect x="1380" y="784" width="500" height="84" rx="12" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.16"/>
-      <text x="1402" y="814" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#7D8698">Pilot LAN (otwórz w przeglądarce telefonu)</text>
-      <text x="1402" y="844" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="500" fill="#F1EFEA">http://192.168.1.42:3000</text>
-      <rect x="1784" y="810" width="76" height="28" rx="14" fill="#102422"/>
-      <text x="1822" y="829" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#4CC38A">Aktywny</text>
+    <!-- Section 3: Wedding PNG Frames (Wgraj PNG / Mock / Usuń — 48px touch targets, y=416..576) -->
+    <g id="section-wedding-frames">
+      <text x="1312" y="434" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">Ramki weselne PNG</text>
+      <text x="1892" y="434" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#8E96A6">300 DPI · przezroczyste okna</text>
+
+      <!-- Card 1: 15x10 (1844x1240) -->
+      <rect x="1312" y="446" width="282" height="122" rx="12" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.16"/>
+      <text x="1324" y="468" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#F1EFEA">Zdjęcie 15×10 (1844×1240)</text>
+      <rect x="1528" y="454" width="56" height="20" rx="10" fill="#102422"/>
+      <text x="1556" y="468" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10" font-weight="600" fill="#4CC38A">Wgrana</text>
+      <!-- 48px buttons: Wgraj PNG / Mock / Usuń -->
+      <rect x="1322" y="508" width="106" height="48" rx="24" fill="#1F2B42"/>
+      <text x="1375" y="537" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#F1EFEA">Wgraj PNG</text>
+      <rect x="1436" y="508" width="70" height="48" rx="24" fill="#162033" stroke="#D6BA73" stroke-opacity="0.35"/>
+      <text x="1471" y="537" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#DFC88A">Mock</text>
+      <rect x="1514" y="508" width="70" height="48" rx="24" fill="#2A1520" stroke="#E5484D" stroke-opacity="0.50"/>
+      <text x="1549" y="537" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#FF8C90">Usuń</text>
+
+      <!-- Card 2: 2 paski 5x15 (1240x1844) -->
+      <rect x="1610" y="446" width="282" height="122" rx="12" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.16"/>
+      <text x="1622" y="468" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#F1EFEA">2 paski 5×15 (1240×1844)</text>
+      <rect x="1826" y="454" width="56" height="20" rx="10" fill="#102422"/>
+      <text x="1854" y="468" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10" font-weight="600" fill="#4CC38A">Wgrana</text>
+      <!-- 48px buttons: Wgraj PNG / Mock / Usuń -->
+      <rect x="1620" y="508" width="106" height="48" rx="24" fill="#1F2B42"/>
+      <text x="1673" y="537" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#F1EFEA">Wgraj PNG</text>
+      <rect x="1734" y="508" width="70" height="48" rx="24" fill="#162033" stroke="#D6BA73" stroke-opacity="0.35"/>
+      <text x="1769" y="537" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#DFC88A">Mock</text>
+      <rect x="1812" y="508" width="70" height="48" rx="24" fill="#2A1520" stroke="#E5484D" stroke-opacity="0.50"/>
+      <text x="1847" y="537" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#FF8C90">Usuń</text>
     </g>
 
-    <!-- SheetFooter -->
-    <rect x="1340" y="984" width="580" height="96" fill="#0E1729"/>
-    <line x1="1340" y1="984" x2="1920" y2="984" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
-    <rect x="1508" y="1008" width="144" height="48" rx="24" fill="#1A263D"/>
-    <text x="1580" y="1038" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="500" fill="#F1EFEA">Zamknij</text>
-    <rect x="1668" y="1008" width="212" height="48" rx="24" fill="#D6BA73"/>
-    <text x="1774" y="1038" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="600" fill="#0E1729">Zapisz konfigurację</text>
+    <line x1="1312" y1="582" x2="1892" y2="582" stroke="#D6BA73" stroke-opacity="0.16"/>
+
+    <!-- Section 4: Operator Pilot PWA QR (:3000) (y=594..754) -->
+    <g id="section-pilot-qr">
+      <rect x="1312" y="594" width="580" height="156" rx="12" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.16"/>
+      <text x="1330" y="624" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">Pilot na telefon</text>
+      <rect x="1464" y="606" width="118" height="24" rx="12" fill="#102422" stroke="#4CC38A" stroke-opacity="0.40"/>
+      <text x="1523" y="622" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" font-weight="600" fill="#4CC38A">Gotowy w Wi-Fi</text>
+
+      <text x="1330" y="648" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#B6B9C2">Zeskanuj kod QR aparatem telefonu. Dostęp zabezpieczony</text>
+      <text x="1330" y="665" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#B6B9C2">tokenem PWA (wyłącznie dla operatora, port :3000).</text>
+      <text x="1330" y="688" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#8E96A6">http://192.168.1.42:3000</text>
+
+      <rect x="1330" y="696" width="148" height="44" rx="22" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.22"/>
+      <text x="1404" y="723" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="500" fill="#F1EFEA">Nowy kod QR</text>
+
+      <!-- Crisp Vector QR Code (132x132 on #F7F5EF) -->
+      <rect x="1744" y="606" width="132" height="132" rx="10" fill="#F7F5EF" stroke="#D6BA73" stroke-opacity="0.40"/>
+      <!-- QR Finder patterns (top-left, top-right, bottom-left) -->
+      <rect x="1756" y="618" width="30" height="30" fill="#0E1729"/>
+      <rect x="1761" y="623" width="20" height="20" fill="#F7F5EF"/>
+      <rect x="1766" y="628" width="10" height="10" fill="#0E1729"/>
+
+      <rect x="1834" y="618" width="30" height="30" fill="#0E1729"/>
+      <rect x="1839" y="623" width="20" height="20" fill="#F7F5EF"/>
+      <rect x="1844" y="628" width="10" height="10" fill="#0E1729"/>
+
+      <rect x="1756" y="696" width="30" height="30" fill="#0E1729"/>
+      <rect x="1761" y="701" width="20" height="20" fill="#F7F5EF"/>
+      <rect x="1766" y="706" width="10" height="10" fill="#0E1729"/>
+
+      <!-- QR data modules -->
+      <rect x="1796" y="622" width="8" height="8" fill="#0E1729"/>
+      <rect x="1812" y="622" width="12" height="8" fill="#0E1729"/>
+      <rect x="1796" y="638" width="16" height="8" fill="#0E1729"/>
+      <rect x="1818" y="638" width="8" height="14" fill="#0E1729"/>
+      <rect x="1758" y="658" width="12" height="8" fill="#0E1729"/>
+      <rect x="1778" y="658" width="18" height="8" fill="#0E1729"/>
+      <rect x="1804" y="658" width="10" height="16" fill="#0E1729"/>
+      <rect x="1824" y="658" width="16" height="8" fill="#0E1729"/>
+      <rect x="1848" y="658" width="14" height="10" fill="#0E1729"/>
+      <rect x="1764" y="674" width="16" height="12" fill="#0E1729"/>
+      <rect x="1792" y="676" width="8" height="12" fill="#0E1729"/>
+      <rect x="1818" y="674" width="22" height="10" fill="#0E1729"/>
+      <rect x="1848" y="678" width="14" height="14" fill="#0E1729"/>
+      <rect x="1796" y="696" width="14" height="12" fill="#0E1729"/>
+      <rect x="1818" y="696" width="12" height="10" fill="#0E1729"/>
+      <rect x="1836" y="700" width="14" height="12" fill="#0E1729"/>
+      <rect x="1796" y="716" width="24" height="10" fill="#0E1729"/>
+      <rect x="1828" y="716" width="10" height="10" fill="#0E1729"/>
+      <rect x="1848" y="716" width="14" height="10" fill="#0E1729"/>
+    </g>
+
+    <line x1="1312" y1="764" x2="1892" y2="764" stroke="#D6BA73" stroke-opacity="0.16"/>
+
+    <!-- Section 5: Notification & Error Center (WCAG AA #FF8C90 on #2A1520 + ✓ Wykonane, y=776..990) -->
+    <g id="section-notifications">
+      <text x="1312" y="794" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">Powiadomienia i błędy</text>
+      <rect x="1802" y="776" width="90" height="24" rx="12" fill="#2A1520" stroke="#E5484D" stroke-opacity="0.50"/>
+      <text x="1847" y="792" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" font-weight="600" fill="#FF8C90">Aktywne: 1</text>
+
+      <!-- Active Alert Card (#2A1520 bg + #FF8C90 WCAG AA text) -->
+      <rect x="1312" y="808" width="580" height="120" rx="12" fill="#2A1520" stroke="#E5484D" stroke-opacity="0.50"/>
+      <text x="1328" y="828" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11.5" font-weight="600" fill="#FF8C90">● AKTYWNE · Drukarka DNP DS-RX1</text>
+      <text x="1328" y="850" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" font-weight="500" fill="#F1EFEA">Brak papieru / folii — kolejka DS-RX1 wstrzymana.</text>
+      <text x="1328" y="870" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11.5" fill="#DFC88A">Załóż nową rolkę, zamknij pokrywę i kliknij „Spróbuj wydrukować ponownie”.</text>
+
+      <rect x="1328" y="882" width="194" height="36" rx="18" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.25"/>
+      <text x="1425" y="905" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#F1EFEA">✓ Oznacz jako wykonane</text>
+
+      <!-- Archived / Resolved row -->
+      <rect x="1312" y="940" width="580" height="38" rx="8" fill="#0B1220" fill-opacity="0.72" stroke="#D6BA73" stroke-opacity="0.14"/>
+      <text x="1326" y="964" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#4CC38A">✓ Wykonane</text>
+      <text x="1410" y="964" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#B6B9C2">· [Aparat WPD :5513] Ponownie nawiązano połączenie z Canon EOS 1300D.</text>
+    </g>
+
+    <!-- Sticky SheetFooter (y=998..1080) -->
+    <g id="sheet-footer">
+      <rect x="1280" y="998" width="640" height="82" fill="#162033"/>
+      <line x1="1280" y1="998" x2="1920" y2="998" stroke="#D6BA73" stroke-opacity="0.18"/>
+
+      <rect x="1312" y="1015" width="196" height="48" rx="24" fill="#2A1520" stroke="#E5484D" stroke-opacity="0.50"/>
+      <text x="1410" y="1044" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#FF8C90">Wyjdź z aplikacji</text>
+
+      <rect x="1712" y="1015" width="180" height="48" rx="24" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.24"/>
+      <text x="1802" y="1044" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="500" fill="#F1EFEA">Zamknij panel</text>
+    </g>
+  </g>
+
+  <!-- Toggleable Fluid RWD & IR Ergonomics annotations layer -->
+  <g id="layer-fluid-annotations" opacity="0.85">
+    <!-- 640px Sheet width callout -->
+    <rect x="1280" y="0" width="640" height="1080" fill="none" stroke="#4CC38A" stroke-opacity="0.45" stroke-width="1.4" stroke-dasharray="6 5"/>
+    <rect x="976" y="22" width="286" height="28" rx="14" fill="#102422" stroke="#4CC38A" stroke-opacity="0.60"/>
+    <text x="1119" y="40" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#4CC38A">OperatorDrawer · w: min(100vw, 640 px)</text>
+    <line x1="1262" y1="36" x2="1280" y2="36" stroke="#4CC38A" stroke-opacity="0.70" stroke-width="1.2" stroke-dasharray="3 2"/>
+
+    <!-- Close X 48x48 (64x64 hit-area) -->
+    <rect x="1836" y="12" width="64" height="64" rx="32" fill="none" stroke="#D6BA73" stroke-opacity="0.75" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <rect x="1632" y="26" width="194" height="24" rx="12" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.50"/>
+    <text x="1729" y="42" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" font-weight="500" fill="#DFC88A">X: 48×48 (hit-area 64×64)</text>
+
+    <!-- WCAG AA destructive contrast badge -->
+    <rect x="936" y="844" width="326" height="28" rx="14" fill="#2A1520" stroke="#E5484D" stroke-opacity="0.60"/>
+    <text x="1099" y="862" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#FF8C90">WCAG AA: #FF8C90 na #2A1520 (&gt; 6.5:1)</text>
+    <line x1="1262" y1="858" x2="1312" y2="858" stroke="#FF8C90" stroke-opacity="0.75" stroke-width="1.2" stroke-dasharray="4 3"/>
   </g>
 </svg>

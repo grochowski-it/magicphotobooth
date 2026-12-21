@@ -1,0 +1,367 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="2400" height="1350" viewBox="0 0 2400 1350">
+  <!-- 06-fluid-rwd-matrix.svg — Stakeholder Presentation Board (2400x1350): 5 Touch Kiosk Aspect Ratios + "RWD zaczyna się od D" Audit Matrix -->
+
+  <g id="layer-background">
+    <rect x="0" y="0" width="2400" height="1350" fill="#0E1729"/>
+    <rect x="0" y="0" width="2400" height="106" fill="#0B1220"/>
+    <line x1="0" y1="106" x2="2400" y2="106" stroke="#D6BA73" stroke-opacity="0.18" stroke-width="1"/>
+  </g>
+
+  <!-- Presentation Header -->
+  <g id="layer-header">
+    <circle cx="66" cy="53" r="7" fill="#4CC38A"/>
+    <text x="88" y="48" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="30" font-weight="600" fill="#DFC88A">MagicPhotobooth · Matryca Fluid RWD &amp; Ergonomia Dotyku IR</text>
+    <text x="88" y="78" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="400" fill="#B6B9C2">„RWD zaczyna się od D” — jeden spójny interfejs Editorial Atelier dla 5 proporcji ekranów kioskowych bez ucinania kadrów WYSIWYG</text>
+
+    <rect x="1952" y="34" width="388" height="38" rx="19" fill="#162033" stroke="#D6BA73" stroke-opacity="0.35"/>
+    <text x="2146" y="58" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#DFC88A">ADR-0004 · ADR-0005 · WCAG AA · Lora Offline</text>
+  </g>
+
+  <!-- SECTION 1: LANDSCAPE ASPECT RATIOS (16:9, 16:10, 4:3) -->
+  <g id="layer-landscape-row">
+    <text x="60" y="148" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="20" font-weight="600" fill="#D6BA73">1. Orientacja pozioma (aspect-ratio &gt; 11/10) — płynna 2-kolumnowa siatka grid-cols-[minmax(22rem,46%)_minmax(0,1fr)]</text>
+
+    <!-- 1A. 16:9 (1920x1080) -> scaled 640x360 at x=60, y=168 -->
+    <g id="screen-16-9">
+      <rect x="60" y="168" width="640" height="360" rx="14" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.45" stroke-width="1.5"/>
+      <!-- Header -->
+      <rect x="61" y="169" width="638" height="34" rx="13" fill="#0E1729"/>
+      <line x1="61" y1="203" x2="699" y2="203" stroke="#D6BA73" stroke-opacity="0.16"/>
+      <circle cx="76" cy="186" r="3" fill="#4CC38A"/>
+      <text x="86" y="190" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" font-weight="600" fill="#DFC88A">Magiczny Moment</text>
+      <circle cx="682" cy="186" r="8" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.45"/>
+
+      <!-- Left 46% (w=294) -->
+      <text x="80" y="268" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="9" fill="#D6BA73">Pamiątka fotograficzna</text>
+      <text x="80" y="294" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="21" font-weight="500" fill="#DFC88A">Ustaw się</text>
+      <text x="80" y="317" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="21" font-weight="500" fill="#DFC88A">przed obiektywem</text>
+      <rect x="80" y="346" width="124" height="44" rx="8" fill="#162033" stroke="#D6BA73" stroke-width="1.4"/>
+      <text x="90" y="366" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10" font-weight="600" fill="#F1EFEA">Zdjęcie 15×10</text>
+      <text x="90" y="381" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="7.5" fill="#B6B9C2">1 duże poziome</text>
+      <rect x="214" y="346" width="124" height="44" rx="8" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.22"/>
+      <text x="224" y="366" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10" font-weight="600" fill="#F1EFEA">2 paski 5×15</text>
+      <text x="224" y="381" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="7.5" fill="#B6B9C2">3 ujęcia · cięcie</text>
+      <rect x="80" y="406" width="258" height="30" rx="15" fill="#D6BA73"/>
+      <text x="209" y="425" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" font-weight="600" fill="#0E1729">Zrób zdjęcie (15×10 cm)</text>
+
+      <!-- Right 54% (#0B1220, x=354..699) -->
+      <path d="M354 204 L699 204 L699 514 Q699 527 686 527 L354 527 Z" fill="#0B1220"/>
+      <line x1="354" y1="204" x2="354" y2="527" stroke="#D6BA73" stroke-opacity="0.16"/>
+      <rect x="394" y="264" width="268" height="180" rx="5" fill="#F7F5EF"/>
+      <rect x="402" y="272" width="252" height="164" rx="3" fill="#162033"/>
+      <circle cx="528" cy="346" r="16" fill="none" stroke="#D6BA73" stroke-opacity="0.55" stroke-width="1.4"/>
+      <text x="528" y="384" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10" fill="#B6B9C2">15×10 cm (1844×1240)</text>
+      <text x="528" y="492" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="9.5" fill="#8E96A6">Format 15×10 cm · kadr zgodny z obiektywem</text>
+
+      <!-- Caption below screen -->
+      <text x="60" y="556" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="600" fill="#F1EFEA">16:9 · 1920×1080 (Full HD 32")</text>
+      <text x="60" y="578" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#B6B9C2">StartView · split 46% / 54% · trigger w środku headera 102 px</text>
+      <text x="60" y="598" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#4CC38A">vmin = 10.8 px · --kiosk-edge = 27 px · WYSIWYG 1.487</text>
+    </g>
+
+    <!-- 1B. 16:10 (1280x800) -> scaled 576x360 at x=752, y=168 -->
+    <g id="screen-16-10">
+      <rect x="752" y="168" width="576" height="360" rx="14" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.45" stroke-width="1.5"/>
+
+      <!-- Left 62% Review stage (w=357) -->
+      <text x="770" y="194" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10" fill="#B6B9C2">Podgląd · Zdjęcie 2 z 3</text>
+      <rect x="770" y="206" width="322" height="304" rx="10" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.16"/>
+      <!-- WYSIWYG 548x534 slot (1.026 -> 252x246) -->
+      <rect x="805" y="235" width="252" height="246" rx="8" fill="#162033" stroke="#D6BA73" stroke-opacity="0.48" stroke-width="1.4"/>
+      <circle cx="904" cy="340" r="24" fill="#223252"/>
+      <path d="M862 460 C862 406 946 406 946 460" fill="#223252"/>
+      <circle cx="966" cy="348" r="22" fill="#2B3F66"/>
+      <path d="M928 460 C928 412 1004 412 1004 460" fill="#2B3F66"/>
+
+      <!-- Right 38% Decision rail (#162033, x=1109..1328) -->
+      <path d="M1109 169 L1314 169 Q1327 169 1327 182 L1327 514 Q1327 527 1314 527 L1109 527 Z" fill="#162033"/>
+      <line x1="1109" y1="169" x2="1109" y2="527" stroke="#D6BA73" stroke-opacity="0.18"/>
+      <circle cx="1310" cy="186" r="8" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.45"/>
+
+      <text x="1126" y="232" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="9" fill="#D6BA73">Zdjęcie 2 z 3</text>
+      <text x="1126" y="254" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="500" fill="#DFC88A">Podoba się ujęcie?</text>
+      <rect x="1126" y="286" width="184" height="36" rx="18" fill="#D6BA73"/>
+      <text x="1218" y="308" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10.5" font-weight="600" fill="#0E1729">Akceptuj — kolejne</text>
+      <!-- Safe gap highlight -->
+      <rect x="1126" y="322" width="184" height="18" fill="#4CC38A" fill-opacity="0.16"/>
+      <rect x="1126" y="340" width="184" height="32" rx="16" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.22"/>
+      <text x="1218" y="360" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10" fill="#F1EFEA">↺ Powtórz to ujęcie</text>
+
+      <!-- Progress 1 ✓ · 2 · 3 -->
+      <rect x="1126" y="400" width="56" height="34" rx="7" fill="#102422" stroke="#4CC38A" stroke-opacity="0.45"/>
+      <text x="1154" y="422" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#4CC38A">1 ✓</text>
+      <rect x="1190" y="400" width="56" height="34" rx="7" fill="#1F2B42" stroke="#D6BA73"/>
+      <text x="1218" y="422" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#F1EFEA">2</text>
+      <rect x="1254" y="400" width="56" height="34" rx="7" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.22" stroke-dasharray="3 2"/>
+      <text x="1282" y="422" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#8E96A6">3</text>
+
+      <!-- Caption below screen -->
+      <text x="752" y="556" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="600" fill="#F1EFEA">16:10 · 1280×800 (Monitory / Laptopy)</text>
+      <text x="752" y="578" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#B6B9C2">SessionView 2B · split 62% / 38% · zero obcięcia kadru 548×534</text>
+      <text x="752" y="598" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#4CC38A">vmin = 8.0 px · --kiosk-edge = 24 px · WYSIWYG 1.026</text>
+    </g>
+
+    <!-- 1C. 4:3 (1024x768) -> scaled 480x360 at x=1380, y=168 -->
+    <g id="screen-4-3">
+      <rect x="1380" y="168" width="480" height="360" rx="14" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.45" stroke-width="1.5"/>
+
+      <!-- Left 56% Print Sheet stage (w=268) -->
+      <rect x="1420" y="198" width="188" height="280" rx="5" fill="#F7F5EF"/>
+      <rect x="1428" y="206" width="80" height="76" rx="2" fill="#162033"/>
+      <rect x="1428" y="288" width="80" height="76" rx="2" fill="#1F2B42"/>
+      <rect x="1428" y="370" width="80" height="76" rx="2" fill="#162033"/>
+      <rect x="1520" y="206" width="80" height="76" rx="2" fill="#162033"/>
+      <rect x="1520" y="288" width="80" height="76" rx="2" fill="#1F2B42"/>
+      <rect x="1520" y="370" width="80" height="76" rx="2" fill="#162033"/>
+      <line x1="1514" y1="190" x2="1514" y2="486" stroke="#D6BA73" stroke-width="1.5" stroke-dasharray="5 4"/>
+      <text x="1514" y="508" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="9" fill="#8E96A6">1240×1844 (0.673)</text>
+
+      <!-- Right 44% Print Controls (#162033, x=1648..1860) -->
+      <path d="M1648 169 L1846 169 Q1859 169 1859 182 L1859 514 Q1859 527 1846 527 L1648 527 Z" fill="#162033"/>
+      <line x1="1648" y1="169" x2="1648" y2="527" stroke="#D6BA73" stroke-opacity="0.18"/>
+      <circle cx="1842" cy="186" r="8" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.45"/>
+
+      <text x="1664" y="232" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="9" fill="#D6BA73">Gotowe do wydruku</text>
+      <text x="1664" y="256" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="500" fill="#DFC88A">Piękne ujęcia</text>
+      <rect x="1664" y="276" width="178" height="44" rx="10" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.18"/>
+      <text x="1753" y="292" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="8" fill="#8E96A6">Liczba kopii</text>
+      <text x="1753" y="310" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10.5" font-weight="600" fill="#DFC88A">−  1 arkusz · 2 paski  +</text>
+
+      <rect x="1664" y="338" width="178" height="36" rx="18" fill="#D6BA73"/>
+      <text x="1753" y="360" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" font-weight="600" fill="#0E1729">Drukuj teraz</text>
+
+      <rect x="1664" y="392" width="84" height="30" rx="15" fill="#1F2B42"/>
+      <text x="1706" y="410" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="9" fill="#F1EFEA">Powtórz</text>
+      <rect x="1758" y="392" width="84" height="30" rx="15" fill="#1F2B42"/>
+      <text x="1800" y="410" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="9" fill="#F1EFEA">Start</text>
+
+      <!-- Caption below screen -->
+      <text x="1380" y="556" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="600" fill="#F1EFEA">4:3 · 1024×768 (Starsze kioski IR)</text>
+      <text x="1380" y="578" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#B6B9C2">PrintView · split 56% / 44% · pełny arkusz bez scrolla</text>
+      <text x="1380" y="598" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#4CC38A">vmin = 7.68 px · --kiosk-edge = 24 px · WYSIWYG 0.673</text>
+    </g>
+
+    <!-- 1D. Fluid Tokens Quick Reference Card (x=1910..2340, y=168..598) -->
+    <g id="card-fluid-tokens">
+      <rect x="1910" y="168" width="430" height="430" rx="16" fill="#162033" stroke="#D6BA73" stroke-opacity="0.28"/>
+      <text x="1936" y="204" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="600" fill="#DFC88A">Tokeny Fluid RWD (src/style.css)</text>
+      <text x="1936" y="226" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#8E96A6">Skalowanie oparte o vmin (krótszy bok ekranu)</text>
+      <line x1="1936" y1="242" x2="2314" y2="242" stroke="#D6BA73" stroke-opacity="0.16"/>
+
+      <text x="1936" y="272" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="600" fill="#D6BA73">--kiosk-edge</text>
+      <text x="2314" y="272" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#F1EFEA">clamp(1.5rem, 2.5vmin, 2.75rem)</text>
+
+      <text x="1936" y="304" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="600" fill="#D6BA73">--gap-safe</text>
+      <text x="2314" y="304" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#F1EFEA">clamp(1.75rem, 2.8vmin, 2.25rem)</text>
+
+      <text x="1936" y="336" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="600" fill="#D6BA73">--cta-h</text>
+      <text x="2314" y="336" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#F1EFEA">clamp(3.75rem, 7.2vmin, 5rem)</text>
+
+      <text x="1936" y="368" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="600" fill="#D6BA73">--btn-h</text>
+      <text x="2314" y="368" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#F1EFEA">clamp(3.25rem, 6vmin, 4rem)</text>
+
+      <text x="1936" y="400" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="600" fill="#D6BA73">--text-display</text>
+      <text x="2314" y="400" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#F1EFEA">clamp(1.85rem, 4.6vmin, 4rem)</text>
+
+      <text x="1936" y="432" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="600" fill="#D6BA73">--text-cta</text>
+      <text x="2314" y="432" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#F1EFEA">clamp(1.0625rem, 2.05vmin, 1.5rem)</text>
+
+      <text x="1936" y="464" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="600" fill="#D6BA73">--safe-op-r</text>
+      <text x="2314" y="464" text-anchor="end" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#F1EFEA">clamp(5.5rem, 8.5vmin, 7rem)</text>
+
+      <rect x="1936" y="492" width="378" height="84" rx="12" fill="#0B1220" stroke="#4CC38A" stroke-opacity="0.35"/>
+      <text x="1952" y="518" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="600" fill="#4CC38A">@custom-variant portrait-stack</text>
+      <text x="1952" y="540" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#F1EFEA">@media (max-aspect-ratio: 11/10)</text>
+      <text x="1952" y="562" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11.5" fill="#B6B9C2">Przełącza się proporcją ekranu, nie liczbą px!</text>
+    </g>
+  </g>
+
+  <line x1="60" y1="636" x2="2340" y2="636" stroke="#D6BA73" stroke-opacity="0.14" stroke-width="1"/>
+
+  <!-- SECTION 2: PORTRAIT-STACK (9:16, 3:4) + AUDIT LEGEND -->
+  <g id="layer-portrait-and-legend">
+    <text x="60" y="676" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="20" font-weight="600" fill="#D6BA73">2. Orientacja pionowa — @media (max-aspect-ratio: 11/10) · portrait-stack (podgląd góra, akcje dół)</text>
+    <text x="816" y="676" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="20" font-weight="600" fill="#D6BA73">3. Legenda zasad „RWD zaczyna się od D” i twarde metryki audytu</text>
+
+    <!-- 2A. 9:16 (1080x1920) -> scaled 288x512 at x=60, y=700 -->
+    <g id="screen-9-16">
+      <rect x="60" y="700" width="288" height="512" rx="14" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.45" stroke-width="1.5"/>
+      <!-- Header -->
+      <rect x="61" y="701" width="286" height="28" rx="13" fill="#0E1729"/>
+      <line x1="61" y1="729" x2="347" y2="729" stroke="#D6BA73" stroke-opacity="0.16"/>
+      <circle cx="75" cy="715" r="2.8" fill="#4CC38A"/>
+      <text x="84" y="719" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="9.5" font-weight="600" fill="#DFC88A">Magiczny Moment</text>
+
+      <!-- Top 50% Preview Stage (#0B1220, y=729..956) -->
+      <rect x="61" y="729" width="286" height="227" fill="#0B1220"/>
+      <rect x="142" y="746" width="124" height="184" rx="4" fill="#F7F5EF"/>
+      <rect x="148" y="752" width="52" height="50" rx="2" fill="#162033"/>
+      <rect x="148" y="806" width="52" height="50" rx="2" fill="#1F2B42"/>
+      <rect x="148" y="860" width="52" height="50" rx="2" fill="#162033"/>
+      <rect x="208" y="752" width="52" height="50" rx="2" fill="#162033"/>
+      <rect x="208" y="806" width="52" height="50" rx="2" fill="#1F2B42"/>
+      <rect x="208" y="860" width="52" height="50" rx="2" fill="#162033"/>
+      <line x1="204" y1="740" x2="204" y2="936" stroke="#D6BA73" stroke-width="1.2" stroke-dasharray="4 3"/>
+
+      <!-- Bottom 50% Reach Zone (y=956..1212) -->
+      <text x="78" y="990" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="8.5" fill="#D6BA73">Pamiątka fotograficzna</text>
+      <text x="78" y="1014" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="500" fill="#DFC88A">Ustaw się przed</text>
+      <text x="78" y="1034" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="500" fill="#DFC88A">obiektywem</text>
+
+      <rect x="78" y="1056" width="120" height="44" rx="7" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.22"/>
+      <text x="88" y="1076" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="9.5" font-weight="600" fill="#F1EFEA">Zdjęcie 15×10</text>
+      <rect x="208" y="1056" width="120" height="44" rx="7" fill="#162033" stroke="#D6BA73" stroke-width="1.4"/>
+      <text x="218" y="1076" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="9.5" font-weight="600" fill="#F1EFEA">2 paski 5×15 ✓</text>
+
+      <rect x="78" y="1116" width="250" height="32" rx="16" fill="#D6BA73"/>
+      <text x="203" y="1136" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10.5" font-weight="600" fill="#0E1729">Zrób zdjęcia (2× 5×15 cm)</text>
+
+      <!-- Bottom-right operator trigger -->
+      <circle cx="326" cy="1190" r="10" fill="#0B1220" stroke="#D6BA73" stroke-width="1.2"/>
+
+      <!-- Caption -->
+      <text x="60" y="1244" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">9:16 · 1080×1920 (Pionowy kiosk)</text>
+      <text x="60" y="1266" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12.5" fill="#B6B9C2">StartView · podgląd góra, CTA w zasięgu dłoni</text>
+      <text x="60" y="1286" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#4CC38A">Trigger operatora przeniesiony: dół-prawo</text>
+    </g>
+
+    <!-- 2B. 3:4 (768x1024) -> scaled 384x512 at x=384, y=700 -->
+    <g id="screen-3-4">
+      <rect x="384" y="700" width="384" height="512" rx="14" fill="#162033" stroke="#D6BA73" stroke-opacity="0.45" stroke-width="1.5"/>
+      <!-- Top 50% Review Stage (#0B1220, y=701..956) -->
+      <path d="M385 714 Q385 701 398 701 L754 701 Q767 701 767 714 L767 956 L385 956 Z" fill="#0B1220"/>
+      <text x="404" y="726" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10" fill="#B6B9C2">Podgląd · Zdjęcie 1 z 1</text>
+
+      <!-- WYSIWYG 1844x1240 (1.487 -> 300x202) zero crop! -->
+      <rect x="426" y="742" width="300" height="202" rx="8" fill="#162033" stroke="#D6BA73" stroke-opacity="0.50" stroke-width="1.4"/>
+      <circle cx="546" cy="822" r="24" fill="#223252"/>
+      <path d="M506 934 C506 876 586 876 586 934" fill="#223252"/>
+      <circle cx="608" cy="830" r="22" fill="#2B3F66"/>
+      <path d="M572 934 C572 882 644 882 644 934" fill="#2B3F66"/>
+
+      <!-- Bottom 50% Decision Reach Zone (y=956..1212) -->
+      <text x="404" y="990" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="9.5" fill="#D6BA73">Zdjęcie 1 z 1</text>
+      <text x="404" y="1016" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="20" font-weight="500" fill="#DFC88A">Podoba się to ujęcie?</text>
+
+      <rect x="404" y="1040" width="344" height="36" rx="18" fill="#D6BA73"/>
+      <text x="576" y="1062" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11.5" font-weight="600" fill="#0E1729">✓ Akceptuj i podgląd wydruku</text>
+
+      <rect x="404" y="1076" width="344" height="16" fill="#4CC38A" fill-opacity="0.16"/>
+
+      <rect x="404" y="1092" width="344" height="32" rx="16" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.24"/>
+      <text x="576" y="1112" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#F1EFEA">↺ Powtórz to ujęcie</text>
+
+      <!-- Bottom-right operator trigger -->
+      <circle cx="746" cy="1190" r="10" fill="#0B1220" stroke="#D6BA73" stroke-width="1.2"/>
+
+      <!-- Caption -->
+      <text x="384" y="1244" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">3:4 · 768×1024 (Pionowy tablet / kiosk)</text>
+      <text x="384" y="1266" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12.5" fill="#B6B9C2">SessionView 2B · pełny kadr 1844×1240 bez ucinania</text>
+      <text x="384" y="1286" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#4CC38A">Separacja 30 px · trigger dół-prawo (&gt;= 24 px IR)</text>
+    </g>
+
+    <!-- Shared 50% Reach Zone divider across both portrait screens -->
+    <line x1="48" y1="956" x2="780" y2="956" stroke="#4CC38A" stroke-opacity="0.85" stroke-width="1.8" stroke-dasharray="8 5"/>
+    <rect x="206" y="943" width="420" height="26" rx="13" fill="#102422" stroke="#4CC38A" stroke-opacity="0.70"/>
+    <text x="416" y="960" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#4CC38A">50% · Strefa sięgania dłoni (goście 155–195 cm)</text>
+
+    <!-- 3. RIGHT LEGEND CARDS (x=816..2340, y=700..1292) -->
+    <!-- Card A: IR Touch Ergonomics & WCAG AA -->
+    <g id="legend-card-ir">
+      <rect x="816" y="700" width="492" height="592" rx="16" fill="#162033" stroke="#D6BA73" stroke-opacity="0.26"/>
+      <rect x="842" y="726" width="174" height="26" rx="13" fill="#102422" stroke="#4CC38A" stroke-opacity="0.50"/>
+      <text x="929" y="743" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#4CC38A">Twarde metryki IR</text>
+      <text x="842" y="786" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="600" fill="#DFC88A">Ergonomia dotyku IR &amp; WCAG AA</text>
+      <line x1="842" y1="806" x2="1282" y2="806" stroke="#D6BA73" stroke-opacity="0.16"/>
+
+      <text x="842" y="844" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">1. Margines ramki podczerwieni &gt;= 24 px</text>
+      <text x="842" y="868" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">Ramki IR tracą czułość przy krawędzi szkła. Token</text>
+      <text x="842" y="888" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">--kiosk-edge gwarantuje min. 24 px na każdym ekranie.</text>
+
+      <text x="842" y="932" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">2. Niewidzialne hit-area ::after (+16 px)</text>
+      <text x="842" y="956" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">Klasa .touch-target rozszerza pole kliku o inset -8 px</text>
+      <text x="842" y="976" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">oraz dodaje touch-action: manipulation i scale(0.97).</text>
+
+      <text x="842" y="1020" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">3. Bezpieczna separacja CTA &gt;= 28 px</text>
+      <text x="842" y="1044" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">Token --gap-safe (28–36 px) oddziela główne CTA od</text>
+      <text x="842" y="1064" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">akcji „Powtórz” — strefy ::after nigdy się nie nakładają.</text>
+
+      <text x="842" y="1108" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">4. Trigger operatora: hold 3 s · ±24 px</text>
+      <text x="842" y="1132" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">Przycisk 48×48 (hit-area 68×68) z tolerancją drżenia</text>
+      <text x="842" y="1152" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">dłoni ±24 px; w pionie w zasięgu ręki na dole po prawej.</text>
+
+      <rect x="842" y="1186" width="440" height="80" rx="12" fill="#2A1520" stroke="#E5484D" stroke-opacity="0.45"/>
+      <text x="860" y="1214" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#FF8C90">Kontrast WCAG AA (audyt kolorów)</text>
+      <text x="860" y="1238" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12.5" fill="#F1EFEA">Błędy: #FF8C90 na #2A1520 (&gt; 6.5:1) · CTA: #0E1729 na</text>
+      <text x="860" y="1256" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12.5" fill="#F1EFEA">#D6BA73 (~8.7:1) · Nagłówki: #DFC88A na #0E1729 (&gt; 10:1)</text>
+    </g>
+
+    <!-- Card B: WYSIWYG Geometry (container-type: size) -->
+    <g id="legend-card-wysiwyg">
+      <rect x="1332" y="700" width="492" height="592" rx="16" fill="#162033" stroke="#D6BA73" stroke-opacity="0.26"/>
+      <rect x="1358" y="726" width="210" height="26" rx="13" fill="#102422" stroke="#4CC38A" stroke-opacity="0.50"/>
+      <text x="1463" y="743" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#4CC38A">container-type: size</text>
+      <text x="1358" y="786" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="600" fill="#DFC88A">Geometria WYSIWYG (zero crop)</text>
+      <line x1="1358" y1="806" x2="1798" y2="806" stroke="#D6BA73" stroke-opacity="0.16"/>
+
+      <!-- Visual proportion trio -->
+      <rect x="1358" y="830" width="160" height="108" rx="6" fill="#0B1220" stroke="#D6BA73" stroke-width="1.5"/>
+      <text x="1438" y="878" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="600" fill="#DFC88A">1.487</text>
+      <text x="1438" y="900" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#B6B9C2">1844×1240</text>
+      <text x="1438" y="958" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#F1EFEA">wysiwyg-4x6</text>
+
+      <rect x="1542" y="830" width="111" height="108" rx="6" fill="#0B1220" stroke="#D6BA73" stroke-width="1.5"/>
+      <text x="1597" y="878" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="600" fill="#DFC88A">1.026</text>
+      <text x="1597" y="900" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11" fill="#B6B9C2">548×534</text>
+      <text x="1597" y="958" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#F1EFEA">2x6-slot</text>
+
+      <rect x="1690" y="830" width="73" height="108" rx="6" fill="#F7F5EF" stroke="#D6BA73" stroke-width="1.5"/>
+      <line x1="1726" y1="830" x2="1726" y2="938" stroke="#D6BA73" stroke-dasharray="4 3"/>
+      <text x="1726" y="878" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#0E1729">0.673</text>
+      <text x="1726" y="900" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10" fill="#0E1729">1240×1844</text>
+      <text x="1726" y="958" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#F1EFEA">2x6-sheet</text>
+
+      <rect x="1358" y="984" width="440" height="82" rx="12" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.22"/>
+      <text x="1376" y="1012" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="600" fill="#DFC88A">Formuła dopasowania 100% cqi / cqh:</text>
+      <text x="1376" y="1038" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12.5" fill="#F1EFEA">width: min(100cqi, calc(100cqh * W / H));</text>
+      <text x="1376" y="1056" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="11.5" fill="#8E96A6">Gwarantuje pełną widoczność kadru w pionie i w poziomie.</text>
+
+      <text x="1358" y="1102" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="14" font-weight="600" fill="#F1EFEA">Zgodność 1:1 z kompozytorem wydruku:</text>
+      <text x="1358" y="1128" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">• 15×10 cm (1844×1240 @ 300 DPI): pełny kadr bez cięcia.</text>
+      <text x="1358" y="1152" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">• 2× 5×15 cm (1240×1844 @ 300 DPI): 3 sloty 548×534,</text>
+      <text x="1358" y="1174" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">  SAFE_MARGIN = 36 px, stopka 120 px, cięcie x = 620 px.</text>
+      <text x="1358" y="1202" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">• Live View 2A: odbicie lustrzane (scale-x-[-1]).</text>
+      <text x="1358" y="1226" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">• Recenzja 2B i PrintView: podgląd naturalny jak na papierze.</text>
+      <text x="1358" y="1256" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12.5" fill="#4CC38A">Zero przepełnienia, zero ucinania, zero scrolla dla gości.</text>
+    </g>
+
+    <!-- Card C: "RWD zaczyna się od D" Principles & ZERO-GUI Stack -->
+    <g id="legend-card-gajda">
+      <rect x="1848" y="700" width="492" height="592" rx="16" fill="#162033" stroke="#D6BA73" stroke-opacity="0.26"/>
+      <rect x="1874" y="726" width="234" height="26" rx="13" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.45"/>
+      <text x="1991" y="743" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#DFC88A">Wykład Marka Gajdy</text>
+      <text x="1874" y="786" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="600" fill="#DFC88A">„RWD zaczyna się od D” (Design)</text>
+      <line x1="1874" y1="806" x2="2314" y2="806" stroke="#D6BA73" stroke-opacity="0.16"/>
+
+      <text x="1874" y="844" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">• Projektujemy zachowanie, nie 2 obrazki</text>
+      <text x="1874" y="868" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">Układ reaguje płynnie na każdą proporcję od 4:3 do 9:16</text>
+      <text x="1874" y="888" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">dzięki container queries, clamp() i progowi 11/10.</text>
+
+      <text x="1874" y="932" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">• Prawdziwa polska treść w makietach</text>
+      <text x="1874" y="956" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">Zero tekstów zastępczych — przyciski sprawdzone na</text>
+      <text x="1874" y="976" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">etykietach („Akceptuj i podgląd wydruku”, „Spróbuj…”).</text>
+
+      <text x="1874" y="1020" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="600" fill="#F1EFEA">• Strefa sięgania dłoni w pionie</text>
+      <text x="1874" y="1044" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">W orientacji pionowej wszystkie decyzje gości i trigger</text>
+      <text x="1874" y="1064" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13.5" fill="#B6B9C2">operatora schodzą do dolnej połowy ekranu (50–100%).</text>
+
+      <rect x="1874" y="1102" width="440" height="164" rx="12" fill="#0B1220" stroke="#D6BA73" stroke-opacity="0.22"/>
+      <text x="1894" y="1132" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="15" font-weight="600" fill="#DFC88A">Integracja sprzętowa ZERO-GUI (MVP)</text>
+      <text x="1894" y="1160" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#F1EFEA">Aparat: Canon EOS 1300D · sidecar WPD :5513 (280 ms)</text>
+      <text x="1894" y="1186" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#F1EFEA">Drukarka: DNP DS-RX1 · Win32 + TFSM+0x78 gilotyna</text>
+      <text x="1894" y="1212" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" fill="#F1EFEA">Pilot PWA: axum :3000 · QR + token + HEAD /api/ping</text>
+      <text x="1894" y="1244" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" fill="#4CC38A">Komplet 9 czystych makiet Plain SVG w docs/design/wireframes/</text>
+    </g>
+  </g>
+</svg>

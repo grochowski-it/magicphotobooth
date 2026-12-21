@@ -127,12 +127,33 @@ Przepływ stanów sesji w `src/domain/`:
 
 ---
 
-## 3. Pliki makiet (`Plain SVG`)
+## 3. Pliki makiet (`Plain SVG` — komplet 9 plansz)
 
-Wszystkie 5 makiet w [`docs/design/wireframes/`](./wireframes/) jest zsynchronizowanych z rewizją **Editorial Atelier**:
+Wszystkie 9 makiet w [`docs/design/wireframes/`](./wireframes/) jest zsynchronizowanych z aktualnym GUI na gałęzi `feature/polished-GUI` (**Editorial Atelier + Fluid RWD + ergonomia dotyku IR**, `ADR-0004` + `ADR-0005`, font wyłącznie `Lora`, bez przestarzałych zewnętrznych okien). Każda nowa/zaktualizowana makieta kiosku zawiera osobną warstwę `<g id="layer-fluid-annotations">` (łatwą do ukrycia w Inkscape):
 
-1. [`01-start.svg`](./wireframes/01-start.svg) — `1920×1080` (`StartView` 42/58)
-2. [`02-session-liveview.svg`](./wireframes/02-session-liveview.svg) — `1920×1080` (`SessionView` 2A otwarty wizjer + 2B decyzja 64/36)
-3. [`03-summary-print.svg`](./wireframes/03-summary-print.svg) — `1920×1080` (`PrintView` 58/42)
-4. [`04-operator-calibration.svg`](./wireframes/04-operator-calibration.svg) — `1920×1080` (`OperatorDrawer` `shadcn-vue` Sheet)
-5. [`05-mobile-remote.svg`](./wireframes/05-mobile-remote.svg) — `390×844` (Mobilny pilot LAN z mechanicznym spustem migawki)
+1. [`01-start.svg`](./wireframes/01-start.svg) — `1920×1080` (`16:9`, `StartView` 46/54, header `102 px`, WYSIWYG `15×10 cm` `1844×1240`)
+2. [`01-start-portrait.svg`](./wireframes/01-start-portrait.svg) — `1080×1920` (`9:16`, `StartView` `portrait-stack`: góra podgląd `2× 5×15 cm` `1240×1844` z linią gilotyny, dół strefa sięgania dłoni + trigger operatora w prawym dolnym rogu)
+3. [`02-session-liveview.svg`](./wireframes/02-session-liveview.svg) — `1920×1080` (`16:9`, `SessionView` 2A `shrink-0` HUD + WYSIWYG `548×534` + sidecar WPD `:5513` `280 ms` oraz 2B Recenzja `62/38` z separacją `>= 28 px` i paskiem `1 ✓ · 2 · 3`)
+4. [`02-session-portrait.svg`](./wireframes/02-session-portrait.svg) — `1080×1920` (`9:16`, `SessionView` `portrait-stack`: Recenzja 2B WYSIWYG `1844×1240` bez ucinania + inset 2A + bezpieczna przerwa `30 px`)
+5. [`03-summary-print.svg`](./wireframes/03-summary-print.svg) — `1920×1080` (`16:9`, `PrintView` 56/44: arkusz `2× 5×15` z ramką weselną PNG i linią gilotyny `TFSM+0x78`, stepper „Liczba kopii”, podstan recovery błędu druku bez utraty zdjęć)
+6. [`03-summary-print-portrait.svg`](./wireframes/03-summary-print-portrait.svg) — `1080×1920` (`9:16`, `PrintView` `portrait-stack`: pełny arkusz `2× 5×15` góra, stepper i CTA w strefie sięgania dłoni z przerwą `30 px`)
+7. [`04-operator-calibration.svg`](./wireframes/04-operator-calibration.svg) — `1920×1080` (`16:9`, `OperatorDrawer` `640 px` na przyciemnionym `StartView`: Canon WPD `:5513`, jawne flagi `DS-RX1`, domyślne `280 ms`, ramki PNG `Wgraj PNG / Mock / Usuń`, QR Pilota PWA `:3000`, Centrum Powiadomień `#FF8C90` / `#2A1520` z `✓ Wykonane` oraz podgląd warunkowego `MockHardwarePanel`)
+8. [`05-mobile-remote.svg`](./wireframes/05-mobile-remote.svg) — `390×844` (Mobilny pilot LAN / PWA `:3000` z mechanicznym spustem migawki)
+9. [`06-fluid-rwd-matrix.svg`](./wireframes/06-fluid-rwd-matrix.svg) — `2400×1350` (Plansza prezentacyjna Fluid RWD dla interesariusza: wszystkie 5 wspieranych proporcji `16:9`, `16:10`, `4:3`, `9:16`, `3:4` + zasady „RWD zaczyna się od D” i metryki audytu)
+
+---
+
+## 4. Tokeny Fluid RWD i ergonomia dotyku IR (`src/style.css`)
+
+Wzorzec wdrożony na gałęzi `feature/polished-GUI` (zasady „RWD zaczyna się od D” — jeden kod dla ekranów poziomych `16:9`, `16:10`, `4:3` i pionowych `9:16`, `3:4`):
+
+| Token / Klasa | Definicja CSS | Rola ergonomiczna (kiosk IR) |
+| :--- | :--- | :--- |
+| `@custom-variant portrait-stack` | `@media (max-aspect-ratio: 11/10)` | Przełączenie z 2-kolumnowej siatki na pionowy stos (podgląd góra 0–50%, akcje dół 50–100% w strefie sięgania dłoni 155–195 cm) |
+| `--kiosk-edge` | `clamp(1.5rem, 2.5vmin, 2.75rem)` | Bezpieczny margines od krawędzi ramki podczerwieni (`>= 24 px`, `27 px` na 1080p) |
+| `--gap-safe` | `clamp(1.75rem, 2.8vmin, 2.25rem)` | Separacja głównego CTA od akcji powtórzenia / cofnięcia (`>= 28 px`, `30 px` na 1080p) |
+| `--cta-h` / `--btn-h` | `clamp(3.75rem, 7.2vmin, 5rem)` / `clamp(3.25rem, 6vmin, 4rem)` | Wysokość głównych przycisków dotykowych (`60–80 px` / `52–64 px`) |
+| `--safe-op-r` | `clamp(5.5rem, 8.5vmin, 7rem)` | Rezerwa po prawej stronie paska górnego w poziomie pod trigger operatora (`48×48`, hit-area `68×68`, hold `3 s ± 24 px`) |
+| `.touch-target::after` | `inset: -8px` (`+16 px` na obu osiach) | Niewidzialne rozszerzenie pola trafienia IR + `touch-action: manipulation` + `scale(0.97)` |
+| `.wysiwyg-stage` | `container-type: size` | Kontener dopasowania WYSIWYG bez ucinania: `wysiwyg-4x6` (`1.487`), `wysiwyg-2x6-slot` (`1.026`), `wysiwyg-2x6-sheet` (`0.673`) |
+| `--destructive-text` / `--destructive-bg` | `#FF8C90` na `#2A1520` | Kontrast komunikatów błędów i alertów spełniający WCAG AA (`> 6.5:1`) |

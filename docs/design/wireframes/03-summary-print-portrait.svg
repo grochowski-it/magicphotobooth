@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="0 0 1080 1920">
+  <!-- 03-summary-print-portrait.svg — PrintView portrait-stack (1080x1920, 9:16): Top 50% WYSIWYG 2x 5x15 sheet + Bottom 50% Print Reach Zone -->
+
+  <!-- Background: Top 50% Gallery Stage (#0B1220) + Bottom 50% Print Reach Zone (#162033) -->
+  <g id="layer-background">
+    <rect x="0" y="0" width="1080" height="960" fill="#0B1220"/>
+    <rect x="0" y="960" width="1080" height="960" fill="#162033"/>
+    <line x1="0" y1="960" x2="1080" y2="960" stroke="#D6BA73" stroke-opacity="0.18" stroke-width="1"/>
+  </g>
+
+  <!-- Top Half (0..50%, y=0..960): Full-height WYSIWYG 2x 5x15 sheet (zero crop!) + guillotine cut line -->
+  <g id="layer-sheet-preview-portrait">
+    <!-- ViewfinderCorners (inset 27px) -->
+    <path d="M27 59 L27 27 L59 27" fill="none" stroke="#D6BA73" stroke-opacity="0.50" stroke-width="1.5"/>
+    <path d="M1053 59 L1053 27 L1021 27" fill="none" stroke="#D6BA73" stroke-opacity="0.50" stroke-width="1.5"/>
+    <path d="M27 901 L27 933 L59 933" fill="none" stroke="#D6BA73" stroke-opacity="0.50" stroke-width="1.5"/>
+    <path d="M1053 901 L1053 933 L1021 933" fill="none" stroke="#D6BA73" stroke-opacity="0.50" stroke-width="1.5"/>
+
+    <!-- Exact 1240x1844 (0.6725 ratio -> 554 x 824 px, 554/824 = 0.6723, centered x=263, y=68) -->
+    <g id="portrait-composed-sheet-2x6">
+      <rect x="263" y="68" width="554" height="824" rx="8" fill="#F7F5EF"/>
+
+      <!-- Left strip -->
+      <rect x="281" y="88" width="240" height="228" rx="3" fill="#162033"/>
+      <circle cx="378" cy="180" r="22" fill="#223252"/>
+      <path d="M340 306 C340 250 416 250 416 306" fill="#223252"/>
+      <circle cx="434" cy="190" r="20" fill="#2B3F66"/>
+      <path d="M400 306 C400 258 468 258 468 306" fill="#2B3F66"/>
+
+      <rect x="281" y="330" width="240" height="228" rx="3" fill="#1F2B42"/>
+      <circle cx="372" cy="422" r="22" fill="#2B3F66"/>
+      <path d="M334 548 C334 492 410 492 410 548" fill="#2B3F66"/>
+      <circle cx="436" cy="430" r="20" fill="#324975"/>
+      <path d="M402 548 C402 498 470 498 470 548" fill="#324975"/>
+
+      <rect x="281" y="572" width="240" height="228" rx="3" fill="#162033"/>
+      <circle cx="401" cy="666" r="24" fill="#253655"/>
+      <path d="M356 790 C356 730 446 730 446 790" fill="#253655"/>
+
+      <!-- Wedding frame left -->
+      <rect x="274" y="80" width="254" height="800" rx="4" fill="none" stroke="#C5A358" stroke-opacity="0.72" stroke-width="1.2"/>
+      <path d="M278 96 C288 87 300 84 314 86 M292 88 C290 81 297 79 301 83" fill="none" stroke="#BFA054" stroke-width="1.2" stroke-linecap="round"/>
+      <text x="401" y="852" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="600" fill="#0E1729">Magiczny Moment</text>
+      <text x="401" y="870" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10" font-weight="500" fill="#7A6533">Wesele · pamiątka fotograficzna</text>
+
+      <!-- Right strip (identical duplicate) -->
+      <rect x="559" y="88" width="240" height="228" rx="3" fill="#162033"/>
+      <circle cx="656" cy="180" r="22" fill="#223252"/>
+      <path d="M618 306 C618 250 694 250 694 306" fill="#223252"/>
+      <circle cx="712" cy="190" r="20" fill="#2B3F66"/>
+      <path d="M678 306 C678 258 746 258 746 306" fill="#2B3F66"/>
+
+      <rect x="559" y="330" width="240" height="228" rx="3" fill="#1F2B42"/>
+      <circle cx="650" cy="422" r="22" fill="#2B3F66"/>
+      <path d="M612 548 C612 492 688 492 688 548" fill="#2B3F66"/>
+      <circle cx="714" cy="430" r="20" fill="#324975"/>
+      <path d="M680 548 C680 498 748 498 748 548" fill="#324975"/>
+
+      <rect x="559" y="572" width="240" height="228" rx="3" fill="#162033"/>
+      <circle cx="679" cy="666" r="24" fill="#253655"/>
+      <path d="M634 790 C634 730 724 730 724 790" fill="#253655"/>
+
+      <!-- Wedding frame right -->
+      <rect x="552" y="80" width="254" height="800" rx="4" fill="none" stroke="#C5A358" stroke-opacity="0.72" stroke-width="1.2"/>
+      <path d="M802 96 C792 87 780 84 766 86 M788 88 C790 81 783 79 779 83" fill="none" stroke="#BFA054" stroke-width="1.2" stroke-linecap="round"/>
+      <text x="679" y="852" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="17" font-weight="600" fill="#0E1729">Magiczny Moment</text>
+      <text x="679" y="870" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="10" font-weight="500" fill="#7A6533">Wesele · pamiątka fotograficzna</text>
+
+      <!-- Dashed vertical guillotine cut line (x=540) -->
+      <line x1="540" y1="54" x2="540" y2="906" stroke="#D6BA73" stroke-opacity="0.82" stroke-width="2.2" stroke-dasharray="8 6"/>
+    </g>
+  </g>
+
+  <!-- Bottom Half (50..100%, y=960..1920): Hand-Reach Print Panel -->
+  <g id="layer-print-controls-portrait">
+    <text x="44" y="1050" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="18" font-weight="500" fill="#D6BA73">Gotowe do wydruku</text>
+    <text x="44" y="1114" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="52" font-weight="500" fill="#DFC88A">Piękne ujęcia</text>
+    <text x="44" y="1164" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="21" font-weight="400" fill="#B6B9C2">Dwa identyczne paski 5×15 cm z automatycznym rozcięciem gilotyną.</text>
+
+    <!-- Copies Stepper Card (w=992, h=132, y=1210..1342) -->
+    <g id="portrait-copies-stepper">
+      <rect x="44" y="1210" width="992" height="132" rx="18" fill="#0E1729" fill-opacity="0.72" stroke="#D6BA73" stroke-opacity="0.18"/>
+      <text x="540" y="1244" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="16" font-weight="500" fill="#8E96A6">Liczba kopii</text>
+
+      <rect x="74" y="1260" width="64" height="64" rx="32" fill="#1F2B42" fill-opacity="0.55" stroke="#D6BA73" stroke-opacity="0.15"/>
+      <line x1="94" y1="1292" x2="118" y2="1292" stroke="#B6B9C2" stroke-opacity="0.55" stroke-width="2.4" stroke-linecap="round"/>
+
+      <text x="540" y="1301" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="26" font-weight="600" fill="#DFC88A">1 arkusz · 2 paski 5×15 cm</text>
+
+      <rect x="942" y="1260" width="64" height="64" rx="32" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.28"/>
+      <line x1="962" y1="1292" x2="986" y2="1292" stroke="#F1EFEA" stroke-width="2.4" stroke-linecap="round"/>
+      <line x1="974" y1="1280" x2="974" y2="1304" stroke="#F1EFEA" stroke-width="2.4" stroke-linecap="round"/>
+    </g>
+
+    <!-- Primary Gold CTA: Drukuj teraz (w=992, h=86, rx=43, y=1394..1480) -->
+    <g id="portrait-cta-print">
+      <rect x="44" y="1394" width="992" height="86" rx="43" fill="#D6BA73"/>
+      <rect x="406" y="1429" width="26" height="16" rx="2" fill="none" stroke="#0E1729" stroke-width="2"/>
+      <path d="M411 1429 L411 1422 L427 1422 L427 1429 M411 1441 L427 1441 L427 1450 L411 1450 Z" fill="none" stroke="#0E1729" stroke-width="1.8"/>
+      <text x="556" y="1446" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="27" font-weight="600" fill="#0E1729">Drukuj teraz</text>
+    </g>
+
+    <!-- Exact 30px safe gap (gap-safe: y=1480..1510) -->
+
+    <!-- Bottom secondary actions side-by-side (w=484 each, gap=24, h=72, y=1510..1582) -->
+    <g id="portrait-secondary-actions">
+      <rect x="44" y="1510" width="484" height="72" rx="36" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.22"/>
+      <text x="286" y="1554" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="500" fill="#F1EFEA">↺ Powtórz sesję</text>
+
+      <rect x="552" y="1510" width="484" height="72" rx="36" fill="#1F2B42" stroke="#D6BA73" stroke-opacity="0.22"/>
+      <text x="794" y="1554" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="22" font-weight="500" fill="#F1EFEA">Ekran startowy</text>
+    </g>
+
+    <!-- Discreet operator trigger in bottom-right corner (48x48, >= 24px from IR bezel) -->
+    <g id="portrait-operator-trigger">
+      <rect x="1005" y="1845" width="48" height="48" rx="24" fill="#0B1220" fill-opacity="0.86" stroke="#D6BA73" stroke-opacity="0.30" stroke-width="1.2"/>
+      <line x1="1019" y1="1861" x2="1039" y2="1861" stroke="#B6B9C2" stroke-width="1.6" stroke-linecap="round"/>
+      <line x1="1019" y1="1869" x2="1039" y2="1869" stroke="#B6B9C2" stroke-width="1.6" stroke-linecap="round"/>
+      <line x1="1019" y1="1877" x2="1039" y2="1877" stroke="#B6B9C2" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="1025" cy="1861" r="2.4" fill="#0B1220" stroke="#D6BA73" stroke-width="1.5"/>
+      <circle cx="1033" cy="1869" r="2.4" fill="#0B1220" stroke="#D6BA73" stroke-width="1.5"/>
+      <circle cx="1024" cy="1877" r="2.4" fill="#0B1220" stroke="#D6BA73" stroke-width="1.5"/>
+    </g>
+  </g>
+
+  <!-- Toggleable Fluid RWD & IR Ergonomics annotations layer -->
+  <g id="layer-fluid-annotations" opacity="0.85">
+    <!-- IR bezel safe margin (>= 24px, here 27px) -->
+    <rect x="27" y="27" width="1026" height="1866" fill="none" stroke="#4CC38A" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="6 5"/>
+
+    <!-- WYSIWYG badge -->
+    <rect x="300" y="18" width="480" height="24" rx="12" fill="#102422" stroke="#4CC38A" stroke-opacity="0.55"/>
+    <text x="540" y="34" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#4CC38A">WYSIWYG 1240×1844 (0.673) · pełna wysokość bez ucinania</text>
+
+    <!-- 50% Reach Zone divider -->
+    <line x1="27" y1="960" x2="1053" y2="960" stroke="#4CC38A" stroke-opacity="0.80" stroke-width="1.8" stroke-dasharray="10 6"/>
+    <rect x="275" y="946" width="530" height="28" rx="14" fill="#102422" stroke="#4CC38A" stroke-opacity="0.70" stroke-width="1.2"/>
+    <text x="540" y="964" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="13" font-weight="600" fill="#4CC38A">Linia 50% · Strefa sięgania dłoni (goście 155–195 cm) · portrait-stack</text>
+
+    <!-- .touch-target::after (+16px) + exact 30px safe gap -->
+    <rect x="36" y="1386" width="1008" height="102" rx="51" fill="none" stroke="#D6BA73" stroke-opacity="0.60" stroke-width="1.2" stroke-dasharray="5 4"/>
+    <rect x="44" y="1480" width="992" height="30" fill="#4CC38A" fill-opacity="0.16" stroke="#4CC38A" stroke-opacity="0.70" stroke-width="1" stroke-dasharray="4 3"/>
+    <text x="540" y="1499" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="600" fill="#4CC38A">Bezpieczna przerwa --gap-safe: 30 px (&gt;= 28 px) · hit-area ::after (+16 px)</text>
+
+    <!-- Bottom-right trigger 68x68 hit-area -->
+    <rect x="995" y="1835" width="68" height="68" rx="34" fill="none" stroke="#D6BA73" stroke-opacity="0.72" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <rect x="556" y="1854" width="424" height="30" rx="15" fill="#0E1729" stroke="#D6BA73" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="768" y="1873" text-anchor="middle" font-family="Lora, 'Lora Fallback: Arial', sans-serif" font-size="12" font-weight="500" fill="#DFC88A">Trigger 48×48 (hit-area 68×68) · 27 px od krawędzi IR · hold 3 s</text>
+    <line x1="980" y1="1869" x2="995" y2="1869" stroke="#D6BA73" stroke-opacity="0.72" stroke-width="1" stroke-dasharray="3 2"/>
+  </g>
+</svg>
