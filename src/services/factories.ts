@@ -1,7 +1,11 @@
+import { isTauri } from '@tauri-apps/api/core'
 import { err, type Result } from '@/domain/result'
 import type { BackendError } from '@/services/ipc'
 import type { HardwarePorts } from '@/services/ports'
-import { createTauriHardwarePorts } from '@/services/adapters/tauriAdapters'
+import {
+  createTauriHardwarePorts,
+  createTauriOrchestratorPort,
+} from '@/services/adapters/tauriAdapters'
 import { createMockHardwarePorts } from '@/services/adapters/mockAdapters'
 import {
   getMockFaultState,
@@ -11,6 +15,10 @@ import {
 
 export function isMockHardwareEnabled(): boolean {
   return import.meta.env.VITE_MOCK_HARDWARE === 'true'
+}
+
+export function isTauriRuntime(): boolean {
+  return isTauri()
 }
 
 /**
@@ -44,6 +52,9 @@ export const createHardwarePorts =
       ? createMockHardwarePorts({
           getFault: getMockFaultState,
           withFault: withMockFault,
+          onExitDesktop: isTauriRuntime()
+            ? () => createTauriOrchestratorPort().exitToDesktop()
+            : undefined,
         })
       : createTauriHardwarePorts()
 
