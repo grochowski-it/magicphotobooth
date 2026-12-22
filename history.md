@@ -3,13 +3,19 @@
 > Plik utrzymywany po każdym kamieniu milowym (4–6 linijek po polsku) dla szybkiego wznowienia pracy przez Antigravity lub lokalny model LLM offline (Ollama / LM Studio) po przeczytaniu `GEMINI.md`.
 
 ## Aktualny punkt stopu
-- **Ukończono SOLID + mocki `.env` + Fluid RWD GUI + komplet 9 makiet Plain SVG (`2026-12-22 00:12`, gałąź `feature/polished-GUI`, wypchnięte na `origin`, `main` nietknięty na `210578f`):** Zespół subagentów wdrożył warstwę 5 portów SOLID + fabryki curried + mocki webcama/drukarki/błędów pod `.env` (z twardą strażą prod-build w `vite.config.ts` i 0 zmian w `src-tauri/`/`src/domain/`), pełny Fluid RWD (7/7 viewportów PASS w Playwright, rozszerzone hit-areas `.touch-target::after`, 3 s hold IR `±24 px`, recovery druku) oraz pełny pakiet 9 makiet `Plain SVG` (`01`–`04` poziom + `01`–`03` pion `9:16` + plansza zbiorcza 5 proporcji `06-fluid-rwd-matrix.svg`) z aktualizacją `docs/design/UI_SPEC.md`.
-- **Weryfikacja:** Walidacja XML `[xml]` 9/9 SVG (0 błędów), 0 obcych fontów, Playwright E2E **7/7 viewportów PASS**, `vue-tsc` (0), `pnpm test` (`22/22`), `vite build` (`VITE_MOCK_HARDWARE=false` -> 0 ostrzeżeń; `true` -> BLOCKED), `PR Reviewer` `APPROVE`.
-- **Następny konkretny krok:** Przegląd Mateusza i interesariusza na `feature/polished-GUI` (`pnpm dev` + makiety w `docs/design/wireframes/`), decyzja o scaleniu wybranych commitów (SOLID + Fluid GUI + SVG, bez `.env`) na `main` i finalny `pnpm tauri build`.
+- **Naprawiono zamykanie aplikacji Tauri w trybie mock (`2026-12-23 00:08`, gałąź `feature/polished-GUI`):** `mockAdapters.ts:exitToDesktop()` przejmował przycisk `Wyjdź z aplikacji` w `OperatorDrawer` bez wywołania natywnego IPC Tauri (`orchestrator_exit_to_desktop`), przez co w trybie `pnpm tauri dev` z `VITE_MOCK_HARDWARE=true` okno kiosku (`fullscreen: true`, `decorations: false`) się nie zamykało. Wstrzyknięto `onExitDesktop` w fabryce `createHardwarePorts` (`factories.ts`), delegujące do prawdziwego `createTauriOrchestratorPort().exitToDesktop()` gdy `isTauriRuntime()` jest `true` (po zwolnieniu webcama), a w czystej przeglądarce (`pnpm dev`) wyświetlające jasny komunikat `Ctrl+W` i raportujące ewentualny błąd w `settings.ts`.
+- **Weryfikacja:** `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm test` (`23/23` PASS — nowy test regresyjny `exitToDesktop` w `factories.test.ts`), `vite build --mode production` (`VITE_MOCK_HARDWARE=false`, 0 ostrzeżeń).
+- **Następny konkretny krok:** Potwierdzenie przez Mateusza zamknięcia aplikacji z `OperatorDrawer` (`Wyjdź z aplikacji` → `Potwierdź wyjście z apki`) w `pnpm tauri dev`; po jego zgodzie `git push` poprawki na `origin/feature/polished-GUI`.
 
 ---
 
 ## Mikro-raporty
+
+### Wpis #29 — 2026-12-23 00:08 — Naprawa zamykania okna Tauri (`Wyjdź z aplikacji`) w trybie `VITE_MOCK_HARDWARE=true`
+- **Co zrobiono:** Zidentyfikowano przyczynę niezamykania się aplikacji w `pnpm tauri dev` z włączonymi mockami (`mockAdapters.ts:exitToDesktop` tylko logował wpis bez wywołania `orchestrator_exit_to_desktop`). Rozszerzono `MockHardwareOptions` o opcjonalny callback `onExitDesktop`, wpięty w `factories.ts` na podstawie `isTauri()` (`@tauri-apps/api/core`) do prawdziwego `createTauriOrchestratorPort().exitToDesktop()`, dodano obsługę błędu i komunikat dla trybu przeglądarki w `settings.ts` oraz test regresyjny w `factories.test.ts`.
+- **Zmienione pliki:** `src/services/adapters/mockAdapters.ts`, `src/services/factories.ts`, `src/stores/settings.ts`, `src/services/factories.test.ts`, `history.md`.
+- **Weryfikacja:** `pnpm exec vue-tsc --noEmit` (0 błędów), `pnpm test` (`23/23` PASS), `vite build --mode production` (`VITE_MOCK_HARDWARE=false` OK).
+- **Następny krok:** Test zamknięcia w `pnpm tauri dev` przez Mateusza, potem za jego zgodą `git push`.
 
 ### Wpis #28 — 2026-12-22 00:12 — Komplet makiet Plain SVG (poziom, pion `9:16` i plansza 5 proporcji Fluid RWD) + push gałęzi
 - **Co zrobiono:** Zaktualizowano 4 makiety poziome (`01-start.svg`, `02-session-liveview.svg`, `03-summary-print.svg`, `04-operator-calibration.svg`) do stanu `ADR-0004`/`0005` i Fluid RWD, utworzono 3 nowe makiety pionowe `9:16` (`01-start-portrait.svg`, `02-session-portrait.svg`, `03-summary-print-portrait.svg`) oraz planszę porównawczą 5 proporcji dla interesariusza (`06-fluid-rwd-matrix.svg`), a także zsynchronizowano indeks i tabelę tokenów w `docs/design/UI_SPEC.md`.

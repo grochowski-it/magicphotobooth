@@ -17,6 +17,7 @@ import {
   triggerCameraCapture,
   type CameraStatus,
 } from '@/services/camera'
+import { isTauriRuntime } from '@/services/factories'
 import {
   clearDiagnosticAlert,
   exitToDesktop,
@@ -450,7 +451,15 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   async function quitToWindowsDesktop(): Promise<void> {
-    await exitToDesktop()
+    lastSettingsError.value = null
+    const res = await exitToDesktop()
+    if (!res.ok) {
+      lastSettingsError.value = res.error.message
+      return
+    }
+    if (!isTauriRuntime()) {
+      flashAutoSaved('Zwolniono kamerę · w przeglądarce zamknij kartę (Ctrl+W)')
+    }
   }
 
   /**

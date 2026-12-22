@@ -55,6 +55,7 @@ export interface MockHardwareOptions {
   readonly withFault?: WithMockFaultFn
   readonly printDelayMs?: number
   readonly enableWebcam?: boolean
+  readonly onExitDesktop?: () => Promise<Result<void, BackendError>>
 }
 
 const defaultWithMockFault: WithMockFaultFn =
@@ -1093,6 +1094,9 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
     async exitToDesktop(): Promise<Result<void, BackendError>> {
       stream.releaseWebcam()
       diagnostics.push('info', 'orchestrator', 'Wywołano wyjście do pulpitu Windows (TRYB MOCK)')
+      if (options.onExitDesktop) {
+        return options.onExitDesktop()
+      }
       return ok(undefined)
     },
 

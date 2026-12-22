@@ -324,4 +324,24 @@ describe('Mock Orchestrator & Diagnostic Buffer', () => {
     const camStatus = await ports.camera.checkStatus()
     expect(camStatus.ok && camStatus.value.connected).toBe(true)
   })
+
+  it('delegates exitToDesktop to injected onExitDesktop callback (real Tauri exit in mock mode)', async () => {
+    let called = 0
+    const ports = createMockHardwarePorts({
+      printDelayMs: 0,
+      enableWebcam: false,
+      onExitDesktop: async () => {
+        called += 1
+        return ok(undefined)
+      },
+    })
+
+    const res = await ports.orchestrator.exitToDesktop()
+    expect(res).toEqual({ ok: true, value: undefined })
+    expect(called).toBe(1)
+
+    const fallbackPorts = createMockHardwarePorts({ printDelayMs: 0, enableWebcam: false })
+    const fallbackRes = await fallbackPorts.orchestrator.exitToDesktop()
+    expect(fallbackRes).toEqual({ ok: true, value: undefined })
+  })
 })
