@@ -822,10 +822,12 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             }
 
             // Release any in-flight Live View contrast AF before shutter without stopping/restarting Live View,
-            // ensuring strictly ONE mechanical shutter click (~280 ms in Live View, ~60 ms with LV off).
+            // letting the Canon EOS 1300D AF motor/event queue settle (~120 ms) so 0x9128(3,1) does not hit DeviceBusy/HTTP 503.
             if (_afInProgress)
             {
                 await _camera.CancelAutoFocusAsync(ct);
+                await _camera.DrainEventsAsync(ct);
+                await Task.Delay(120, ct);
                 _afInProgress = false;
                 _afSawBusy = false;
             }
@@ -844,11 +846,11 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 // and in ~60 ms with Live View off.
                 _ = useAutofocus;
                 var capErr = await FireSingleShotLockedAsync(ct);
-                if (capErr is EdsError.DeviceBusy)
+                if (capErr is not EdsError.OK)
                 {
                     await _camera.CancelAutoFocusAsync(ct);
                     await _camera.DrainEventsAsync(ct);
-                    await Task.Delay(200, ct);
+                    await Task.Delay(180, ct);
                     capErr = await FireSingleShotLockedAsync(ct);
                 }
 

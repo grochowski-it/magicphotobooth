@@ -243,6 +243,13 @@ function handleFrameFileChange(layout: PrintLayout, event: Event): void {
   if (input) input.value = ''
 }
 
+function formatNotificationTimestamp(timestampMs: number): string {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return ''
+  const d = new Date(timestampMs)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
 async function handleResolveNotification(id: string): Promise<void> {
   await resolveDiagnostic(id)
 }
@@ -764,8 +771,11 @@ async function handleExitToDesktop(): Promise<void> {
               :key="item.id"
               class="flex flex-col gap-2.5 rounded-xl border border-destructive/45 bg-destructive-bg p-3.5"
             >
-              <div class="flex items-center justify-between text-xs font-semibold text-[var(--destructive-text)]">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[var(--destructive-text)]">
                 <span>● AKTYWNE · {{ item.source }}</span>
+                <span class="font-normal text-text-meta tabular-nums">
+                  {{ formatNotificationTimestamp(item.timestampMs) }}
+                </span>
               </div>
               <p class="text-sm text-foreground">{{ item.message }}</p>
               <p v-if="item.instruction" class="text-xs leading-relaxed text-display-gold">
@@ -793,8 +803,16 @@ async function handleExitToDesktop(): Promise<void> {
               :key="item.id"
               class="rounded-lg border border-border/60 bg-surface-deep/60 px-3 py-2 text-xs text-muted-foreground"
             >
-              <span class="font-medium text-status-ok">✓ Wykonane</span>
-              · <span>[{{ item.source }}]</span> {{ item.message }}
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <span class="font-medium text-status-ok">✓ Wykonane</span>
+                  · <span>[{{ item.source }}]</span>
+                </span>
+                <span class="text-[11px] text-text-meta tabular-nums">
+                  {{ formatNotificationTimestamp(item.timestampMs) }}
+                </span>
+              </div>
+              <p class="mt-0.5">{{ item.message }}</p>
             </div>
           </div>
         </section>

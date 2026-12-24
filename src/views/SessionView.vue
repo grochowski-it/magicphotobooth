@@ -190,7 +190,7 @@ const activeWysiwygFrameClass = computed(() => {
       </div>
 
       <div
-        class="wysiwyg-stage relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden rounded-2xl border border-border bg-background/40 p-[clamp(0.5rem,1.5vmin,1.25rem)]"
+        class="wysiwyg-stage relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden p-[clamp(0.25rem,1vmin,0.75rem)]"
       >
         <div
           :class="
@@ -251,7 +251,7 @@ const activeWysiwygFrameClass = computed(() => {
         </Button>
       </div>
 
-      <div class="flex flex-col gap-2">
+      <div v-if="state.totalShots > 1" class="flex flex-col gap-2">
         <span class="text-[length:var(--text-meta)] font-medium tracking-[0.02em] text-text-meta">
           Postęp serii
         </span>

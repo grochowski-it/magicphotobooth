@@ -12,7 +12,6 @@ import {
   fetchCameraCapturedImage,
   getLastCapturedFilename,
   minimizeCameraWindows,
-  stopCameraLiveView,
   triggerCameraAutofocus,
   triggerCameraCapture,
   type CameraStatus,
@@ -477,8 +476,8 @@ export const useSettingsStore = defineStore('settings', () => {
       const rawPrev = prevRes.ok ? prevRes.value.trim() : ''
       const prevName = rawPrev === '-' || rawPrev === '?' ? '' : rawPrev
 
-      await stopCameraLiveView()
-      await delay(350)
+      // Fire immediately over headless WPD sidecar (`0x9128(3,1) + 0x9129(3)`) without legacy
+      // digiCamControl LiveView stop/350 ms delay so calibration stopwatch measures real shutter latency (~280 ms).
       const capRes = await triggerCameraCapture(useAutofocus.value)
       if (!capRes.ok) {
         lastSettingsError.value = capRes.error.message

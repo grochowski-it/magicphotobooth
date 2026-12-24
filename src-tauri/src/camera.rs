@@ -206,10 +206,16 @@ impl CameraClient {
             })?;
 
         if !response.status().is_success() {
-            return Err(CommandError::CameraRequestFailed(format!(
-                "endpoint {path_and_query} returned HTTP {}",
-                response.status().as_u16()
-            )));
+            let status_code = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            let detail = body.trim();
+            let msg = if detail.is_empty() {
+                format!("endpoint {path_and_query} returned HTTP {status_code}")
+            } else {
+                let short: String = detail.chars().take(240).collect();
+                format!("endpoint {path_and_query} returned HTTP {status_code}: {short}")
+            };
+            return Err(CommandError::CameraRequestFailed(msg));
         }
 
         Ok(response)

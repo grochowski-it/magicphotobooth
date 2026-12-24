@@ -110,7 +110,7 @@ impl RemoteState {
             shot_index: 0,
             total_shots: 3,
             copies: 1,
-            countdown_delay_ms: 450,
+            countdown_delay_ms: 280,
             camera_connected: false,
             printer_ready: false,
             printer_detail: "Sprawdzanie drukarki…".to_owned(),
@@ -1269,10 +1269,20 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
       window.navigator.standalone === true;
     if (isStandalone) {
       pwaBar.style.display = "none";
+    } else if (!window.isSecureContext) {
+      const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent);
+      pwaHint.textContent = isIos
+        ? "Połączenie LAN HTTP — Safari iOS: Udostępnij (↑) → „Do ekranu początkowego”."
+        : "Połączenie LAN HTTP (bez HTTPS) — Brave/Chrome blokuje automatyczne okno PWA. Użyj menu (⋮) → „Dodaj do ekranu głównego” lub trybu pełnego ekranu.";
+      if (document.documentElement.requestFullscreen) {
+        installPwaBtn.textContent = "Pełny ekran ⛶";
+      }
     }
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
       deferredInstallPrompt = e;
+      installPwaBtn.textContent = "Zainstaluj PWA";
+      pwaHint.textContent = "Możesz zainstalować pilota jako natywną aplikację pełnoekranową.";
     });
     installPwaBtn.addEventListener("click", async () => {
       if (deferredInstallPrompt) {
@@ -1282,10 +1292,14 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
         deferredInstallPrompt = null;
         return;
       }
+      if (!window.isSecureContext && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
+        return;
+      }
       const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent);
       pwaHint.textContent = isIos
         ? "Safari iOS: przycisk Udostępnij (↑) → „Do ekranu początkowego”"
-        : "Android Chrome: menu (⋮) → „Dodaj do ekranu głównego”";
+        : "Android Chrome/Brave: menu (⋮) → „Dodaj do ekranu głównego”";
     });
 
     // Platform biometric enrollment (WebAuthn Face ID / Touch ID / Android Fingerprint on Secure Context)
@@ -1605,6 +1619,13 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
       } catch (_e) {}
     }
 
+    function formatTimestamp(ms) {
+      if (!Number.isFinite(ms) || ms <= 0) return "";
+      const d = new Date(ms);
+      const p = (n) => String(n).padStart(2, "0");
+      return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+    }
+
     function renderNotifList(container, items, isArchive) {
       container.innerHTML = "";
       if (!items.length) {
@@ -1619,7 +1640,8 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
         card.className = "notif-card" + (item.resolved ? " resolved" : "");
         const head = document.createElement("div");
         head.className = "notif-head";
-        head.textContent = (item.resolved ? "✓ WYKONANE · " : "● AKTYWNE · ") + item.source;
+        const ts = formatTimestamp(item.timestampMs);
+        head.textContent = (item.resolved ? "✓ WYKONANE · " : "● AKTYWNE · ") + item.source + (ts ? " · " + ts : "");
         const msg = document.createElement("p");
         msg.className = "notif-msg";
         msg.textContent = item.message;

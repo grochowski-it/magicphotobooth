@@ -20,6 +20,7 @@ import {
   triggerCameraAutofocus,
   triggerCameraCapture,
 } from '@/services/camera'
+import { isMockHardwareEnabled } from '@/services/factories'
 import { pushDiagnosticLog } from '@/services/orchestrator'
 import { submitPrintSheet } from '@/services/printer'
 import {
@@ -336,7 +337,10 @@ export const useSessionStore = defineStore('session', () => {
       }
     }
     if (!captureRes.ok) {
-      void pushDiagnosticLog('error', 'camera', captureRes.error.message)
+      // Backend `camera_capture` already logs to DiagnosticBuffer in Tauri runtime; avoid duplicate alert cards.
+      if (isMockHardwareEnabled()) {
+        void pushDiagnosticLog('error', 'camera', captureRes.error.message)
+      }
       return { ok: false, message: captureRes.error.message }
     }
 
