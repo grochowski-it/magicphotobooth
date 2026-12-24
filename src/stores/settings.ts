@@ -47,7 +47,8 @@ import {
 } from '@/services/remote'
 import { bytesToBase64, renderPrintSheet } from '@/services/sheetRenderer'
 
-const STORAGE_KEY = 'magicphotobooth.settings.v4'
+const STORAGE_KEY = 'magicphotobooth.settings.v5'
+const LEGACY_STORAGE_KEY_V4 = 'magicphotobooth.settings.v4'
 
 interface PersistedSettings {
   readonly countdownDelayMs?: number
@@ -59,30 +60,44 @@ interface PersistedSettings {
   readonly frame2x6DataUrl?: string | null
 }
 
+function parsePersistedRecord(raw: string, includeDelay: boolean): PersistedSettings {
+  const parsed: unknown = JSON.parse(raw)
+  if (typeof parsed !== 'object' || parsed === null) return {}
+  const rec = parsed as Record<string, unknown>
+  return {
+    countdownDelayMs:
+      includeDelay && typeof rec.countdownDelayMs === 'number' ? rec.countdownDelayMs : undefined,
+    selectedLayout:
+      rec.selectedLayout === 'portrait_4x6' || rec.selectedLayout === 'strips_2x6'
+        ? rec.selectedLayout
+        : undefined,
+    eventName: typeof rec.eventName === 'string' ? rec.eventName : undefined,
+    autoPowerOffConfirmed:
+      typeof rec.autoPowerOffConfirmed === 'boolean' ? rec.autoPowerOffConfirmed : undefined,
+    useAutofocus: typeof rec.useAutofocus === 'boolean' ? rec.useAutofocus : undefined,
+    frame4x6DataUrl: typeof rec.frame4x6DataUrl === 'string' ? rec.frame4x6DataUrl : null,
+    frame2x6DataUrl: typeof rec.frame2x6DataUrl === 'string' ? rec.frame2x6DataUrl : null,
+  }
+}
+
 function readPersistedSettings(): PersistedSettings {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed !== 'object' || parsed === null) return {}
-    const rec = parsed as Record<string, unknown>
-    return {
-      countdownDelayMs:
-        typeof rec.countdownDelayMs === 'number' ? rec.countdownDelayMs : undefined,
-      selectedLayout:
-        rec.selectedLayout === 'portrait_4x6' || rec.selectedLayout === 'strips_2x6'
-          ? rec.selectedLayout
-          : undefined,
-      eventName: typeof rec.eventName === 'string' ? rec.eventName : undefined,
-      autoPowerOffConfirmed:
-        typeof rec.autoPowerOffConfirmed === 'boolean' ? rec.autoPowerOffConfirmed : undefined,
-      useAutofocus:
-        typeof rec.useAutofocus === 'boolean' ? rec.useAutofocus : undefined,
-      frame4x6DataUrl:
-        typeof rec.frame4x6DataUrl === 'string' ? rec.frame4x6DataUrl : null,
-      frame2x6DataUrl:
-        typeof rec.frame2x6DataUrl === 'string' ? rec.frame2x6DataUrl : null,
+    const rawV5 = window.localStorage.getItem(STORAGE_KEY)
+    if (rawV5) {
+      return parsePersistedRecord(rawV5, true)
     }
+    // One-time migration from v4: keep frames/event/layout/AF preferences while intentionally
+    // resetting legacy countdownDelayMs (e.g. 740/280 ms) to the clean 120 ms WPD default.
+    const rawV4 = window.localStorage.getItem(LEGACY_STORAGE_KEY_V4)
+    if (rawV4) {
+      const migrated = parsePersistedRecord(rawV4, false)
+      writePersistedSettings({
+        ...migrated,
+        countdownDelayMs: DEFAULT_CALIBRATION_SETTINGS.countdownDelayMs,
+      })
+      return migrated
+    }
+    return {}
   } catch {
     return {}
   }
@@ -94,10 +109,6 @@ function writePersistedSettings(settings: PersistedSettings): void {
   } catch {
     // Ignore storage quota errors in restricted WebView contexts.
   }
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
 function readImageDimensions(url: string): Promise<{ width: number; height: number } | null> {
@@ -472,13 +483,20 @@ export const useSettingsStore = defineStore('settings', () => {
     testShotInfo.value = 'Wyzwalanie aparatu…'
 
     try {
-      const prevRes = await getLastCapturedFilename()
-      const rawPrev = prevRes.ok ? prevRes.value.trim() : ''
-      const prevName = rawPrev === '-' || rawPrev === '?' ? '' : rawPrev
+      if (useAutofocus.value) {
+        testShotInfo.value = 'Ustawianie ostrości (AF)…'
+        const afRes = await triggerCameraAutofocus()
+        if (!afRes.ok) {
+          void pushDiagnosticLog(
+            'warn',
+            'test-shot',
+            `Autofokus przed zdjęciem próbnym nie powiódł się: ${afRes.error.message}`,
+          )
+        }
+      }
 
-      // Fire immediately over headless WPD sidecar (`0x9128(3,1) + 0x9129(3)`) without legacy
-      // digiCamControl LiveView stop/350 ms delay so calibration stopwatch measures real shutter latency (~280 ms).
-      const capRes = await triggerCameraCapture(useAutofocus.value)
+      testShotInfo.value = 'Wyzwalanie aparatu…'
+      const capRes = await triggerCameraCapture(false)
       if (!capRes.ok) {
         lastSettingsError.value = capRes.error.message
         testShotInfo.value = 'Nie udało się wyzwolić migawki'
@@ -486,31 +504,21 @@ export const useSettingsStore = defineStore('settings', () => {
         return false
       }
 
-      const pollFile = async (attempts: number): Promise<string | null> => {
-        for (let i = 0; i < attempts; i++) {
-          const nameRes = await getLastCapturedFilename()
-          if (nameRes.ok) {
-            const candidate = nameRes.value.trim()
-            if (candidate.length > 0 && candidate !== '-' && candidate !== '?' && candidate !== prevName) {
-              return candidate
-            }
+      const directName = capRes.value.trim()
+      let capturedName: string | null =
+        directName.length > 0 && directName !== '-' && directName !== '?' ? directName : null
+      if (!capturedName) {
+        const lastRes = await getLastCapturedFilename()
+        if (lastRes.ok) {
+          const fallbackName = lastRes.value.trim()
+          if (fallbackName.length > 0 && fallbackName !== '-' && fallbackName !== '?') {
+            capturedName = fallbackName
           }
-          await delay(200)
-        }
-        return null
-      }
-
-      let capturedName = await pollFile(useAutofocus.value ? 18 : 40)
-      if (!capturedName && useAutofocus.value) {
-        testShotInfo.value = 'AF nie złapał ostrości — awaryjny strzał CaptureNoAf…'
-        const fb = await triggerCameraCapture(false)
-        if (fb.ok) {
-          capturedName = await pollFile(22)
         }
       }
 
       if (!capturedName) {
-        const msg = 'Aparat nie zapisał próbnego zdjęcia w ciągu 8 s'
+        const msg = 'Aparat nie zwrócił nazwy próbnego zdjęcia'
         lastSettingsError.value = msg
         testShotInfo.value = msg
         void pushDiagnosticLog('error', 'test-shot', msg)

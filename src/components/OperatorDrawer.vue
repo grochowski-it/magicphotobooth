@@ -589,7 +589,7 @@ async function handleExitToDesktop(): Promise<void> {
           </div>
 
           <p class="text-xs text-text-meta">
-            Domyślnie 280 ms (zmierzony cykl Canon EOS 1300D WPD :5513). Zwiększ, jeśli zdjęcie wypada po zerze.
+            Domyślnie 120 ms (zmierzony cykl Canon EOS 1300D WPD :5513). Zwiększ, jeśli zdjęcie wypada po zerze.
           </p>
         </section>
 

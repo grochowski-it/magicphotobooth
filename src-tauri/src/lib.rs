@@ -95,7 +95,7 @@ async fn camera_capture(
     camera: State<'_, CameraClient>,
     diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
     use_autofocus: Option<bool>,
-) -> Result<(), CommandError> {
+) -> Result<String, CommandError> {
     let res = camera.capture_with_af(use_autofocus.unwrap_or(true)).await;
     if let Err(ref err) = res {
         diagnostics

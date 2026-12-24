@@ -83,6 +83,7 @@ export const useSessionStore = defineStore('session', () => {
   let liveViewTimerId: number | null = null
   let inactivityIntervalId: number | null = null
   let liveViewBusy = false
+  let liveViewInFlightPromise: Promise<boolean> | null = null
   let lastCapturedFingerprint: string | null = null
   let pendingCapturePromise: Promise<ResultCaptureOutcome> | null = null
   let unlistenRemoteTrigger: (() => void) | null = null
@@ -254,20 +255,32 @@ export const useSessionStore = defineStore('session', () => {
     await startCameraLiveView()
     if (token !== runToken || lvToken !== liveViewToken) return
 
-    const pullFrame = async (): Promise<boolean> => {
-      if (liveViewBusy || token !== runToken || lvToken !== liveViewToken) return false
-      liveViewBusy = true
-      const res = await fetchCameraLiveViewFrame()
-      liveViewBusy = false
-      if (!res.ok || token !== runToken || lvToken !== liveViewToken) return false
-
-      const nextUrl = arrayBufferToJpegUrl(res.value)
-      const prevUrl = liveViewUrl.value
-      liveViewUrl.value = nextUrl
-      if (prevUrl) {
-        URL.revokeObjectURL(prevUrl)
+    const pullFrame = (): Promise<boolean> => {
+      if (liveViewBusy || token !== runToken || lvToken !== liveViewToken) {
+        return Promise.resolve(false)
       }
-      return true
+      liveViewBusy = true
+      const inFlight = (async (): Promise<boolean> => {
+        try {
+          const res = await fetchCameraLiveViewFrame()
+          if (!res.ok || token !== runToken || lvToken !== liveViewToken) return false
+
+          const nextUrl = arrayBufferToJpegUrl(res.value)
+          const prevUrl = liveViewUrl.value
+          liveViewUrl.value = nextUrl
+          if (prevUrl) {
+            URL.revokeObjectURL(prevUrl)
+          }
+          return true
+        } finally {
+          if (liveViewInFlightPromise === inFlight) {
+            liveViewBusy = false
+            liveViewInFlightPromise = null
+          }
+        }
+      })()
+      liveViewInFlightPromise = inFlight
+      return inFlight
     }
 
     // Wait briefly until the first real Live View JPEG renders before starting the 3-2-1 countdown.
@@ -310,31 +323,19 @@ export const useSessionStore = defineStore('session', () => {
 
   async function firePhysicalCapture(token: number): Promise<ResultCaptureOutcome> {
     pauseLiveViewLoop()
-
-    const prevNameRes = await getLastCapturedFilename()
-    const rawPrev = prevNameRes.ok ? prevNameRes.value.trim() : ''
-    const previousFilename = rawPrev === '-' || rawPrev === '?' ? '' : rawPrev
+    if (liveViewInFlightPromise) {
+      await liveViewInFlightPromise
+    }
 
     if (token !== runToken) {
       return { ok: false, message: 'Sesja została anulowana' }
     }
 
-    // Fire directly while Live View stays active on Canon EOS 1300D (0x9128(3,1) + 0x9129(3)):
-    // strictly ONE mechanical shutter click (~280 ms) aligned with countdown zero, zero extra mirror drops.
-    let captureRes = await triggerCameraCapture(settings.useAutofocus)
+    // Fire directly while Live View stays active on Canon EOS 1300D (0x9128(3,1) held until 0xC18B=1 -> 0x9129(3)):
+    // strictly ONE mechanical shutter click (~99 ms) aligned with countdown zero, zero extra mirror drops.
+    const captureRes = await triggerCameraCapture(settings.useAutofocus)
     if (token !== runToken) {
       return { ok: false, message: 'Sesja została anulowana' }
-    }
-    if (!captureRes.ok && settings.useAutofocus) {
-      void pushDiagnosticLog(
-        'warn',
-        'camera',
-        `Błąd strzału z AF (${captureRes.error.message}) — ponawiam pojedynczy strzał CaptureNoAf`,
-      )
-      captureRes = await triggerCameraCapture(false)
-      if (token !== runToken) {
-        return { ok: false, message: 'Sesja została anulowana' }
-      }
     }
     if (!captureRes.ok) {
       // Backend `camera_capture` already logs to DiagnosticBuffer in Tauri runtime; avoid duplicate alert cards.
@@ -344,11 +345,12 @@ export const useSessionStore = defineStore('session', () => {
       return { ok: false, message: captureRes.error.message }
     }
 
-    const capturedName = await waitForCapturedFilename(
-      previousFilename,
-      token,
-      CAPTURE_POLL_MAX_ATTEMPTS,
-    )
+    const directName = captureRes.value.trim()
+    let capturedName: string | null =
+      directName.length > 0 && directName !== '-' && directName !== '?' ? directName : null
+    if (capturedName === null) {
+      capturedName = await waitForCapturedFilename('', token, CAPTURE_POLL_MAX_ATTEMPTS)
+    }
     if (token !== runToken) {
       return { ok: false, message: 'Sesja została anulowana' }
     }
@@ -420,7 +422,13 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  function scheduleNextCountdownTick(token: number): void {
+  function scheduleNextCountdownTick(
+    token: number,
+    countdownStartMs: number,
+    tickIndex: number,
+  ): void {
+    const nextTickAt = countdownStartMs + tickIndex * COUNTDOWN_TICK_MS
+    const waitMs = Math.max(10, nextTickAt - performance.now())
     countdownTimerId = window.setTimeout(() => {
       if (token !== runToken) return
       if (state.value.kind !== 'countdown') return
@@ -429,11 +437,11 @@ export const useSessionStore = defineStore('session', () => {
       if (!applied) return
 
       if (state.value.kind === 'countdown') {
-        scheduleNextCountdownTick(token)
+        scheduleNextCountdownTick(token, countdownStartMs, tickIndex + 1)
       } else if (state.value.kind === 'shutter_iris') {
         void finishShutterAndAwaitCapture(token)
       }
-    }, COUNTDOWN_TICK_MS)
+    }, waitMs)
   }
 
   function launchCountdownSequence(): void {
@@ -451,19 +459,23 @@ export const useSessionStore = defineStore('session', () => {
       await startLiveViewLoop(token)
       if (token !== runToken || state.value.kind !== 'countdown') return
 
-      // Start non-blocking Live View contrast AF right at countdown start (4 -> 2, ~1.8s)
-      // while Live View streams smoothly, so focus locks well before shutterFireAtMs.
+      // Start non-blocking Live View contrast AF right at countdown start (4 -> 2, max 1.8 s)
+      // while Live View streams smoothly, so focus locks and cancels well before shutterFireAtMs.
       if (settings.useAutofocus) {
         void triggerCameraAutofocus()
       }
 
-      scheduleNextCountdownTick(token)
+      const countdownStartMs = performance.now()
+      const countdownZeroAtMs = countdownStartMs + timing.visualDurationMs
+
+      scheduleNextCountdownTick(token, countdownStartMs, 1)
 
       if (timing.leadBeforeZeroMs > 0) {
+        const fireDelayMs = Math.max(0, countdownZeroAtMs - timing.leadBeforeZeroMs - performance.now())
         preTriggerTimerId = window.setTimeout(() => {
           if (token !== runToken) return
           pendingCapturePromise = firePhysicalCapture(token)
-        }, timing.shutterFireAtMs)
+        }, fireDelayMs)
       }
     })()
   }

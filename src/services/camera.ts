@@ -23,7 +23,7 @@ export function stopCameraLiveView(): Promise<Result<void, BackendError>> {
 
 export function triggerCameraCapture(
   useAutofocus = false,
-): Promise<Result<void, BackendError>> {
+): Promise<Result<string, BackendError>> {
   return getHardwarePorts().camera.capture(useAutofocus)
 }
 

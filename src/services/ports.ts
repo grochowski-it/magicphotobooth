@@ -122,7 +122,7 @@ export interface CameraPort {
   readonly startLiveView: () => Promise<Result<void, BackendError>>
   readonly fetchLiveViewFrame: () => Promise<Result<ArrayBuffer, BackendError>>
   readonly stopLiveView: () => Promise<Result<void, BackendError>>
-  readonly capture: (useAutofocus?: boolean) => Promise<Result<void, BackendError>>
+  readonly capture: (useAutofocus?: boolean) => Promise<Result<string, BackendError>>
   readonly autofocus: () => Promise<Result<void, BackendError>>
   readonly getLastCaptured: () => Promise<Result<string, BackendError>>
   readonly fetchPreviewImage: () => Promise<Result<ArrayBuffer, BackendError>>

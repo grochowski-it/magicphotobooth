@@ -10,6 +10,8 @@ pub const DEFAULT_CAMERA_BASE_URL: &str = "http://127.0.0.1:5513";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+const LIVEVIEW_START_TIMEOUT: Duration = Duration::from_secs(8);
+const AF_TIMEOUT: Duration = Duration::from_secs(10);
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
 const JPEG_SOI_PREFIX: [u8; 2] = [0xFF, 0xD8];
@@ -87,7 +89,7 @@ impl CameraClient {
     /// Opens Live View (`/?CMD=LiveViewWnd_Show`) and sends `All_Minimize` (no-op on WPD sidecar).
     pub async fn start_live_view(&self) -> Result<(), CommandError> {
         let _ = self
-            .get_text("/?CMD=LiveViewWnd_Show", COMMAND_TIMEOUT)
+            .get_text("/?CMD=LiveViewWnd_Show", LIVEVIEW_START_TIMEOUT)
             .await?;
         let _ = self.minimize_windows().await;
         Ok(())
@@ -106,24 +108,30 @@ impl CameraClient {
         Ok(())
     }
 
-    /// Triggers shutter capture with optional native camera autofocus (`/?CMD=Capture` vs `CaptureNoAf`).
-    /// Default (`false`) avoids silent AF hangs in dim wedding halls (Canon EOS 1300D ~550 ms);
-    /// setting `true` requires the physical Canon lens switch to be set to `AF`.
-    pub async fn capture_with_af(&self, use_autofocus: bool) -> Result<(), CommandError> {
+    /// Triggers shutter capture (`/?CMD=Capture` vs `CaptureNoAf`) and returns the newly saved
+    /// filename reported directly by the WPD sidecar (or an empty string for legacy `"OK"` responses).
+    pub async fn capture_with_af(&self, use_autofocus: bool) -> Result<String, CommandError> {
         let cmd = if use_autofocus {
             "/?CMD=Capture"
         } else {
             "/?CMD=CaptureNoAf"
         };
-        let _ = self.get_text(cmd, CAPTURE_TIMEOUT).await?;
-        Ok(())
+        let raw = self.get_text(cmd, CAPTURE_TIMEOUT).await?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("OK")
+            || trimmed == "-"
+            || trimmed == "?"
+        {
+            Ok(String::new())
+        } else {
+            Ok(trimmed.to_owned())
+        }
     }
 
     /// Triggers native Live View autofocus (`/?CMD=LiveView_Focus`) when lens switch is on `AF`.
     pub async fn autofocus(&self) -> Result<(), CommandError> {
-        let _ = self
-            .get_text("/?CMD=LiveView_Focus", COMMAND_TIMEOUT)
-            .await?;
+        let _ = self.get_text("/?CMD=LiveView_Focus", AF_TIMEOUT).await?;
         Ok(())
     }
 
@@ -272,6 +280,8 @@ mod tests {
                         log.lock().await.push(q.clone());
                         if q == "slc=get&param1=lastcaptured&param2=" {
                             (StatusCode::OK, "DSC_0042.JPG\r\n")
+                        } else if q == "CMD=Capture" || q == "CMD=CaptureNoAf" {
+                            (StatusCode::OK, "DSC_0042.JPG")
                         } else {
                             (StatusCode::OK, "OK")
                         }
@@ -322,7 +332,8 @@ mod tests {
         assert_eq!(lv, MINIMAL_JPEG);
 
         client.stop_live_view().await.expect("stop_live_view ok");
-        client.capture_with_af(false).await.expect("capture ok");
+        let captured_name = client.capture_with_af(false).await.expect("capture ok");
+        assert_eq!(captured_name, "DSC_0042.JPG");
 
         let last = client.last_captured().await.expect("last_captured ok");
         assert_eq!(last, "DSC_0042.JPG");

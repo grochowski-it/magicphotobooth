@@ -110,7 +110,7 @@ impl RemoteState {
             shot_index: 0,
             total_shots: 3,
             copies: 1,
-            countdown_delay_ms: 280,
+            countdown_delay_ms: 120,
             camera_connected: false,
             printer_ready: false,
             printer_detail: "Sprawdzanie drukarki…".to_owned(),
@@ -1076,7 +1076,6 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     .notif-msg { margin: 0; font-size: 13px; color: var(--text); }
     .notif-inst { margin: 0; font-size: 12px; line-height: 1.4; color: var(--gold-heading); }
     .notif-btn { align-self: flex-start; min-height: 36px; padding: 6px 14px; border-radius: 999px; border: 1px solid rgba(76,195,138,0.5); background: var(--ok-bg); color: var(--ok); font-family: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
-    .stopwatch { font-size: 46px; font-weight: 700; text-align: center; color: var(--gold-heading); font-variant-numeric: tabular-nums; padding: 14px; border-radius: 14px; background: #050912; border: 1px solid var(--border); }
     .test-img { width: 100%; border-radius: 12px; border: 1px solid var(--border); display: none; }
     .test-img.show { display: block; }
     .log-box { max-height: 220px; overflow-y: auto; font-family: ui-monospace, Consolas, monospace; font-size: 11px; line-height: 1.45; background: #070C17; border: 1px solid var(--border); border-radius: 10px; padding: 10px; white-space: pre-wrap; color: var(--text-secondary); }
@@ -1164,20 +1163,18 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     <!-- TAB 2: KALIBRACJA I TEST -->
     <section id="tab-calibrate" class="tab-pane">
       <div class="card">
-        <p class="card-title">Kalibracja migawki (1 przycisk: Stoper + Strzał)</p>
-        <div id="stopwatchDisplay" class="stopwatch">00:00.000</div>
-        <button id="swToggleBtn" type="button" class="btn primary">Start kalibracji (Stoper + Strzał)</button>
-        <p id="swResult" class="meta">Kliknij Start (aparat wykona strzał), a gdy usłyszysz klik migawki — kliknij STOP. Automatycznie odejmujemy 200 ms czasu reakcji człowieka.</p>
+        <p class="card-title">Synchronizacja migawki</p>
+        <p class="meta">Domyślnie 120 ms dla Canon EOS 1300D (autofokus działa równolegle podczas odliczania). +50 ms = strzał wcześniej, −50 ms = strzał później.</p>
         <div class="row3">
           <button type="button" class="btn" data-delay="-50">−50 ms</button>
-          <input id="delayInput" type="number" min="0" max="3000" step="10" value="550" class="num-input" aria-label="Opóźnienie w milisekundach" />
+          <input id="delayInput" type="number" min="0" max="3000" step="10" value="120" class="num-input" aria-label="Opóźnienie w milisekundach" />
           <button type="button" class="btn" data-delay="50">+50 ms</button>
         </div>
         <p class="meta">Możesz też skorygować ręcznie w ms lub przyciskami ±50 ms — zapisuje się automatycznie.</p>
       </div>
 
       <div class="card">
-        <p class="card-title">Próbne zdjęcie (światło, kadr i tło)</p>
+        <p class="card-title">Próbne zdjęcie (światło, kadr i ostrość)</p>
         <div class="row2">
           <button type="button" class="btn primary" data-action="test_shot">Zrób próbne zdjęcie</button>
           <button type="button" class="btn" data-action="test_print">Wydruk próbny (1 szt.)</button>
@@ -1533,50 +1530,6 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
       }
     });
 
-    // 1-button shutter calibration: Start fires test_shot + stopwatch; Stop subtracts 200 ms human reaction time & auto-saves
-    const HUMAN_REACTION_MS = 200;
-    let swRunning = false, swStart = 0, swRaf = 0;
-    const swDisplay = document.getElementById("stopwatchDisplay");
-    const swToggleBtn = document.getElementById("swToggleBtn");
-    const swResult = document.getElementById("swResult");
-    function formatSw(ms) {
-      const m = Math.floor(ms / 60000);
-      const s = Math.floor((ms % 60000) / 1000);
-      const rem = Math.floor(ms % 1000);
-      return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0") + "." + String(rem).padStart(3, "0");
-    }
-    function tickSw() {
-      if (!swRunning) return;
-      swDisplay.textContent = formatSw(performance.now() - swStart);
-      swRaf = requestAnimationFrame(tickSw);
-    }
-    swToggleBtn.addEventListener("click", () => {
-      if (swRunning) {
-        const rawMs = Math.round(performance.now() - swStart);
-        swRunning = false;
-        cancelAnimationFrame(swRaf);
-        swDisplay.textContent = formatSw(rawMs);
-        const calibratedMs = Math.max(0, Math.min(3000, Math.round((rawMs - HUMAN_REACTION_MS) / 10) * 10));
-        swToggleBtn.textContent = "Start kalibracji (Stoper + Strzał)";
-        swToggleBtn.classList.remove("danger");
-        swToggleBtn.classList.add("primary");
-        swResult.textContent =
-          "Zmierzono: " + rawMs + " ms − " + HUMAN_REACTION_MS + " ms (czas reakcji człowieka) = " + calibratedMs + " ms · zapisano automatycznie";
-        delayInput.value = String(calibratedMs);
-        sendAction("set_delay", { deltaMs: calibratedMs });
-      } else {
-        swStart = performance.now();
-        swRunning = true;
-        swDisplay.textContent = "00:00.000";
-        swToggleBtn.textContent = "STOP — usłyszałem klik migawki!";
-        swToggleBtn.classList.remove("primary");
-        swToggleBtn.classList.add("danger");
-        swResult.textContent = "Wysłano strzał do aparatu — kliknij STOP w momencie kliknięcia migawki…";
-        tickSw();
-        sendAction("test_shot");
-      }
-    });
-
     document.getElementById("copyLogsBtn").addEventListener("click", async () => {
       await refreshDiagnostics();
       try {
@@ -1907,8 +1860,11 @@ mod tests {
             .await
             .expect("read html");
         assert!(html.contains("Pilot operatora"));
-        assert!(html.contains("Start kalibracji (Stoper + Strzał)"));
-        assert!(html.contains("HUMAN_REACTION_MS = 200"));
+        assert!(html.contains("Synchronizacja migawki"));
+        assert!(html.contains("Domyślnie 120 ms dla Canon EOS 1300D"));
+        assert!(html.contains("Próbne zdjęcie (światło, kadr i ostrość)"));
+        assert!(!html.contains("HUMAN_REACTION_MS"));
+        assert!(!html.contains("stopwatchDisplay"));
 
         let status_body: RemoteApiStatus = serde_json::from_str(
             &client
@@ -1922,6 +1878,7 @@ mod tests {
         )
         .expect("parse status json");
         assert!(status_body.ready);
+        assert_eq!(status_body.countdown_delay_ms, 120);
         assert_eq!(status_body.port, REMOTE_PORT);
 
         let trigger_res = client

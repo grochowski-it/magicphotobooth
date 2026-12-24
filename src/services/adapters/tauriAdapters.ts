@@ -71,8 +71,8 @@ export function createTauriCameraPort(): CameraPort {
         'Nie udało się zatrzymać podglądu Live View',
       )
     },
-    capture(useAutofocus = false): Promise<Result<void, BackendError>> {
-      return invokeResult<void>(
+    capture(useAutofocus = false): Promise<Result<string, BackendError>> {
+      return invokeResult<string>(
         'camera_capture',
         { useAutofocus },
         'Nie udało się wyzwolić migawki aparatu',

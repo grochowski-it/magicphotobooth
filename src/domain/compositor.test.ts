@@ -159,7 +159,7 @@ describe('calibration & copy clamping helpers', () => {
     expect(clampCountdownDelayMs(-100)).toBe(0)
     expect(clampCountdownDelayMs(450)).toBe(450)
     expect(clampCountdownDelayMs(9999)).toBe(3000)
-    expect(clampCountdownDelayMs(Number.NaN)).toBe(280)
+    expect(clampCountdownDelayMs(Number.NaN)).toBe(120)
   })
 
   it('clamps copies within [1, 6]', () => {

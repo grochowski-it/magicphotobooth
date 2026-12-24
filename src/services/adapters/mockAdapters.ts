@@ -784,7 +784,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
       return ok(undefined)
     }),
 
-    capture: async (useAutofocus = false): Promise<Result<void, BackendError>> => {
+    capture: async (useAutofocus = false): Promise<Result<string, BackendError>> => {
       const fault = getFault().cameraFault
       const baseErr = cameraFaultToError(fault)
       if (baseErr) {
@@ -820,7 +820,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
         }
       }
       lastCapturedFilename = filename
-      return ok(undefined)
+      return ok(filename)
     },
 
     autofocus: guardFault((fault) => {

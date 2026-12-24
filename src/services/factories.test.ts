@@ -121,6 +121,7 @@ describe('Mock Camera Adapter — happy path & all backend fault modes', () => {
     expect(cap1.ok).toBe(true)
     const name1 = await ports.camera.getLastCaptured()
     expect(name1.ok).toBe(true)
+    expect(cap1.ok && name1.ok && cap1.value === name1.value).toBe(true)
 
     // Stopping live view must preserve captured frames for subsequent fetchCapturedImage.
     const stopRes = await ports.camera.stopLiveView()
@@ -138,6 +139,7 @@ describe('Mock Camera Adapter — happy path & all backend fault modes', () => {
     expect(cap2.ok).toBe(true)
     const name2 = await ports.camera.getLastCaptured()
     expect(name1.ok && name2.ok && name1.value !== name2.value).toBe(true)
+    expect(cap2.ok && name2.ok && cap2.value === name2.value).toBe(true)
   })
 
   it('simulates sidecar_unreachable, canon_disconnected, liveview_unavailable, af_failed, capture_timeout, and non_jpeg_payload', async () => {
