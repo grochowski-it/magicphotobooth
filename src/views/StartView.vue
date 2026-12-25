@@ -174,7 +174,12 @@ async function handleStartSession(): Promise<void> {
           <!-- Podgląd poziomego zdjęcia 15x10 cm (1844 x 1240 px) -->
           <div
             v-if="selectedLayout === 'portrait_4x6'"
-            class="wysiwyg-4x6 relative flex flex-col overflow-hidden rounded-[8px] bg-[#F7F5EF] p-[clamp(0.5rem,1.4vmin,1rem)] shadow-2xl"
+            :class="
+              cn(
+                'wysiwyg-4x6 relative flex flex-col overflow-hidden rounded-[8px] shadow-2xl',
+                frame4x6DataUrl ? 'bg-card' : 'bg-[#F7F5EF] p-[clamp(0.5rem,1.4vmin,1rem)]',
+              )
+            "
           >
             <div class="flex flex-1 flex-col items-center justify-center rounded-[4px] bg-card px-4 text-center">
               <ApertureIcon class="size-[clamp(2.25rem,5.5vmin,4rem)] text-primary/45" />
@@ -193,15 +198,22 @@ async function handleStartSession(): Promise<void> {
           <!-- Podgląd dwóch pasków 5x15 cm (1240 x 1844 px) z linią cięcia gilotyny -->
           <div
             v-else
-            class="wysiwyg-2x6-sheet relative flex items-center justify-center overflow-hidden rounded-[8px] bg-[#F7F5EF] p-[clamp(0.375rem,1.1vmin,0.75rem)] shadow-2xl"
+            :class="
+              cn(
+                'wysiwyg-2x6-sheet relative flex items-center justify-center overflow-hidden rounded-[8px] shadow-2xl',
+                frame2x6DataUrl ? 'bg-card' : 'bg-[#F7F5EF] p-[clamp(0.375rem,1.1vmin,0.75rem)]',
+              )
+            "
           >
-            <div class="grid h-full w-full grid-cols-2 gap-[clamp(0.375rem,1vmin,0.75rem)]">
+            <div
+              v-if="!frame2x6DataUrl"
+              class="grid h-full w-full grid-cols-2 gap-[clamp(0.375rem,1vmin,0.75rem)]"
+            >
               <div class="flex flex-col gap-[clamp(0.25rem,0.7vmin,0.5rem)]">
                 <div class="flex-1 rounded-[3px] bg-card" />
                 <div class="flex-1 rounded-[3px] bg-card" />
                 <div class="flex-1 rounded-[3px] bg-card" />
                 <p
-                  v-if="!frame2x6DataUrl"
                   class="pt-0.5 text-center text-[clamp(0.6rem,1.1vmin,0.875rem)] font-medium text-background"
                 >
                   Magiczny Moment
@@ -212,7 +224,6 @@ async function handleStartSession(): Promise<void> {
                 <div class="flex-1 rounded-[3px] bg-card" />
                 <div class="flex-1 rounded-[3px] bg-card" />
                 <p
-                  v-if="!frame2x6DataUrl"
                   class="pt-0.5 text-center text-[clamp(0.6rem,1.1vmin,0.875rem)] font-medium text-background"
                 >
                   Magiczny Moment

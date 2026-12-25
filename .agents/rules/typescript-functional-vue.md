@@ -12,7 +12,7 @@ description: Strict TypeScript, pure functional domain logic, Pinia Setup Stores
    - Model fallible domain operations with an explicit `Result<T, E>` union (`{ ok: true; value: T } | { ok: false; error: E }`) rather than throwing untyped exceptions.
 
 2. **Pure `src/domain/` Layer**:
-   - Keep pure business logic, compositor geometry (`1844 × 1240 px` for `photo_4x6` landscape, `1240 × 1844 px` for `strips_2x6` with `SAFE_MARGIN = 36 px`, `STRIP_FOOTER_HEIGHT_PX = 120`, slots `548×534`), and session state transitions inside `src/domain/`.
+   - Keep pure business logic, compositor geometry (`1844 × 1240 px` for `photo_4x6` landscape, `1240 × 1844 px` for `strips_2x6` with `OUTER_BLEED = 24 px`, `VISIBLE_MARGIN = 32 px`, `SAFE_MARGIN = 56 px`, `STRIP_FOOTER_HEIGHT_PX = 124`, slots `532×520`, `+596 px` right shift), and session state transitions inside `src/domain/`.
    - **`src/domain/` MUST NOT import `vue`, `pinia`, or `@tauri-apps/api`** (keep it 100% deterministic and unit-testable in Node/Vitest without Tauri or DOM mocks where pure, or isolate Canvas/ImageData adapters cleanly).
    - Prefer immutable data transforms and pure functions over mutating shared objects.
 
