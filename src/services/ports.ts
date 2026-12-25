@@ -1,5 +1,5 @@
 import type { Result } from '@/domain/result'
-import type { PrintLayout } from '@/domain/types'
+import type { CameraAfMode, PrintLayout } from '@/domain/types'
 import type { BackendError } from '@/services/ipc'
 
 export type UnlistenFn = () => void
@@ -124,6 +124,7 @@ export interface CameraPort {
   readonly stopLiveView: () => Promise<Result<void, BackendError>>
   readonly capture: (useAutofocus?: boolean) => Promise<Result<string, BackendError>>
   readonly autofocus: () => Promise<Result<void, BackendError>>
+  readonly setAfMode: (mode: CameraAfMode) => Promise<Result<string, BackendError>>
   readonly getLastCaptured: () => Promise<Result<string, BackendError>>
   readonly fetchPreviewImage: () => Promise<Result<ArrayBuffer, BackendError>>
   readonly fetchCapturedImage: (filename: string) => Promise<Result<ArrayBuffer, BackendError>>

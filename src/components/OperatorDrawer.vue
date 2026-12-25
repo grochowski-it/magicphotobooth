@@ -38,6 +38,7 @@ import {
   COUNTDOWN_DELAY_STEP_MS,
   MAX_COUNTDOWN_DELAY_MS,
   MIN_COUNTDOWN_DELAY_MS,
+  type CameraAfMode,
   type PrintLayout,
 } from '@/domain/types'
 import { isMockHardwareEnabled } from '@/services/factories'
@@ -56,7 +57,7 @@ const {
   countdownDelayMs,
   eventName,
   autoPowerOffConfirmed,
-  useAutofocus,
+  afMode,
   frame4x6DataUrl,
   frame2x6DataUrl,
   printerStatus,
@@ -80,7 +81,7 @@ const {
   setCountdownDelayMs,
   adjustCountdownDelay,
   setAutoPowerOffConfirmed,
-  setUseAutofocus,
+  setAfMode,
   runCameraAutofocus,
   loadMockFrameForLayout,
   setFrameForLayout,
@@ -109,6 +110,32 @@ const exitArmed = shallowRef(false)
 let exitTimer: number | null = null
 
 const isSessionIdle = computed(() => sessionState.value.kind === 'idle')
+
+const AF_MODE_OPTIONS: readonly {
+  readonly id: CameraAfMode
+  readonly label: string
+  readonly description: string
+}[] = [
+  {
+    id: 'quick',
+    label: 'Szybki 9-pkt',
+    description: 'Czujnik fazowy ~0,4 s (najlepszy w ciemnej sali)',
+  },
+  {
+    id: 'live_face',
+    label: 'Twarze',
+    description: 'Wykrywanie twarzy w Live View (cichy, do 3,2 s)',
+  },
+  {
+    id: 'manual',
+    label: 'Stała (MF)',
+    description: 'Bez AF między ujęciami — stała ostrość',
+  },
+]
+
+const activeAfModeDescription = computed(
+  () => AF_MODE_OPTIONS.find((option) => option.id === afMode.value)?.description ?? '',
+)
 
 const activeNotifications = computed(() =>
   diagnosticLogs.value.filter((entry) => !entry.resolved),
@@ -641,27 +668,47 @@ async function handleExitToDesktop(): Promise<void> {
             </p>
           </div>
 
-          <!-- Sterowanie autofokusem Canon -->
-          <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-surface-deep px-3.5 py-2">
-            <label class="flex min-h-12 flex-1 cursor-pointer items-center gap-3 text-xs text-foreground">
-              <input
-                type="checkbox"
-                :checked="useAutofocus"
-                class="size-5 shrink-0 accent-[#D6BA73]"
-                @change="(e) => setUseAutofocus((e.target as HTMLInputElement).checked)"
-              />
-              <span>Autofokus (AF) przed każdym zdjęciem (domyślnie włączony; odznacz dla MF)</span>
-            </label>
-            <Button
-              variant="outline"
-              size="sm"
-              class="touch-target min-h-12 shrink-0 px-3.5 text-xs"
-              :disabled="isFocusingCamera"
-              @click="runCameraAutofocus"
-            >
-              <FocusIcon data-icon="inline-start" />
-              {{ isFocusingCamera ? 'Ostrzenie…' : 'Ustaw ostrość (AF)' }}
-            </Button>
+          <!-- Sterowanie autofokusem Canon (3 tryby USB 0xD1BA) -->
+          <div class="flex flex-col gap-3 rounded-xl border border-border bg-surface-deep p-3.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-medium text-foreground">Tryb ostrości (Canon AF)</span>
+              <span class="text-[11px] text-text-meta">Sterowane po USB</span>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Tryb autofokusu aparatu Canon">
+              <button
+                v-for="option in AF_MODE_OPTIONS"
+                :key="option.id"
+                type="button"
+                role="radio"
+                :aria-checked="afMode === option.id"
+                :class="[
+                  'touch-target flex min-h-12 cursor-pointer items-center justify-center rounded-lg border px-2 text-center text-xs font-semibold transition-colors',
+                  afMode === option.id
+                    ? 'border-primary bg-primary/15 text-foreground'
+                    : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                ]"
+                @click="setAfMode(option.id)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <p class="min-w-0 flex-1 text-xs text-muted-foreground">
+                {{ activeAfModeDescription }}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                class="touch-target min-h-12 shrink-0 px-3.5 text-xs"
+                :disabled="isFocusingCamera"
+                @click="runCameraAutofocus"
+              >
+                <FocusIcon data-icon="inline-start" />
+                {{ isFocusingCamera ? 'Ostrzenie…' : 'Ustaw ostrość (AF)' }}
+              </Button>
+            </div>
           </div>
 
           <div class="grid grid-cols-2 gap-4">

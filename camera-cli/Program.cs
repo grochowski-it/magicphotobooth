@@ -359,6 +359,19 @@ internal static class Program
                                 await WriteTextAsync(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable", ok ? "OK" : detail, shutdownCts.Token);
                                 return;
                             }
+                            case "SetAfMode":
+                            {
+                                queryParams.TryGetValue("param1", out string? modeParam);
+                                var (ok, normalizedMode, err) = await manager.SetAfModeAsync(modeParam ?? string.Empty, shutdownCts.Token);
+                                if (!ok || normalizedMode is null)
+                                {
+                                    await WriteTextAsync(stream, 400, "Bad Request", err ?? "Invalid AF mode", shutdownCts.Token);
+                                    return;
+                                }
+
+                                await WriteTextAsync(stream, 200, "OK", normalizedMode, shutdownCts.Token);
+                                return;
+                            }
                             case "Capture":
                             {
                                 var (ok, name, _, err) = await manager.CaptureAsync(useAutofocus: true, shutdownCts.Token);
@@ -510,6 +523,7 @@ internal static class Program
             $"\"transport\":\"{EscapeJson(snap.Transport ?? "")}\"," +
             $"\"battery\":{(snap.Battery.HasValue ? snap.Battery.Value.ToString() : "null")}," +
             $"\"liveViewActive\":{(snap.LiveViewActive ? "true" : "false")}," +
+            $"\"afMode\":\"{EscapeJson(snap.AfMode)}\"," +
             $"\"lastCaptured\":{(snap.LastCaptured is not null ? $"\"{EscapeJson(snap.LastCaptured)}\"" : "null")}," +
             $"\"lastError\":{(snap.LastError is not null ? $"\"{EscapeJson(snap.LastError)}\"" : "null")}" +
             "}";
@@ -531,6 +545,7 @@ internal readonly record struct CameraSnapshot(
     string? Transport,
     byte? Battery,
     bool LiveViewActive,
+    string AfMode,
     string? LastCaptured,
     string? LastError);
 
@@ -543,8 +558,11 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private const int LiveViewFramePollBudgetMs = 250;
     private const int LiveViewFramePollStepMs = 25;
     private const int StaleFrameCacheMaxAgeMs = 2000;
-    private const int AfWindowMs = 1800;
-    private const int StandaloneAfWindowMs = 2000;
+    private const int LiveFaceAfWindowMs = 2900;
+    private const int QuickAfWindowMs = 1500;
+    private const int QuickAfMinSettleMs = 450;
+    private const int StandaloneLiveFaceAfWindowMs = 3200;
+    private const int StandaloneQuickAfWindowMs = 1800;
     private const ushort PtpCanonRemoteReleaseOn = 0x9128;
     private const ushort PtpCanonRemoteReleaseOff = 0x9129;
     private const ushort PtpPropEvfState = 0xD1B7;
@@ -562,8 +580,11 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private readonly Queue<string> _imageOrder = new();
 
     private CanonCamera? _camera;
+    private string _afMode = "quick";
+    private string _activeAfRunMode = "quick";
     private bool _liveViewActive;
     private bool _afInProgress;
+    private bool _afSawBusy;
     private long _afGeneration;
     private CancellationTokenSource? _afSafetyCts;
     private DateTime _afStartedUtc = DateTime.MinValue;
@@ -611,6 +632,16 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         lock (_stateLock) return _availableShots;
     }
 
+    private bool ReadAfSawBusy()
+    {
+        lock (_stateLock) return _afSawBusy;
+    }
+
+    private void WriteAfSawBusy(bool value)
+    {
+        lock (_stateLock) _afSawBusy = value;
+    }
+
     private static long? MadeAtToMs(CanonEvfFrameInfo info) =>
         info.MadeAt.HasValue ? (long)info.MadeAt.Value.TotalMilliseconds : null;
 
@@ -641,6 +672,76 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         }
     }
 
+    private static int GetAfWindowMsForMode(string mode) =>
+        mode == "live_face" ? LiveFaceAfWindowMs : QuickAfWindowMs;
+
+    private async Task ApplyEvfAfSystemLockedAsync(CanonCamera cam, string mode, CancellationToken ct)
+    {
+        if (mode == "quick")
+        {
+            var err = await cam.SetEvfAfSystemAsync(CanonEvfAfSystem.Quick, ct);
+            if (err is not EdsError.OK)
+            {
+                Console.Error.WriteLine($"SetEvfAfSystem(Quick) returned {err}");
+            }
+        }
+        else if (mode == "live_face")
+        {
+            var err = await cam.SetEvfAfSystemAsync(CanonEvfAfSystem.LiveFace, ct);
+            if (err is not EdsError.OK)
+            {
+                Console.Error.WriteLine($"SetEvfAfSystem(LiveFace) returned {err}");
+            }
+        }
+    }
+
+    public async Task<(bool Ok, string? Mode, string? Error)> SetAfModeAsync(string mode, CancellationToken ct)
+    {
+        string normalized = (mode ?? string.Empty).Trim().ToLowerInvariant();
+        if (normalized is not ("quick" or "live_face" or "manual"))
+        {
+            return (false, null, $"Unsupported AF mode '{mode}' (expected quick, live_face, or manual)");
+        }
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            _afMode = normalized;
+
+            if (_camera is not null)
+            {
+                if (_afInProgress)
+                {
+                    DisarmAfSafetyTimerLocked();
+                    var cancelErr = await CancelAfWithRetryLockedAsync(_camera, ct);
+                    if (cancelErr is not EdsError.OK)
+                    {
+                        Console.Error.WriteLine($"SetAfMode AF cancel returned {cancelErr}");
+                    }
+                    _afInProgress = false;
+                    WriteAfSawBusy(false);
+                }
+
+                if (normalized is "quick" or "live_face")
+                {
+                    await ApplyEvfAfSystemLockedAsync(_camera, normalized, ct);
+                }
+            }
+
+            Console.WriteLine($"AF mode set to '{normalized}'");
+            return (true, normalized, null);
+        }
+        catch (Exception ex) when (IsTransportFailure(ex))
+        {
+            await ResetCameraLockedAsync($"SetAfMode transport error: {ex.Message}");
+            return (true, normalized, null);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<CameraSnapshot> GetStatusSnapshotAsync(CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
@@ -653,7 +754,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
 
             if (_camera is null)
             {
-                return new CameraSnapshot(false, null, null, null, false, _lastCapturedName, _lastError);
+                return new CameraSnapshot(false, null, null, null, false, _afMode, _lastCapturedName, _lastError);
             }
 
             return new CameraSnapshot(
@@ -662,6 +763,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 _camera.TransportName,
                 _camera.BatteryLevelPercent,
                 _liveViewActive,
+                _afMode,
                 _lastCapturedName,
                 null);
         }
@@ -770,9 +872,19 @@ internal sealed class CameraSessionManager : IAsyncDisposable
 
                     if (_afInProgress)
                     {
+                        if (info.AfBusy == true)
+                        {
+                            WriteAfSawBusy(true);
+                        }
+                        await _camera.DrainEventsAsync(ct);
+
+                        long elapsedMs = (long)(DateTime.UtcNow - _afStartedUtc).TotalMilliseconds;
+                        int afWindowMs = GetAfWindowMsForMode(_activeAfRunMode);
                         bool inFocus = info.AfFrame?.InFocus == true;
-                        bool elapsed = (DateTime.UtcNow - _afStartedUtc) >= TimeSpan.FromMilliseconds(AfWindowMs);
-                        if (inFocus || elapsed)
+                        bool finished = _activeAfRunMode == "quick"
+                            ? inFocus || (ReadAfSawBusy() && ReadEvfState() == EvfStateReady && elapsedMs >= QuickAfMinSettleMs) || elapsedMs >= afWindowMs
+                            : inFocus || elapsedMs >= afWindowMs;
+                        if (finished)
                         {
                             var cancelErr = await CancelAfWithRetryLockedAsync(_camera, ct);
                             if (cancelErr is not EdsError.OK)
@@ -780,6 +892,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                                 Console.Error.WriteLine($"LiveView AF cancel returned {cancelErr}");
                             }
                             _afInProgress = false;
+                            WriteAfSawBusy(false);
                             DisarmAfSafetyTimerLocked();
                         }
                     }
@@ -802,6 +915,11 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 if (!transientEmpty)
                 {
                     return (false, null, $"GetLiveViewFrame returned {err}");
+                }
+
+                if (_afInProgress)
+                {
+                    WriteAfSawBusy(true);
                 }
 
                 await _camera.DrainEventsAsync(ct);
@@ -870,25 +988,42 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 return (false, _lastError ?? "Camera disconnected");
             }
 
-            // During active Live View (e.g. countdown 4->2), start non-blocking contrast AF (0x9154)
-            // so Live View frames keep streaming while GetLiveViewFrameAsync watches Record 8 InFocus
-            // and an independent safety timeout ensures CancelAutoFocus (0x9160) fires within 1800 ms.
+            // During active Live View (e.g. countdown 4->2 or explicit OperatorDrawer AF button),
+            // start non-blocking AF (0x9154) using Quick (also when in manual mode) or LiveFace (2900 ms).
             if (_liveViewActive)
             {
+                string effectiveMode = _afMode == "live_face" ? "live_face" : "quick";
+                if (_afInProgress)
+                {
+                    DisarmAfSafetyTimerLocked();
+                    await CancelAfWithRetryLockedAsync(_camera, ct);
+                    _afInProgress = false;
+                }
+
+                if (_afMode == "manual")
+                {
+                    await ApplyEvfAfSystemLockedAsync(_camera, effectiveMode, ct);
+                }
+
+                _activeAfRunMode = effectiveMode;
+                WriteAfSawBusy(false);
+
                 var afErr = await _camera.AutoFocusLiveViewAsync(ct);
                 if (afErr is EdsError.OK)
                 {
+                    int windowMs = GetAfWindowMsForMode(effectiveMode);
                     _afInProgress = true;
                     _afStartedUtc = DateTime.UtcNow;
                     long generation = ++_afGeneration;
-                    ArmAfSafetyTimerLocked(_camera, generation);
-                    return (true, "Live View AF started (non-blocking)");
+                    ArmAfSafetyTimerLocked(_camera, generation, windowMs);
+                    return (true, $"Live View AF ({effectiveMode}, {windowMs} ms window) started (non-blocking)");
                 }
                 return (false, $"AutoFocusLiveView returned {afErr}");
             }
 
             // Standalone AF (OperatorDrawer button, test shot AF, or CLI `af`):
-            // open LV, wait for fresh frame, run 0x9154 until Record 8 InFocus or 2000 ms,
+            // open LV, wait for fresh frame, run 0x9154 using Quick (also when in manual mode so
+            // the operator can focus once before locking MF) or LiveFace (3200 ms window),
             // cancel AF, wait for 0xD1B7 == 1, then stop LV cleanly.
             if (ReadCameraStatus() != 0u)
             {
@@ -898,6 +1033,12 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     TimeSpan.FromMilliseconds(2000),
                     ct);
             }
+
+            string standaloneMode = _afMode == "live_face" ? "live_face" : "quick";
+            int standaloneWindowMs = standaloneMode == "live_face"
+                ? StandaloneLiveFaceAfWindowMs
+                : StandaloneQuickAfWindowMs;
+            await ApplyEvfAfSystemLockedAsync(_camera, standaloneMode, ct);
 
             var startErr = await _camera.StartLiveViewAsync(ct);
             if (startErr is not EdsError.OK)
@@ -913,22 +1054,50 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 return (false, frameErr ?? "Live View frame not ready for AF");
             }
 
+            WriteAfSawBusy(false);
             var standaloneAfErr = await _camera.AutoFocusLiveViewAsync(ct);
             if (standaloneAfErr is EdsError.OK)
             {
+                bool sawBusy = false;
                 var deadline = Stopwatch.StartNew();
-                while (deadline.ElapsedMilliseconds < StandaloneAfWindowMs)
+                while (deadline.ElapsedMilliseconds < standaloneWindowMs)
                 {
                     var (fe, mem, info) = await _camera.GetLiveViewFrameAndInfoAsync(ct);
-                    if (fe is EdsError.OK && mem.Length > 2 && info.AfFrame?.InFocus == true)
+                    if (fe is EdsError.OK && mem.Length > 2)
+                    {
+                        if (info.AfBusy == true)
+                        {
+                            sawBusy = true;
+                        }
+                        if (info.AfFrame?.InFocus == true)
+                        {
+                            break;
+                        }
+                    }
+                    else if ((fe is EdsError.OK && mem.Length == 0)
+                        || fe is EdsError.ObjectNotReady or EdsError.DeviceBusy)
+                    {
+                        sawBusy = true;
+                    }
+
+                    await _camera.DrainEventsAsync(ct);
+                    if (ReadEvfState() != EvfStateReady || ReadAfSawBusy())
+                    {
+                        sawBusy = true;
+                    }
+
+                    if (standaloneMode == "quick"
+                        && sawBusy
+                        && ReadEvfState() == EvfStateReady
+                        && deadline.ElapsedMilliseconds >= QuickAfMinSettleMs)
                     {
                         break;
                     }
-                    await _camera.DrainEventsAsync(ct);
                     await Task.Delay(35, ct);
                 }
 
                 await CancelAfWithRetryLockedAsync(_camera, ct);
+                WriteAfSawBusy(false);
                 await WaitForConditionPolledAsync(
                     _camera,
                     () => ReadEvfState() == EvfStateReady,
@@ -942,7 +1111,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             _lastValidLvBytes = null;
             _lastValidLvUtc = DateTime.MinValue;
             return standaloneAfErr is EdsError.OK
-                ? (true, "Live View contrast AF locked and released")
+                ? (true, $"Live View AF ({standaloneMode}) locked and released")
                 : (false, $"AutoFocusLiveView returned {standaloneAfErr}");
         }
         catch (Exception ex) when (IsTransportFailure(ex))
@@ -977,6 +1146,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 DisarmAfSafetyTimerLocked();
                 await CancelAfWithRetryLockedAsync(_camera, ct);
                 _afInProgress = false;
+                WriteAfSawBusy(false);
             }
 
             // 2-3. Deterministic event-driven settle: wait for 0xD1B7 == 1 (LV/AF idle) and 0xC18B == 0.
@@ -1285,6 +1455,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             lock (_stateLock)
             {
                 _evfState = EvfStateOff;
+                _afSawBusy = false;
                 _cameraStatus = 0u;
                 _saveTo = 0u;
                 _availableShots = 0u;
@@ -1326,6 +1497,11 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 Console.WriteLine($"DriveMode was {driveMode}, switched to SingleShooting -> {setDriveErr}");
             }
 
+            if (_afMode is "quick" or "live_face")
+            {
+                await ApplyEvfAfSystemLockedAsync(cam, _afMode, ct);
+            }
+
             _camera = cam;
             _liveViewActive = false;
             _lastValidLvMadeAt = null;
@@ -1358,6 +1534,10 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 if (e.PtpCode == PtpPropEvfState)
                 {
                     _evfState = e.Value;
+                    if (e.Value != EvfStateReady)
+                    {
+                        _afSawBusy = true;
+                    }
                 }
                 else if (e.PtpCode == PtpPropSaveTo)
                 {
@@ -1529,7 +1709,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         }
     }
 
-    private void ArmAfSafetyTimerLocked(CanonCamera cam, long generation)
+    private void ArmAfSafetyTimerLocked(CanonCamera cam, long generation, int windowMs)
     {
         DisarmAfSafetyTimerLocked();
         var cts = new CancellationTokenSource();
@@ -1542,7 +1722,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             {
                 try
                 {
-                    await Task.Delay(AfWindowMs, token);
+                    await Task.Delay(windowMs, token);
                 }
                 catch (OperationCanceledException)
                 {
@@ -1577,12 +1757,14 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                         Console.Error.WriteLine($"AF safety cancel returned {err}");
                     }
                     _afInProgress = false;
+                    WriteAfSawBusy(false);
                     DisarmAfSafetyTimerLocked();
                 }
                 catch (Exception ex)
                 {
                     Console.Error.WriteLine($"AF safety cancel error: {ex.Message}");
                     _afInProgress = false;
+                    WriteAfSawBusy(false);
                     DisarmAfSafetyTimerLocked();
                 }
                 finally
@@ -1632,6 +1814,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         if (_camera is null) return;
         DisarmAfSafetyTimerLocked();
         _afInProgress = false;
+        WriteAfSawBusy(false);
         await CancelAfWithRetryLockedAsync(_camera, ct);
         await _camera.StopLiveViewAsync(ct);
         _liveViewActive = false;
@@ -1670,6 +1853,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         lock (_stateLock)
         {
             _evfState = EvfStateOff;
+            _afSawBusy = false;
             _cameraStatus = 0u;
             _saveTo = 0u;
             _availableShots = 0u;

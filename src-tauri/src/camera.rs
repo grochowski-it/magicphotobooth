@@ -135,6 +135,24 @@ impl CameraClient {
         Ok(())
     }
 
+    /// Switches Canon EOS Live View AF system (`quick` | `live_face` | `manual`) over USB WPD.
+    pub async fn set_af_mode(&self, mode: &str) -> Result<String, CommandError> {
+        let normalized = mode.trim().to_ascii_lowercase();
+        if !matches!(normalized.as_str(), "quick" | "live_face" | "manual") {
+            return Err(CommandError::CameraRequestFailed(format!(
+                "unsupported camera AF mode: {mode}"
+            )));
+        }
+        let path = format!("/?CMD=SetAfMode&param1={normalized}");
+        let body = self.get_text(&path, COMMAND_TIMEOUT).await?;
+        let trimmed = body.trim();
+        if matches!(trimmed, "quick" | "live_face" | "manual") {
+            Ok(trimmed.to_owned())
+        } else {
+            Ok(normalized)
+        }
+    }
+
     /// Reads the last captured filename (`/?slc=get&param1=lastcaptured&param2=`).
     pub async fn last_captured(&self) -> Result<String, CommandError> {
         let body = self
@@ -282,6 +300,13 @@ mod tests {
                             (StatusCode::OK, "DSC_0042.JPG\r\n")
                         } else if q == "CMD=Capture" || q == "CMD=CaptureNoAf" {
                             (StatusCode::OK, "DSC_0042.JPG")
+                        } else if let Some(mode) = q.strip_prefix("CMD=SetAfMode&param1=") {
+                            match mode {
+                                "quick" => (StatusCode::OK, "quick"),
+                                "live_face" => (StatusCode::OK, "live_face"),
+                                "manual" => (StatusCode::OK, "manual"),
+                                _ => (StatusCode::BAD_REQUEST, "invalid AF mode"),
+                            }
                         } else {
                             (StatusCode::OK, "OK")
                         }
@@ -358,6 +383,27 @@ mod tests {
             .await
             .expect("minimize_windows ok");
 
+        assert_eq!(
+            client.set_af_mode("quick").await.expect("set quick ok"),
+            "quick"
+        );
+        assert_eq!(
+            client
+                .set_af_mode("live_face")
+                .await
+                .expect("set live_face ok"),
+            "live_face"
+        );
+        assert_eq!(
+            client.set_af_mode("manual").await.expect("set manual ok"),
+            "manual"
+        );
+        let invalid_af = client
+            .set_af_mode("invalid_mode")
+            .await
+            .expect_err("invalid AF mode must fail");
+        assert!(matches!(invalid_af, CommandError::CameraRequestFailed(_)));
+
         let queries = recorded.lock().await.clone();
         assert_eq!(
             queries,
@@ -369,6 +415,9 @@ mod tests {
                 "CMD=CaptureNoAf",
                 "slc=get&param1=lastcaptured&param2=",
                 "CMD=All_Minimize",
+                "CMD=SetAfMode&param1=quick",
+                "CMD=SetAfMode&param1=live_face",
+                "CMD=SetAfMode&param1=manual",
             ]
         );
     }

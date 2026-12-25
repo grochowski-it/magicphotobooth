@@ -140,6 +140,13 @@ describe('Mock Camera Adapter — happy path & all backend fault modes', () => {
     const name2 = await ports.camera.getLastCaptured()
     expect(name1.ok && name2.ok && name1.value !== name2.value).toBe(true)
     expect(cap2.ok && name2.ok && cap2.value === name2.value).toBe(true)
+
+    const afQuick = await ports.camera.setAfMode('quick')
+    const afLiveFace = await ports.camera.setAfMode('live_face')
+    const afManual = await ports.camera.setAfMode('manual')
+    expect(afQuick).toEqual({ ok: true, value: 'quick' })
+    expect(afLiveFace).toEqual({ ok: true, value: 'live_face' })
+    expect(afManual).toEqual({ ok: true, value: 'manual' })
   })
 
   it('simulates sidecar_unreachable, canon_disconnected, liveview_unavailable, af_failed, capture_timeout, and non_jpeg_payload', async () => {

@@ -122,6 +122,14 @@ async fn camera_autofocus(
 }
 
 #[tauri::command]
+async fn camera_set_af_mode(
+    camera: State<'_, CameraClient>,
+    mode: String,
+) -> Result<String, CommandError> {
+    camera.set_af_mode(&mode).await
+}
+
+#[tauri::command]
 async fn camera_last_captured(camera: State<'_, CameraClient>) -> Result<String, CommandError> {
     camera.last_captured().await
 }
@@ -597,6 +605,7 @@ pub fn run() {
             camera_stop_live_view,
             camera_capture,
             camera_autofocus,
+            camera_set_af_mode,
             camera_last_captured,
             camera_preview_image,
             camera_captured_image,

@@ -1,6 +1,6 @@
 import { listen } from '@tauri-apps/api/event'
 import type { Result } from '@/domain/result'
-import type { PrintLayout } from '@/domain/types'
+import type { CameraAfMode, PrintLayout } from '@/domain/types'
 import { invokeResult, type BackendError } from '@/services/ipc'
 import type {
   ArchivePaths,
@@ -83,6 +83,13 @@ export function createTauriCameraPort(): CameraPort {
         'camera_autofocus',
         undefined,
         'Nie udało się uruchomić autofokusu (sprawdź, czy obiektyw jest przełączony na AF)',
+      )
+    },
+    setAfMode(mode: CameraAfMode): Promise<Result<string, BackendError>> {
+      return invokeResult<string>(
+        'camera_set_af_mode',
+        { mode },
+        'Nie udało się przełączyć trybu autofokusu aparatu Canon',
       )
     },
     getLastCaptured(): Promise<Result<string, BackendError>> {

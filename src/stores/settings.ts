@@ -3,8 +3,10 @@ import { defineStore } from 'pinia'
 import {
   clampCopies,
   clampCountdownDelayMs,
+  DEFAULT_AF_MODE,
   DEFAULT_CALIBRATION_SETTINGS,
   getLayoutSpec,
+  type CameraAfMode,
   type PrintLayout,
 } from '@/domain/types'
 import {
@@ -12,6 +14,7 @@ import {
   fetchCameraCapturedImage,
   getLastCapturedFilename,
   minimizeCameraWindows,
+  setCameraAfMode,
   triggerCameraAutofocus,
   triggerCameraCapture,
   type CameraStatus,
@@ -55,9 +58,14 @@ interface PersistedSettings {
   readonly selectedLayout?: PrintLayout
   readonly eventName?: string
   readonly autoPowerOffConfirmed?: boolean
+  readonly afMode?: CameraAfMode
   readonly useAutofocus?: boolean
   readonly frame4x6DataUrl?: string | null
   readonly frame2x6DataUrl?: string | null
+}
+
+function parsePersistedAfMode(value: unknown): CameraAfMode | undefined {
+  return value === 'quick' || value === 'live_face' || value === 'manual' ? value : undefined
 }
 
 function parsePersistedRecord(raw: string, includeDelay: boolean): PersistedSettings {
@@ -74,6 +82,7 @@ function parsePersistedRecord(raw: string, includeDelay: boolean): PersistedSett
     eventName: typeof rec.eventName === 'string' ? rec.eventName : undefined,
     autoPowerOffConfirmed:
       typeof rec.autoPowerOffConfirmed === 'boolean' ? rec.autoPowerOffConfirmed : undefined,
+    afMode: parsePersistedAfMode(rec.afMode),
     useAutofocus: typeof rec.useAutofocus === 'boolean' ? rec.useAutofocus : undefined,
     frame4x6DataUrl: typeof rec.frame4x6DataUrl === 'string' ? rec.frame4x6DataUrl : null,
     frame2x6DataUrl: typeof rec.frame2x6DataUrl === 'string' ? rec.frame2x6DataUrl : null,
@@ -139,7 +148,10 @@ export const useSettingsStore = defineStore('settings', () => {
   )
   const eventName = shallowRef<string>(initial.eventName ?? '')
   const autoPowerOffConfirmed = shallowRef<boolean>(initial.autoPowerOffConfirmed ?? false)
-  const useAutofocus = shallowRef<boolean>(initial.useAutofocus ?? true)
+  const afMode = shallowRef<CameraAfMode>(
+    initial.afMode ?? (initial.useAutofocus === false ? 'manual' : DEFAULT_AF_MODE),
+  )
+  const useAutofocus = computed<boolean>(() => afMode.value !== 'manual')
   const frame4x6DataUrl = shallowRef<string | null>(initial.frame4x6DataUrl ?? null)
   const frame2x6DataUrl = shallowRef<string | null>(initial.frame2x6DataUrl ?? null)
 
@@ -164,6 +176,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const isFocusingCamera = shallowRef<boolean>(false)
 
   let autoSaveTimer: number | null = null
+  let lastSyncedAfMode: CameraAfMode | null = null
 
   const activeLayoutSpec = computed(() => getLayoutSpec(selectedLayout.value))
   const isCameraConnected = computed(() => cameraStatus.value?.connected ?? false)
@@ -193,6 +206,7 @@ export const useSettingsStore = defineStore('settings', () => {
       selectedLayout: selectedLayout.value,
       eventName: eventName.value,
       autoPowerOffConfirmed: autoPowerOffConfirmed.value,
+      afMode: afMode.value,
       useAutofocus: useAutofocus.value,
       frame4x6DataUrl: frame4x6DataUrl.value,
       frame2x6DataUrl: frame2x6DataUrl.value,
@@ -228,9 +242,20 @@ export const useSettingsStore = defineStore('settings', () => {
     persist()
   }
 
-  function setUseAutofocus(enabled: boolean): void {
-    useAutofocus.value = enabled
+  async function setAfMode(mode: CameraAfMode): Promise<void> {
+    afMode.value = mode
     persist(true)
+    const res = await setCameraAfMode(mode)
+    lastSyncedAfMode = res.ok ? mode : null
+    if (!res.ok) {
+      lastSettingsError.value = res.error.message
+    } else {
+      lastSettingsError.value = null
+    }
+  }
+
+  function setUseAutofocus(enabled: boolean): void {
+    void setAfMode(enabled ? 'quick' : 'manual')
   }
 
   async function runCameraAutofocus(): Promise<boolean> {
@@ -322,10 +347,12 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   async function hydrateBackendConfig(): Promise<void> {
-    const [archRes, autoRes, hfpRes] = await Promise.all([
+    const targetAfMode = afMode.value
+    const [archRes, autoRes, hfpRes, afRes] = await Promise.all([
       setArchiveEventName(eventName.value),
       getAutostartEnabled(),
       getHfpFolders(),
+      setCameraAfMode(targetAfMode),
     ])
     if (archRes.ok) {
       archivePaths.value = archRes.value
@@ -335,6 +362,9 @@ export const useSettingsStore = defineStore('settings', () => {
     }
     if (hfpRes.ok) {
       hfpStatus.value = hfpRes.value
+    }
+    if (afRes.ok) {
+      lastSyncedAfMode = targetAfMode
     }
   }
 
@@ -348,7 +378,17 @@ export const useSettingsStore = defineStore('settings', () => {
 
     if (camRes.ok) {
       cameraStatus.value = camRes.value
+      if (!camRes.value.connected) {
+        lastSyncedAfMode = null
+      } else if (lastSyncedAfMode !== afMode.value) {
+        const targetMode = afMode.value
+        const syncRes = await setCameraAfMode(targetMode)
+        if (syncRes.ok) {
+          lastSyncedAfMode = targetMode
+        }
+      }
     } else {
+      lastSyncedAfMode = null
       cameraStatus.value = {
         connected: false,
         baseUrl: cameraStatus.value?.baseUrl ?? 'http://127.0.0.1:5513',
@@ -450,6 +490,7 @@ export const useSettingsStore = defineStore('settings', () => {
     lastSettingsError.value = null
     const res = await softRestartCameraBackend()
     isRestartingCamera.value = false
+    lastSyncedAfMode = null
     await refreshHardwareStatus()
     await refreshDiagnostics()
     if (!res.ok) {
@@ -605,6 +646,7 @@ export const useSettingsStore = defineStore('settings', () => {
     selectedLayout,
     eventName,
     autoPowerOffConfirmed,
+    afMode,
     useAutofocus,
     frame4x6DataUrl,
     frame2x6DataUrl,
@@ -639,6 +681,7 @@ export const useSettingsStore = defineStore('settings', () => {
     decrementCopies,
     setSelectedLayout,
     setAutoPowerOffConfirmed,
+    setAfMode,
     setUseAutofocus,
     runCameraAutofocus,
     loadMockFrameForLayout,

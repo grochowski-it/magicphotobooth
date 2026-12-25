@@ -1,7 +1,9 @@
 import { err, ok, type Result } from '@/domain/result'
 import {
+  DEFAULT_AF_MODE,
   DEFAULT_HFP_2X6_DIR,
   DEFAULT_HFP_4X6_DIR,
+  type CameraAfMode,
   type PrintLayout,
 } from '@/domain/types'
 import type { BackendError } from '@/services/ipc'
@@ -646,6 +648,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
   const stream = createMockCameraStream(enableWebcam)
   let shotSeq = 0
   let lastCapturedFilename: string | null = null
+  let _afMode: CameraAfMode = DEFAULT_AF_MODE
   const capturedFrames = new Map<string, ArrayBuffer>()
 
   let queueName = 'DS-RX1'
@@ -834,6 +837,13 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
       }
       return null
     })(async () => ok(undefined)),
+
+    setAfMode: guardFault((fault) => cameraFaultToError(fault.cameraFault))(
+      async (mode: CameraAfMode) => {
+        _afMode = mode
+        return ok(_afMode)
+      },
+    ),
 
     getLastCaptured: guardFault((fault) => cameraFaultToError(fault.cameraFault))(async () =>
       ok(lastCapturedFilename ?? '-'),
