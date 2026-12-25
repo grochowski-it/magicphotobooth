@@ -15,6 +15,13 @@ import {
   type MockFaultState,
 } from '@/services/adapters/mockFaults'
 import { checkBackendHealth } from '@/services/health'
+import {
+  getHotspotStatus,
+  regenerateHotspotPassphrase,
+  startHotspot,
+  stopHotspot,
+  updateHotspotConfig,
+} from '@/services/hotspot'
 import type { HealthPort } from '@/services/ports'
 
 function hasJpegSoiHeader(buffer: ArrayBuffer): boolean {
@@ -254,7 +261,7 @@ describe('Mock Printer, Archive & Remote Adapters', () => {
     expect(!archErr.ok && archErr.error.kind === 'printer_io').toBe(true)
   })
 
-  it('simulates remote pilot LAN info, token regeneration, port_busy, and no_lan', async () => {
+  it('simulates remote pilot LAN + HTTPS/mDNS info, token regeneration, port_busy, and no_lan', async () => {
     const ports = createMockHardwarePorts({ printDelayMs: 0, enableWebcam: false })
 
     const info1 = await ports.remote.getServerInfo()
@@ -264,6 +271,20 @@ describe('Mock Printer, Archive & Remote Adapters', () => {
       expect(info1.value.lanAvailable).toBe(true)
       expect(info1.value.url).toBe('http://192.168.1.50:3000')
       expect(info1.value.error).toBeNull()
+      expect(info1.value.httpsActive).toBe(true)
+      expect(info1.value.httpsPort).toBe(3443)
+      expect(info1.value.httpsHostname).toBe('fotobudka.local')
+      expect(info1.value.httpsUrl).toBe('https://fotobudka.local:3443')
+      expect(info1.value.httpsOperatorUrl).toBe(
+        `https://fotobudka.local:3443/?token=${info1.value.token}`,
+      )
+      expect(info1.value.httpsIpOperatorUrl).toBe(
+        `https://192.168.1.50:3443/?token=${info1.value.token}`,
+      )
+      expect(info1.value.caSetupUrl).toBe('http://192.168.1.50:3000/setup')
+      expect(info1.value.caCertUrl).toBe('http://192.168.1.50:3000/ca.crt')
+      expect(info1.value.mdnsActive).toBe(true)
+      expect(info1.value.httpsError).toBeNull()
     }
 
     const info2 = await ports.remote.regenerateToken()
@@ -271,11 +292,132 @@ describe('Mock Printer, Archive & Remote Adapters', () => {
 
     setMockFaultState({ remoteFault: 'port_busy' })
     const busyInfo = await ports.remote.getServerInfo()
-    expect(busyInfo.ok && !busyInfo.value.active && busyInfo.value.error !== null).toBe(true)
+    expect(
+      busyInfo.ok &&
+        !busyInfo.value.active &&
+        busyInfo.value.error !== null &&
+        !busyInfo.value.httpsActive &&
+        busyInfo.value.httpsError !== null,
+    ).toBe(true)
 
     setMockFaultState({ remoteFault: 'no_lan' })
     const noLanInfo = await ports.remote.getServerInfo()
-    expect(noLanInfo.ok && noLanInfo.value.active && !noLanInfo.value.lanAvailable).toBe(true)
+    expect(
+      noLanInfo.ok &&
+        noLanInfo.value.active &&
+        !noLanInfo.value.lanAvailable &&
+        !noLanInfo.value.mdnsActive,
+    ).toBe(true)
+  })
+
+  it('simulates offline Wi-Fi hotspot lifecycle (start, regeneratePassphrase, autoStart, stop) and updates pilot IP', async () => {
+    const ports = createMockHardwarePorts({ printDelayMs: 0, enableWebcam: false })
+    setHardwarePortsForTests(ports)
+
+    const initial = await getHotspotStatus()
+    expect(initial.ok).toBe(true)
+    if (!initial.ok) return
+    expect(initial.value.state).toBe('stopped')
+    expect(initial.value.active).toBe(false)
+    expect(initial.value.ssid).toBe('DIRECT-MM-Fotobudka')
+    expect(initial.value.adapterIp).toBeNull()
+    expect(initial.value.expectedIp).toBe('192.168.137.1')
+    expect(initial.value.wifiQrPayload).toContain('WIFI:T:WPA;S:DIRECT-MM-Fotobudka;P:')
+
+    const started = await startHotspot()
+    expect(started.ok).toBe(true)
+    if (started.ok) {
+      expect(started.value.state).toBe('running')
+      expect(started.value.active).toBe(true)
+      expect(started.value.adapterIp).toBe('192.168.137.1')
+      expect(started.value.connectedClients).toBeGreaterThanOrEqual(1)
+    }
+
+    // Active hotspot switches remote pilot LAN IP to 192.168.137.1
+    const remoteWhileHotspot = await ports.remote.getServerInfo()
+    expect(remoteWhileHotspot.ok).toBe(true)
+    if (remoteWhileHotspot.ok) {
+      expect(remoteWhileHotspot.value.url).toBe('http://192.168.137.1:3000')
+      expect(remoteWhileHotspot.value.httpsIpOperatorUrl).toContain('https://192.168.137.1:3443/')
+      expect(remoteWhileHotspot.value.caSetupUrl).toBe('http://192.168.137.1:3000/setup')
+    }
+
+    const oldPassphrase = initial.value.passphrase
+    const regen = await regenerateHotspotPassphrase()
+    expect(regen.ok).toBe(true)
+    if (regen.ok) {
+      expect(regen.value.passphrase).not.toBe(oldPassphrase)
+      expect(regen.value.passphrase.length).toBeGreaterThanOrEqual(8)
+      expect(regen.value.wifiQrPayload).toContain(`P:${regen.value.passphrase};;`)
+    }
+
+    const updated = await updateHotspotConfig({ autoStart: true })
+    expect(updated.ok && updated.value.autoStart).toBe(true)
+
+    const stopped = await stopHotspot()
+    expect(stopped.ok).toBe(true)
+    if (stopped.ok) {
+      expect(stopped.value.state).toBe('stopped')
+      expect(stopped.value.active).toBe(false)
+      expect(stopped.value.adapterIp).toBeNull()
+      expect(stopped.value.connectedClients).toBe(0)
+    }
+
+    // Negative validation via updateHotspotConfig facade: empty SSID, >32 UTF-8 bytes, passphrase <8 or >63 chars
+    const emptySsid = await updateHotspotConfig({ ssid: '   ' })
+    expect(emptySsid.ok).toBe(false)
+
+    // 17 Polish multi-byte characters = 34 UTF-8 bytes (> 32 byte 802.11 SSID limit)
+    const tooLongUtf8Ssid = await updateHotspotConfig({ ssid: 'Żółć'.repeat(5) })
+    expect(tooLongUtf8Ssid.ok).toBe(false)
+
+    const shortPass = await updateHotspotConfig({ passphrase: '1234567' })
+    expect(shortPass.ok).toBe(false)
+
+    const longPass = await updateHotspotConfig({ passphrase: 'a'.repeat(64) })
+    expect(longPass.ok).toBe(false)
+
+    // Wi-Fi QR escaping for special characters (;, :, \, ")
+    const escapedRes = await updateHotspotConfig({
+      ssid: 'MM:Foto;\\"1',
+      passphrase: 'Pass;1:2\\3"4',
+    })
+    expect(escapedRes.ok).toBe(true)
+    if (escapedRes.ok) {
+      expect(escapedRes.value.wifiQrPayload).toBe(
+        'WIFI:T:WPA;S:MM\\:Foto\\;\\\\\\"1;P:Pass\\;1\\:2\\\\3\\"4;;',
+      )
+    }
+
+    // Offline recovery transition: remoteFault 'no_lan' -> startHotspot() (192.168.137.1) -> stopHotspot()
+    setMockFaultState({ remoteFault: 'no_lan' })
+    const beforeHotspot = await ports.remote.getServerInfo()
+    expect(
+      beforeHotspot.ok &&
+        !beforeHotspot.value.lanAvailable &&
+        beforeHotspot.value.url === 'http://127.0.0.1:3000',
+    ).toBe(true)
+
+    const startedOffline = await startHotspot()
+    expect(startedOffline.ok && startedOffline.value.active).toBe(true)
+    const duringHotspot = await ports.remote.getServerInfo()
+    expect(
+      duringHotspot.ok &&
+        duringHotspot.value.lanAvailable &&
+        duringHotspot.value.url === 'http://192.168.137.1:3000' &&
+        duringHotspot.value.httpsIpOperatorUrl.includes('https://192.168.137.1:3443/'),
+    ).toBe(true)
+
+    const stoppedOffline = await stopHotspot()
+    expect(stoppedOffline.ok && !stoppedOffline.value.active).toBe(true)
+    const afterHotspot = await ports.remote.getServerInfo()
+    expect(
+      afterHotspot.ok &&
+        !afterHotspot.value.lanAvailable &&
+        afterHotspot.value.url === 'http://127.0.0.1:3000',
+    ).toBe(true)
+
+    setHardwarePortsForTests(null)
   })
 })
 

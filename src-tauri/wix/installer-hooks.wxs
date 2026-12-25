@@ -9,20 +9,20 @@
       Execute="immediate"
       Return="ignore" />
 
-    <!-- Open Windows Defender Firewall TCP 3000 for LAN Operator Pilot across Private/Public/Domain profiles -->
+    <!-- Idempotently open Windows Defender Firewall TCP 3000, TCP 3443 (HTTPS), and UDP 5353 (mDNS) across all profiles -->
     <CustomAction
       Id="AddMagicPhotoboothFirewallRule"
       Directory="System64Folder"
-      ExeCommand='[System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth LAN Pilot (TCP 3000)" dir=in action=allow protocol=TCP localport=3000 profile=any'
+      ExeCommand='[System64Folder]cmd.exe /s /c "[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot (TCP 3000)" &amp; [System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth LAN Pilot (TCP 3000)" dir=in action=allow protocol=TCP localport=3000 profile=any &amp; [System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot HTTPS (TCP 3443)" &amp; [System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth LAN Pilot HTTPS (TCP 3443)" dir=in action=allow protocol=TCP localport=3443 profile=any &amp; [System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth mDNS (UDP 5353)" &amp; [System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 profile=any"'
       Execute="deferred"
       Impersonate="no"
       Return="ignore" />
 
-    <!-- Remove firewall rule on full uninstall (keep on upgrade) -->
+    <!-- Remove all firewall rules on full uninstall (keep on upgrade) -->
     <CustomAction
       Id="RemoveMagicPhotoboothFirewallRule"
       Directory="System64Folder"
-      ExeCommand='[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot (TCP 3000)"'
+      ExeCommand='[System64Folder]cmd.exe /s /c "[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot (TCP 3000)" &amp; [System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot HTTPS (TCP 3443)" &amp; [System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth mDNS (UDP 5353)""'
       Execute="deferred"
       Impersonate="no"
       Return="ignore" />

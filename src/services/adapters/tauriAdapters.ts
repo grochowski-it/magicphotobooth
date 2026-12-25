@@ -13,6 +13,8 @@ import type {
   HardwarePorts,
   HealthPort,
   HfpFolderStatus,
+  HotspotPort,
+  HotspotStatus,
   KioskSyncPayload,
   OrchestrationReport,
   OrchestratorPort,
@@ -24,6 +26,7 @@ import type {
   RemoteTriggerPayload,
   SubmitPrintSheetRequest,
   UnlistenFn,
+  UpdateHotspotConfigRequest,
 } from '@/services/ports'
 
 export const REMOTE_TRIGGER_EVENT = 'remote-trigger'
@@ -322,6 +325,50 @@ export function createTauriRemotePort(): RemotePort {
   }
 }
 
+export function createTauriHotspotPort(): HotspotPort {
+  return {
+    getStatus(): Promise<Result<HotspotStatus, BackendError>> {
+      return invokeResult<HotspotStatus>(
+        'hotspot_get_status',
+        undefined,
+        'Nie udało się odczytać statusu hotspota Wi-Fi',
+      )
+    },
+    start(): Promise<Result<HotspotStatus, BackendError>> {
+      return invokeResult<HotspotStatus>(
+        'hotspot_start',
+        undefined,
+        'Nie udało się uruchomić hotspota Wi-Fi z laptopa',
+      )
+    },
+    stop(): Promise<Result<HotspotStatus, BackendError>> {
+      return invokeResult<HotspotStatus>(
+        'hotspot_stop',
+        undefined,
+        'Nie udało się zatrzymać hotspota Wi-Fi',
+      )
+    },
+    updateConfig(req: UpdateHotspotConfigRequest): Promise<Result<HotspotStatus, BackendError>> {
+      return invokeResult<HotspotStatus>(
+        'hotspot_update_config',
+        {
+          ssid: req.ssid ?? null,
+          passphrase: req.passphrase ?? null,
+          autoStart: req.autoStart ?? null,
+        },
+        'Nie udało się zapisać konfiguracji hotspota Wi-Fi',
+      )
+    },
+    regeneratePassphrase(): Promise<Result<HotspotStatus, BackendError>> {
+      return invokeResult<HotspotStatus>(
+        'hotspot_regenerate_passphrase',
+        undefined,
+        'Nie udało się wygenerować nowego hasła hotspota Wi-Fi',
+      )
+    },
+  }
+}
+
 export function createTauriHardwarePorts(): HardwarePorts {
   return {
     health: createTauriHealthPort(),
@@ -329,5 +376,6 @@ export function createTauriHardwarePorts(): HardwarePorts {
     printer: createTauriPrinterPort(),
     orchestrator: createTauriOrchestratorPort(),
     remote: createTauriRemotePort(),
+    hotspot: createTauriHotspotPort(),
   }
 }

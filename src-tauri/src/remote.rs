@@ -1,19 +1,26 @@
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, head, post};
 use axum::{Json, Router};
+use hyper::server::conn::http1;
+use hyper_util::rt::TokioIo;
+use hyper_util::service::TowerToHyperService;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
+use tokio_rustls::TlsAcceptor;
 use uuid::Uuid;
 
-use crate::diagnostics::{DiagnosticBuffer, DiagnosticEntry};
+use crate::diagnostics::{DiagnosticBuffer, DiagnosticEntry, DiagnosticLevel};
+use crate::mdns::MdnsAdvertiser;
 use crate::printer::PrintLayout;
+use crate::tls::{HTTPS_PORT, MDNS_HOSTNAME, TlsManager, collect_local_ipv4s};
 
 /// Frozen Snapshot v8 HTTP port for the mobile LAN operator pilot server.
 pub const REMOTE_PORT: u16 = 3000;
@@ -62,6 +69,16 @@ pub struct RemoteServerInfo {
     pub operator_url: String,
     pub token: String,
     pub error: Option<String>,
+    pub https_active: bool,
+    pub https_port: u16,
+    pub https_hostname: String,
+    pub https_url: String,
+    pub https_operator_url: String,
+    pub https_ip_operator_url: String,
+    pub ca_setup_url: String,
+    pub ca_cert_url: String,
+    pub mdns_active: bool,
+    pub https_error: Option<String>,
 }
 
 /// Live kiosk & hardware state synchronized from frontend/backend into the phone pilot.
@@ -95,6 +112,11 @@ pub struct RemoteState {
     pub printer_detail: String,
     pub active: bool,
     pub port: u16,
+    pub https_active: bool,
+    pub https_port: u16,
+    pub mdns_active: bool,
+    pub https_error: Option<String>,
+    pub preferred_ip: Option<Ipv4Addr>,
     pub operator_token: String,
     pub bind_error: Option<String>,
     pub last_test_shot_jpeg: Option<Vec<u8>>,
@@ -116,6 +138,11 @@ impl RemoteState {
             printer_detail: "Sprawdzanie drukarki…".to_owned(),
             active: false,
             port,
+            https_active: false,
+            https_port: HTTPS_PORT,
+            mdns_active: false,
+            https_error: None,
+            preferred_ip: None,
             operator_token: generate_operator_token(),
             bind_error: None,
             last_test_shot_jpeg: None,
@@ -129,10 +156,18 @@ impl RemoteState {
     }
 
     pub fn info(&self) -> RemoteServerInfo {
-        let ip = detect_local_ipv4();
+        let ip = self.preferred_ip.unwrap_or_else(detect_local_ipv4);
         let lan_available = ip != Ipv4Addr::LOCALHOST;
         let url = format!("http://{ip}:{}", self.port);
         let operator_url = format!("{url}/?token={}", self.operator_token);
+        let https_url = format!("https://{MDNS_HOSTNAME}:{}", self.https_port);
+        let https_operator_url = format!("{https_url}/?token={}", self.operator_token);
+        let https_ip_operator_url = format!(
+            "https://{ip}:{}/?token={}",
+            self.https_port, self.operator_token
+        );
+        let ca_setup_url = format!("{url}/setup");
+        let ca_cert_url = format!("{url}/ca.crt");
         RemoteServerInfo {
             active: self.active,
             lan_available,
@@ -141,6 +176,16 @@ impl RemoteState {
             operator_url,
             token: self.operator_token.clone(),
             error: self.bind_error.clone(),
+            https_active: self.https_active,
+            https_port: self.https_port,
+            https_hostname: MDNS_HOSTNAME.to_owned(),
+            https_url,
+            https_operator_url,
+            https_ip_operator_url,
+            ca_setup_url,
+            ca_cert_url,
+            mdns_active: self.mdns_active,
+            https_error: self.https_error.clone(),
         }
     }
 }
@@ -153,6 +198,7 @@ fn generate_operator_token() -> String {
 struct RouterState {
     shared: Arc<Mutex<RemoteState>>,
     diagnostics: Arc<Mutex<DiagnosticBuffer>>,
+    ca_cert_pem: Option<Arc<String>>,
     on_trigger: TriggerHandler,
     on_action: ActionHandler,
 }
@@ -220,21 +266,36 @@ struct DiagnosticsResponse {
     formatted_text: String,
 }
 
-/// Builds the authenticated LAN `axum` operator pilot router (`ADR-0004`).
+/// Builds the authenticated LAN `axum` operator pilot router without CA PEM (test helper).
+#[cfg(test)]
 pub fn build_router(
     shared: Arc<Mutex<RemoteState>>,
     diagnostics: Arc<Mutex<DiagnosticBuffer>>,
     on_trigger: TriggerHandler,
     on_action: ActionHandler,
 ) -> Router {
+    build_router_with_ca(shared, diagnostics, None, on_trigger, on_action)
+}
+
+/// Builds the operator pilot router with optional public Root CA PEM for `/ca.crt` & `/setup`.
+pub fn build_router_with_ca(
+    shared: Arc<Mutex<RemoteState>>,
+    diagnostics: Arc<Mutex<DiagnosticBuffer>>,
+    ca_cert_pem: Option<Arc<String>>,
+    on_trigger: TriggerHandler,
+    on_action: ActionHandler,
+) -> Router {
     let router_state = RouterState {
         shared,
         diagnostics,
+        ca_cert_pem,
         on_trigger,
         on_action,
     };
     Router::new()
         .route("/", get(serve_mobile_page))
+        .route("/ca.crt", get(serve_ca_cert))
+        .route("/setup", get(serve_ca_setup_page))
         .route("/manifest.webmanifest", get(serve_pwa_manifest))
         .route("/sw.js", get(serve_pwa_sw))
         .route("/icon.svg", get(serve_pwa_icon))
@@ -251,14 +312,249 @@ pub fn build_router(
         .with_state(router_state)
 }
 
-/// Binds and serves the LAN operator pilot server on `0.0.0.0:<port>`.
+/// Binds and serves dual-stack HTTP (`:3000`) + HTTPS (`:3443`, `ADR-0006`) + mDNS (`fotobudka.local`).
+#[allow(clippy::too_many_arguments)]
 pub async fn run_server(
     shared: Arc<Mutex<RemoteState>>,
     diagnostics: Arc<Mutex<DiagnosticBuffer>>,
     port: u16,
+    https_port: u16,
+    tls_dir: PathBuf,
+    network_refresh: Arc<Notify>,
+    mdns_slot: Arc<StdMutex<Option<MdnsAdvertiser>>>,
     on_trigger: TriggerHandler,
     on_action: ActionHandler,
 ) {
+    // 1. Initialize persistent Root CA + dynamic leaf certificate without blocking Tokio.
+    let tls_init = tokio::task::spawn_blocking(move || TlsManager::init(&tls_dir)).await;
+    let tls_manager: Option<Arc<TlsManager>> = match tls_init {
+        Ok(Ok(mgr)) => Some(Arc::new(mgr)),
+        Ok(Err(err)) => {
+            let msg = format!("Błąd inicjalizacji lokalnego HTTPS/CA: {err}");
+            {
+                let mut guard = shared.lock().await;
+                guard.https_active = false;
+                guard.https_error = Some(msg.clone());
+            }
+            diagnostics
+                .lock()
+                .await
+                .push(DiagnosticLevel::Warn, "tls", msg);
+            None
+        }
+        Err(err) => {
+            let msg = format!("Błąd wątku inicjalizacji TLS: {err}");
+            {
+                let mut guard = shared.lock().await;
+                guard.https_active = false;
+                guard.https_error = Some(msg.clone());
+            }
+            diagnostics
+                .lock()
+                .await
+                .push(DiagnosticLevel::Warn, "tls", msg);
+            None
+        }
+    };
+
+    let ca_cert_pem = tls_manager
+        .as_ref()
+        .map(|mgr| Arc::new(mgr.ca_cert_pem().to_owned()));
+
+    let app = build_router_with_ca(
+        Arc::clone(&shared),
+        Arc::clone(&diagnostics),
+        ca_cert_pem,
+        on_trigger,
+        on_action,
+    );
+
+    // 2. Start HTTPS :3443 + mDNS `fotobudka.local.` + dynamic IP/SoftAP watcher (non-fatal if failed).
+    if let Some(mgr) = tls_manager {
+        match mgr.build_server_config() {
+            Ok(server_config) => {
+                let https_addr = SocketAddr::from(([0, 0, 0, 0], https_port));
+                match TcpListener::bind(https_addr).await {
+                    Ok(https_listener) => {
+                        {
+                            let mut guard = shared.lock().await;
+                            guard.https_active = true;
+                            guard.https_port = https_port;
+                            guard.https_error = None;
+                        }
+
+                        let https_app = app.clone();
+                        tokio::spawn(async move {
+                            let acceptor = TlsAcceptor::from(server_config);
+                            loop {
+                                let (tcp_stream, _peer) = match https_listener.accept().await {
+                                    Ok(conn) => conn,
+                                    Err(err) => {
+                                        log::warn!("HTTPS accept error: {err}");
+                                        tokio::time::sleep(Duration::from_millis(50)).await;
+                                        continue;
+                                    }
+                                };
+                                let _ = tcp_stream.set_nodelay(true);
+                                let acceptor = acceptor.clone();
+                                let router = https_app.clone();
+                                tokio::spawn(async move {
+                                    let Ok(Ok(tls_stream)) = tokio::time::timeout(
+                                        Duration::from_secs(10),
+                                        acceptor.accept(tcp_stream),
+                                    )
+                                    .await
+                                    else {
+                                        return;
+                                    };
+                                    let io = TokioIo::new(tls_stream);
+                                    let service = TowerToHyperService::new(router);
+                                    let _ =
+                                        http1::Builder::new().serve_connection(io, service).await;
+                                });
+                            }
+                        });
+
+                        // Start mDNS responder for `fotobudka.local.` on active IPv4 interfaces.
+                        let mdns_slot_init = Arc::clone(&mdns_slot);
+                        let initial_preferred = shared.lock().await.preferred_ip;
+                        let mdns_res = tokio::task::spawn_blocking(move || {
+                            let mut ips = collect_local_ipv4s();
+                            if let Some(ip) = initial_preferred {
+                                ips.insert(ip);
+                            }
+                            let advertiser = MdnsAdvertiser::start(https_port, &ips)?;
+                            let mut guard =
+                                mdns_slot_init.lock().unwrap_or_else(|e| e.into_inner());
+                            *guard = Some(advertiser);
+                            Ok::<(), String>(())
+                        })
+                        .await;
+
+                        match mdns_res {
+                            Ok(Ok(())) => {
+                                shared.lock().await.mdns_active = true;
+                            }
+                            Ok(Err(err)) => {
+                                shared.lock().await.mdns_active = false;
+                                diagnostics
+                                    .lock()
+                                    .await
+                                    .push(DiagnosticLevel::Warn, "mdns", err);
+                            }
+                            Err(err) => {
+                                shared.lock().await.mdns_active = false;
+                                diagnostics.lock().await.push(
+                                    DiagnosticLevel::Warn,
+                                    "mdns",
+                                    format!("Błąd wątku startu mDNS: {err}"),
+                                );
+                            }
+                        }
+
+                        // Background network watcher: refreshes leaf SAN + restarts mDNS when LAN or SoftAP changes.
+                        let watcher_mgr = Arc::clone(&mgr);
+                        let watcher_shared = Arc::clone(&shared);
+                        let watcher_mdns = Arc::clone(&mdns_slot);
+                        let watcher_diag = Arc::clone(&diagnostics);
+                        tokio::spawn(async move {
+                            loop {
+                                let triggered_explicitly = tokio::select! {
+                                    () = tokio::time::sleep(Duration::from_secs(8)) => false,
+                                    () = network_refresh.notified() => true,
+                                };
+
+                                let extra_ips: Vec<Ipv4Addr> = watcher_shared
+                                    .lock()
+                                    .await
+                                    .preferred_ip
+                                    .into_iter()
+                                    .collect();
+
+                                let mgr_step = Arc::clone(&watcher_mgr);
+                                let mdns_step = Arc::clone(&watcher_mdns);
+                                let step_res = tokio::task::spawn_blocking(move || {
+                                    let (changed, ips) =
+                                        mgr_step.refresh_if_ips_changed(&extra_ips)?;
+                                    let mut mdns_ok: Option<Result<(), String>> = None;
+                                    if changed || triggered_explicitly {
+                                        let mut guard =
+                                            mdns_step.lock().unwrap_or_else(|e| e.into_inner());
+                                        if let Some(adv) = guard.as_mut() {
+                                            mdns_ok = Some(adv.restart_with_ips(&ips));
+                                        } else {
+                                            match MdnsAdvertiser::start(https_port, &ips) {
+                                                Ok(adv) => {
+                                                    *guard = Some(adv);
+                                                    mdns_ok = Some(Ok(()));
+                                                }
+                                                Err(err) => {
+                                                    mdns_ok = Some(Err(err));
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Ok::<Option<Result<(), String>>, crate::tls::TlsError>(mdns_ok)
+                                })
+                                .await;
+
+                                match step_res {
+                                    Ok(Ok(Some(Ok(())))) => {
+                                        watcher_shared.lock().await.mdns_active = true;
+                                    }
+                                    Ok(Ok(Some(Err(err)))) => {
+                                        watcher_shared.lock().await.mdns_active = false;
+                                        watcher_diag.lock().await.push(
+                                            DiagnosticLevel::Warn,
+                                            "mdns",
+                                            err,
+                                        );
+                                    }
+                                    Ok(Err(err)) => {
+                                        watcher_diag.lock().await.push(
+                                            DiagnosticLevel::Warn,
+                                            "tls",
+                                            format!(
+                                                "Nie udało się odświeżyć certyfikatu TLS: {err}"
+                                            ),
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        });
+                    }
+                    Err(err) => {
+                        let msg =
+                            format!("Nie można uruchomić HTTPS na porcie {https_port}: {err}");
+                        {
+                            let mut guard = shared.lock().await;
+                            guard.https_active = false;
+                            guard.https_error = Some(msg.clone());
+                        }
+                        diagnostics
+                            .lock()
+                            .await
+                            .push(DiagnosticLevel::Warn, "tls", msg);
+                    }
+                }
+            }
+            Err(err) => {
+                let msg = format!("Błąd konfiguracji serwera TLS: {err}");
+                {
+                    let mut guard = shared.lock().await;
+                    guard.https_active = false;
+                    guard.https_error = Some(msg.clone());
+                }
+                diagnostics
+                    .lock()
+                    .await
+                    .push(DiagnosticLevel::Warn, "tls", msg);
+            }
+        }
+    }
+
+    // 3. Always serve HTTP :3000 (CA onboarding `/ca.crt`, `/setup`, ping & Plan B fallback).
     let bind_addr = SocketAddr::from(([0, 0, 0, 0], port));
     match TcpListener::bind(bind_addr).await {
         Ok(listener) => {
@@ -268,7 +564,6 @@ pub async fn run_server(
                 guard.bind_error = None;
             }
 
-            let app = build_router(Arc::clone(&shared), diagnostics, on_trigger, on_action);
             if let Err(err) = axum::serve(listener, app).await {
                 let mut guard = shared.lock().await;
                 guard.active = false;
@@ -456,6 +751,52 @@ async fn serve_pwa_icon_512() -> Response {
 
 async fn handle_ping() -> StatusCode {
     StatusCode::NO_CONTENT
+}
+
+async fn serve_ca_cert(State(state): State<RouterState>) -> Response {
+    let Some(pem) = state.ca_cert_pem.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Lokalny certyfikat CA nie jest jeszcze gotowy.",
+        )
+            .into_response();
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "application/x-x509-ca-cert"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"MagicznyMoment-CA.crt\"",
+            ),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        pem.as_str().to_owned(),
+    )
+        .into_response()
+}
+
+async fn serve_ca_setup_page(State(state): State<RouterState>) -> Response {
+    let info = state.shared.lock().await.info();
+    let html = CA_SETUP_HTML
+        .replace("__HTTPS_URL__", &info.https_url)
+        .replace(
+            "__HTTPS_IP_URL__",
+            info.https_ip_operator_url
+                .split('?')
+                .next()
+                .unwrap_or(&info.https_url),
+        );
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        html,
+    )
+        .into_response()
 }
 
 async fn serve_mobile_page(
@@ -1745,6 +2086,67 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
 </html>
 "##;
 
+const CA_SETUP_HTML: &str = r##"<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B1220" />
+  <title>Magiczny Moment — Certyfikat HTTPS (jednorazowa konfiguracja)</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; background: #0B1220; color: #F1EFEA; font-family: Georgia, serif; padding: 20px 16px 36px; display: flex; justify-content: center; }
+    .wrap { width: 100%; max-width: 460px; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: #111B2E; border: 1px solid rgba(214,186,115,0.28); border-radius: 18px; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+    h1 { margin: 0; font-size: 22px; color: #DFC88A; }
+    h2 { margin: 0; font-size: 16px; color: #DFC88A; }
+    p, li { margin: 0; font-size: 14px; line-height: 1.5; color: #C5CBD6; }
+    ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+    strong { color: #F1EFEA; }
+    .btn { display: flex; align-items: center; justify-content: center; text-decoration: none; min-height: 52px; border-radius: 999px; font-weight: 700; font-size: 15px; padding: 12px 18px; text-align: center; }
+    .btn-primary { background: #D6BA73; color: #0E1729; }
+    .btn-secondary { background: #1A263D; color: #F1EFEA; border: 1px solid rgba(214,186,115,0.35); }
+    .badge { display: inline-block; align-self: flex-start; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: #4CC38A; background: rgba(76,195,138,0.12); border: 1px solid rgba(76,195,138,0.35); border-radius: 999px; padding: 4px 10px; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="card">
+      <span class="badge">100% offline · 0 zł · raz na zawsze</span>
+      <h1>Zaufany certyfikat HTTPS fotobudki</h1>
+      <p>Zainstaluj ten lokalny certyfikat <strong>tylko raz</strong> na swoim telefonie operatora, aby odblokować zieloną kłódkę HTTPS, natywną instalację aplikacji <strong>PWA</strong> oraz biometrię na każdym weselu bez internetu.</p>
+      <a class="btn btn-primary" href="/ca.crt" download="MagicznyMoment-CA.crt">1. Pobierz certyfikat MagicznyMoment-CA.crt</a>
+    </section>
+
+    <section class="card">
+      <h2>Android (Chrome / Brave, Android 10–15)</h2>
+      <ol>
+        <li>Pobierz plik przyciskiem powyżej.</li>
+        <li>Otwórz <strong>Ustawienia → Bezpieczeństwo → Szyfrowanie i dane logowania → Zainstaluj certyfikat → Certyfikat CA</strong> <em>(WAŻNE: wybierz „Certyfikat CA”, NIE „VPN i aplikacje”!)</em>.</li>
+        <li>Wybierz pobrany plik <strong>MagicznyMoment-CA.crt</strong> i potwierdź instalację.</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2>iPhone / iPad (Safari, iOS 13–18)</h2>
+      <ol>
+        <li>Otwórz tę stronę w <strong>Safari</strong> i pobierz certyfikat → stuknij <strong>Pozwól</strong>.</li>
+        <li>Wejdź w <strong>Ustawienia → Pobrano profil → Instaluj</strong>.</li>
+        <li><strong>KRYTYCZNE:</strong> wejdź w <strong>Ustawienia → Ogólne → To urządzenie → Ustawienia zaufania certyfikatów</strong> i włącz przełącznik przy <strong>Magiczny Moment Local CA</strong>.</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2>2. Gotowe — zeskanuj główny QR Pilota</h2>
+      <p>Po zainstalowaniu certyfikatu wróć na panel operatora fotobudki i zeskanuj główny kod QR Pilota (HTTPS). Możesz też sprawdzić połączenie poniżej:</p>
+      <a class="btn btn-secondary" href="__HTTPS_URL__">Sprawdź __HTTPS_URL__</a>
+      <a class="btn btn-secondary" href="__HTTPS_IP_URL__">Fallback po IP: __HTTPS_IP_URL__</a>
+    </section>
+  </main>
+</body>
+</html>
+"##;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1923,5 +2325,74 @@ mod tests {
             .expect("POST /api/trigger");
         assert_eq!(res.status(), StatusCode::CONFLICT);
         assert!(captured.lock().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ca_crt_and_setup_endpoints_are_public_with_exact_headers() {
+        let shared = Arc::new(Mutex::new(RemoteState::new(REMOTE_PORT)));
+        let diag = Arc::new(Mutex::new(DiagnosticBuffer::new()));
+        let fake_ca_pem = Arc::new(
+            "-----BEGIN CERTIFICATE-----\nMIIBTEST\n-----END CERTIFICATE-----\n".to_owned(),
+        );
+
+        let app = build_router_with_ca(
+            shared,
+            diag,
+            Some(fake_ca_pem),
+            Arc::new(|_| Ok(())),
+            Arc::new(|_| Ok(())),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().expect("local addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::new();
+        let base_url = format!("http://{addr}");
+
+        let ca_res = client
+            .get(format!("{base_url}/ca.crt"))
+            .send()
+            .await
+            .expect("GET /ca.crt");
+        assert_eq!(ca_res.status(), StatusCode::OK);
+        assert_eq!(
+            ca_res
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/x-x509-ca-cert")
+        );
+        assert_eq!(
+            ca_res
+                .headers()
+                .get(header::CONTENT_DISPOSITION)
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"MagicznyMoment-CA.crt\"")
+        );
+        let ca_body = ca_res.text().await.expect("ca body");
+        assert!(ca_body.starts_with("-----BEGIN CERTIFICATE-----"));
+        assert!(!ca_body.contains("PRIVATE KEY"));
+
+        let setup_res = client
+            .get(format!("{base_url}/setup"))
+            .send()
+            .await
+            .expect("GET /setup");
+        assert_eq!(setup_res.status(), StatusCode::OK);
+        assert_eq!(
+            setup_res
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("text/html; charset=utf-8")
+        );
+        let setup_body = setup_res.text().await.expect("setup body");
+        assert!(setup_body.contains("/ca.crt"));
+        assert!(setup_body.contains("Certyfikat CA"));
+        assert!(setup_body.contains("Ustawienia zaufania certyfikatów"));
     }
 }

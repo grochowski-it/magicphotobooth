@@ -6,16 +6,21 @@ import {
   BellIcon,
   CameraIcon,
   CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   Columns2Icon,
   FocusIcon,
   FolderArchiveIcon,
   ImageIcon,
   ImagePlusIcon,
+  KeyRoundIcon,
   LogOutIcon,
   PlayIcon,
   PrinterIcon,
+  RadioIcon,
   RefreshCwIcon,
   RotateCcwIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   Trash2Icon,
   WifiIcon,
@@ -63,6 +68,8 @@ const {
   printerStatus,
   archivePaths,
   remoteInfo,
+  hotspotStatus,
+  isTogglingHotspot,
   autostartEnabled,
   diagnosticLogs,
   isCameraConnected,
@@ -90,6 +97,9 @@ const {
   refreshDiagnostics,
   resolveDiagnostic,
   regeneratePilotQr,
+  toggleHotspot,
+  toggleHotspotAutoStart,
+  regenerateHotspotPassphrase,
   toggleAutostart,
   softRestartCamera,
   quitToWindowsDesktop,
@@ -103,11 +113,68 @@ const { startSession, cancelSession } = sessionStore
 const frame4x6Input = useTemplateRef<HTMLInputElement>('frame4x6Input')
 const frame2x6Input = useTemplateRef<HTMLInputElement>('frame2x6Input')
 
+type PilotQrMode = 'https_mdns' | 'https_ip' | 'http'
+
 const qrDataUrl = shallowRef<string>('')
+const caSetupQrDataUrl = shallowRef<string>('')
+const wifiQrDataUrl = shallowRef<string>('')
+const pilotQrMode = shallowRef<PilotQrMode>('https_mdns')
+const showCaInstallCard = shallowRef<boolean>(false)
+const showHotspotDetails = shallowRef<boolean>(false)
 const frameNotice = shallowRef<string | null>(null)
 const frameWarning = shallowRef<string | null>(null)
 const exitArmed = shallowRef(false)
 let exitTimer: number | null = null
+
+const effectivePilotQrMode = computed<PilotQrMode>(() => {
+  const info = remoteInfo.value
+  if (!info || !info.httpsActive) {
+    return 'http'
+  }
+  if (pilotQrMode.value === 'https_mdns' && !info.mdnsActive) {
+    return 'https_ip'
+  }
+  return pilotQrMode.value
+})
+
+const activePilotQrUrl = computed<string>(() => {
+  const info = remoteInfo.value
+  if (!info) return ''
+  switch (effectivePilotQrMode.value) {
+    case 'https_mdns':
+      return info.httpsOperatorUrl || info.httpsIpOperatorUrl || info.operatorUrl
+    case 'https_ip':
+      return info.httpsIpOperatorUrl || info.httpsOperatorUrl || info.operatorUrl
+    case 'http':
+      return info.operatorUrl
+  }
+})
+
+const activePilotDisplayUrl = computed<string>(() => {
+  const info = remoteInfo.value
+  if (!info) return 'http://127.0.0.1:3000'
+  switch (effectivePilotQrMode.value) {
+    case 'https_mdns':
+      return info.httpsUrl || `https://${info.httpsHostname}:${info.httpsPort}`
+    case 'https_ip':
+      return (info.httpsIpOperatorUrl.split('?')[0] ?? '').replace(/\/$/, '') || info.httpsUrl
+    case 'http':
+      return info.url || 'http://127.0.0.1:3000'
+  }
+})
+
+const hotspotStateLabel = computed<string>(() => {
+  const st = hotspotStatus.value
+  if (!st) return 'Sprawdzanie…'
+  if (st.active) {
+    const ip = st.adapterIp ?? st.expectedIp
+    return `Aktywny · ${ip} · Połączone telefony: ${st.connectedClients}`
+  }
+  if (st.state === 'starting') return 'Uruchamianie sieci Wi-Fi…'
+  if (st.state === 'unsupported') return 'Karta Wi-Fi nie obsługuje SoftAP'
+  if (st.state === 'error') return 'Błąd uruchamiania hotspota'
+  return 'Wyłączony'
+})
 
 const isSessionIdle = computed(() => sessionState.value.kind === 'idle')
 
@@ -172,26 +239,53 @@ const eventNameInput = computed<string>({
   },
 })
 
-async function renderQrImage(url: string | undefined): Promise<void> {
-  if (!url) {
-    qrDataUrl.value = ''
-    return
+async function buildQrDataUrl(payload: string | undefined, width = 280): Promise<string> {
+  if (!payload) {
+    return ''
   }
   try {
-    qrDataUrl.value = await QRCode.toDataURL(url, {
+    return await QRCode.toDataURL(payload, {
       margin: 2,
-      width: 280,
+      width,
       color: { dark: '#0E1729', light: '#F7F5EF' },
     })
   } catch {
-    qrDataUrl.value = ''
+    return ''
   }
 }
 
+async function renderQrImage(url: string | undefined): Promise<void> {
+  qrDataUrl.value = await buildQrDataUrl(url, 280)
+}
+
+async function renderCaSetupQrImage(url: string | undefined): Promise<void> {
+  caSetupQrDataUrl.value = await buildQrDataUrl(url, 220)
+}
+
+async function renderWifiQrImage(payload: string | undefined): Promise<void> {
+  wifiQrDataUrl.value = await buildQrDataUrl(payload, 240)
+}
+
 watch(
-  () => remoteInfo.value?.operatorUrl,
+  activePilotQrUrl,
   (url) => {
     void renderQrImage(url)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => remoteInfo.value?.caSetupUrl,
+  (url) => {
+    void renderCaSetupQrImage(url)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => hotspotStatus.value?.wifiQrPayload,
+  (payload) => {
+    void renderWifiQrImage(payload)
   },
   { immediate: true },
 )
@@ -203,7 +297,9 @@ watch(open, (isOpen) => {
     exitArmed.value = false
     void refreshHardwareStatus()
     void refreshDiagnostics()
-    void renderQrImage(remoteInfo.value?.operatorUrl)
+    void renderQrImage(activePilotQrUrl.value)
+    void renderCaSetupQrImage(remoteInfo.value?.caSetupUrl)
+    void renderWifiQrImage(hotspotStatus.value?.wifiQrPayload)
   }
 })
 
@@ -529,54 +625,304 @@ async function handleExitToDesktop(): Promise<void> {
 
         <Separator />
 
-        <!-- 3. Pilot operatora (QR dataURL + token offline + jawny błąd portu/LAN) -->
-        <section class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-surface-deep p-4 sm:flex-nowrap">
-          <div class="flex min-w-0 flex-1 flex-col gap-2.5">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-base font-medium text-foreground">Pilot na telefon</span>
-              <Badge :variant="remoteInfo?.active && remoteInfo?.lanAvailable ? 'success' : 'destructive'">
-                <WifiIcon data-icon="inline-start" />
-                {{
-                  remoteInfo?.active && remoteInfo?.lanAvailable
-                    ? 'Gotowy w Wi-Fi'
-                    : !remoteInfo?.active
-                      ? 'Port :3000 nieaktywny'
-                      : 'Brak sieci Wi-Fi'
-                }}
-              </Badge>
+        <!-- 3. Pilot operatora (ADR-0006: Lokalny HTTPS :3443 + mDNS + fallback IP/HTTP + instalator CA) -->
+        <section class="flex flex-col gap-3.5 rounded-xl border border-border bg-surface-deep p-4">
+          <div class="flex flex-wrap items-center justify-between gap-4 sm:flex-nowrap">
+            <div class="flex min-w-0 flex-1 flex-col gap-2.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-base font-medium text-foreground">Pilot na telefon</span>
+                <Badge :variant="remoteInfo?.active && remoteInfo?.lanAvailable ? 'success' : 'destructive'">
+                  <WifiIcon data-icon="inline-start" />
+                  {{
+                    remoteInfo?.active && remoteInfo?.lanAvailable
+                      ? 'Gotowy w Wi-Fi'
+                      : !remoteInfo?.active
+                        ? 'Port :3000 nieaktywny'
+                        : 'Brak sieci Wi-Fi'
+                  }}
+                </Badge>
+                <Badge
+                  v-if="remoteInfo?.httpsActive"
+                  variant="success"
+                >
+                  <ShieldCheckIcon data-icon="inline-start" />
+                  {{ remoteInfo.mdnsActive ? `HTTPS :${remoteInfo.httpsPort} + mDNS` : `HTTPS :${remoteInfo.httpsPort} (IP)` }}
+                </Badge>
+                <Badge v-else variant="secondary">
+                  HTTP :{{ remoteInfo?.port ?? 3000 }} (Plan B)
+                </Badge>
+              </div>
+
+              <p class="text-xs leading-relaxed text-muted-foreground">
+                Zeskanuj kod QR aparatem telefonu. Dostęp zabezpieczony tokenem (wyłącznie dla operatora).
+              </p>
+
+              <!-- Przełącznik trybu QR Pilota -->
+              <div
+                class="grid grid-cols-3 gap-2"
+                role="radiogroup"
+                aria-label="Tryb adresu QR pilota operatora"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  :disabled="!remoteInfo?.httpsActive || !remoteInfo?.mdnsActive"
+                  :aria-checked="effectivePilotQrMode === 'https_mdns'"
+                  :class="[
+                    'touch-target flex min-h-12 cursor-pointer items-center justify-center rounded-lg border px-2 py-1.5 text-center text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                    effectivePilotQrMode === 'https_mdns'
+                      ? 'border-primary bg-primary/15 text-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                  ]"
+                  @click="pilotQrMode = 'https_mdns'"
+                >
+                  fotobudka.local (HTTPS)
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  :disabled="!remoteInfo?.httpsActive"
+                  :aria-checked="effectivePilotQrMode === 'https_ip'"
+                  :class="[
+                    'touch-target flex min-h-12 cursor-pointer items-center justify-center rounded-lg border px-2 py-1.5 text-center text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                    effectivePilotQrMode === 'https_ip'
+                      ? 'border-primary bg-primary/15 text-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                  ]"
+                  @click="pilotQrMode = 'https_ip'"
+                >
+                  Adres IP (HTTPS)
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  :aria-checked="effectivePilotQrMode === 'http'"
+                  :class="[
+                    'touch-target flex min-h-12 cursor-pointer items-center justify-center rounded-lg border px-2 py-1.5 text-center text-xs font-semibold transition-colors',
+                    effectivePilotQrMode === 'http'
+                      ? 'border-primary bg-primary/15 text-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                  ]"
+                  @click="pilotQrMode = 'http'"
+                >
+                  HTTP :3000
+                </button>
+              </div>
+
+              <p
+                v-if="remoteInfo?.error"
+                class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs font-medium text-[var(--destructive-text)]"
+              >
+                {{ remoteInfo.error }}
+              </p>
+              <p
+                v-if="remoteInfo?.httpsError"
+                class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs font-medium text-[var(--destructive-text)]"
+              >
+                HTTPS fallback: {{ remoteInfo.httpsError }} — użyj trybu HTTP :3000.
+              </p>
+
+              <span class="truncate text-xs text-text-meta tabular-nums">
+                {{ activePilotDisplayUrl }}
+              </span>
+
+              <Button
+                variant="secondary"
+                size="sm"
+                class="touch-target min-h-12 self-start px-4"
+                @click="regeneratePilotQr"
+              >
+                <RefreshCwIcon data-icon="inline-start" />
+                Nowy kod QR
+              </Button>
             </div>
-            <p class="text-xs leading-relaxed text-muted-foreground">
-              Zeskanuj kod QR aparatem telefonu. Dostęp zabezpieczony tokenem (wyłącznie dla operatora).
-            </p>
-            <p
-              v-if="remoteInfo?.error"
-              class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs font-medium text-[var(--destructive-text)]"
+
+            <div
+              v-if="qrDataUrl"
+              class="flex size-[156px] shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-[#F7F5EF] p-2"
             >
-              {{ remoteInfo.error }}
-            </p>
-            <span class="truncate text-xs text-text-meta tabular-nums">
-              {{ remoteInfo?.url || 'http://127.0.0.1:3000' }}
-            </span>
+              <img
+                :src="qrDataUrl"
+                alt="Kod QR pilota operatora"
+                class="size-full object-contain"
+              />
+            </div>
+          </div>
+
+          <!-- Zwijana karta jednorazowej instalacji certyfikatu CA (/setup) -->
+          <div class="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-card/70 p-3">
+            <button
+              type="button"
+              class="touch-target flex min-h-12 w-full cursor-pointer items-center justify-between gap-2 text-left text-xs font-medium text-display-gold"
+              :aria-expanded="showCaInstallCard"
+              @click="showCaInstallCard = !showCaInstallCard"
+            >
+              <span class="flex items-center gap-2">
+                <ShieldCheckIcon class="size-4 shrink-0 text-primary" />
+                <span>Jednorazowa instalacja certyfikatu (30 s — odblokuje natywne PWA i biometrię)</span>
+              </span>
+              <ChevronUpIcon v-if="showCaInstallCard" class="size-4 shrink-0 text-muted-foreground" />
+              <ChevronDownIcon v-else class="size-4 shrink-0 text-muted-foreground" />
+            </button>
+
+            <div
+              v-if="showCaInstallCard"
+              class="flex flex-wrap items-center justify-between gap-4 border-t border-border/60 pt-3 sm:flex-nowrap"
+            >
+              <div class="flex min-w-0 flex-1 flex-col gap-2">
+                <p class="break-all font-mono text-xs text-primary tabular-nums">
+                  {{ remoteInfo?.caSetupUrl || 'http://127.0.0.1:3000/setup' }}
+                </p>
+                <p class="text-xs leading-relaxed text-muted-foreground">
+                  Android: pobierz certyfikat i zainstaluj w <em>Ustawienia → Certyfikat CA</em>.
+                  iOS: otwórz w Safari → <em>Pobrano profil</em> → włącz zaufanie w <em>Ustawienia zaufania certyfikatów</em>.
+                </p>
+              </div>
+
+              <div
+                v-if="caSetupQrDataUrl"
+                class="flex size-[116px] shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-[#F7F5EF] p-1.5"
+              >
+                <img
+                  :src="caSetupQrDataUrl"
+                  alt="Kod QR strony instalacji certyfikatu CA"
+                  class="size-full object-contain"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3b. Hotspot Wi-Fi z laptopa (ADR-0007: 100% offline — bez routera sali) -->
+        <section class="flex flex-col gap-3.5 rounded-xl border border-border bg-surface-deep p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <RadioIcon class="size-4 shrink-0 text-primary" />
+              <span class="text-base font-medium text-foreground">
+                Hotspot Wi-Fi z laptopa (100% offline — bez routera sali)
+              </span>
+            </div>
+            <Badge
+              :variant="
+                hotspotStatus?.active
+                  ? 'success'
+                  : hotspotStatus?.state === 'error' || hotspotStatus?.state === 'unsupported'
+                    ? 'destructive'
+                    : 'secondary'
+              "
+            >
+              {{
+                hotspotStatus?.active
+                  ? 'Aktywny'
+                  : hotspotStatus?.state === 'starting'
+                    ? 'Startuje…'
+                    : hotspotStatus?.state === 'error'
+                      ? 'Błąd'
+                      : hotspotStatus?.state === 'unsupported'
+                        ? 'Nieobsługiwany'
+                        : 'Wyłączony'
+              }}
+            </Badge>
+          </div>
+
+          <p class="text-xs text-muted-foreground tabular-nums">
+            {{ hotspotStateLabel }}
+          </p>
+
+          <p
+            v-if="hotspotStatus?.error"
+            class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs font-medium text-[var(--destructive-text)]"
+          >
+            {{ hotspotStatus.error }} — wskazówka: wyłącz systemowy „Mobile Hotspot” w ustawieniach Windows i sprawdź, czy karta Wi-Fi jest włączona.
+          </p>
+
+          <div class="flex flex-wrap items-center gap-3">
             <Button
-              variant="secondary"
-              size="sm"
-              class="touch-target min-h-12 self-start px-4"
-              @click="regeneratePilotQr"
+              :variant="hotspotStatus?.active ? 'secondary' : 'default'"
+              class="touch-target min-h-12 flex-1"
+              :disabled="isTogglingHotspot || hotspotStatus?.state === 'unsupported'"
+              @click="toggleHotspot(!hotspotStatus?.active)"
             >
-              <RefreshCwIcon data-icon="inline-start" />
-              Nowy kod QR
+              <RadioIcon data-icon="inline-start" />
+              {{
+                isTogglingHotspot
+                  ? hotspotStatus?.active
+                    ? 'Zatrzymywanie hotspota…'
+                    : 'Uruchamianie hotspota…'
+                  : hotspotStatus?.active
+                    ? 'Wyłącz hotspot'
+                    : 'Włącz hotspot laptopa'
+              }}
+            </Button>
+
+            <Button
+              v-if="!hotspotStatus?.active && hotspotStatus"
+              type="button"
+              variant="outline"
+              size="sm"
+              class="touch-target min-h-12 px-3.5 text-xs"
+              @click="showHotspotDetails = !showHotspotDetails"
+            >
+              {{ showHotspotDetails ? 'Ukryj dane Wi-Fi' : 'Dane sieci i QR' }}
             </Button>
           </div>
 
-          <div
-            v-if="qrDataUrl"
-            class="flex size-[156px] shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-[#F7F5EF] p-2"
+          <label
+            :class="[
+              'flex min-h-12 items-center justify-between gap-3 rounded-xl border border-border bg-card/60 px-4 py-2.5 text-xs sm:text-sm text-foreground',
+              hotspotStatus?.state === 'unsupported' ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
+            ]"
           >
-            <img
-              :src="qrDataUrl"
-              alt="Kod QR pilota operatora"
-              class="size-full object-contain"
+            <span>Uruchamiaj hotspot automatycznie przy starcie</span>
+            <input
+              type="checkbox"
+              :checked="hotspotStatus?.autoStart ?? false"
+              :disabled="hotspotStatus?.state === 'unsupported'"
+              class="size-5 shrink-0 accent-[#D6BA73] disabled:cursor-not-allowed"
+              @change="(e) => toggleHotspotAutoStart((e.target as HTMLInputElement).checked)"
             />
+          </label>
+
+          <div
+            v-if="hotspotStatus && (hotspotStatus.active || showHotspotDetails)"
+            class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/80 bg-card/70 p-3.5 sm:flex-nowrap"
+          >
+            <div class="flex min-w-0 flex-1 flex-col gap-2">
+              <div class="flex flex-col gap-0.5">
+                <span class="text-[11px] text-text-meta">Nazwa sieci (SSID)</span>
+                <span class="truncate font-mono text-sm font-semibold text-display-gold">
+                  {{ hotspotStatus.ssid }}
+                </span>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <span class="text-[11px] text-text-meta">Hasło WPA2</span>
+                <span class="truncate font-mono text-sm font-semibold text-foreground tabular-nums">
+                  {{ hotspotStatus.passphrase || '—' }}
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                class="touch-target min-h-12 self-start px-4"
+                :disabled="isTogglingHotspot || hotspotStatus?.state === 'unsupported'"
+                @click="regenerateHotspotPassphrase"
+              >
+                <KeyRoundIcon data-icon="inline-start" />
+                Nowe hasło
+              </Button>
+            </div>
+
+            <div
+              v-if="wifiQrDataUrl"
+              class="flex size-[140px] shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-[#F7F5EF] p-2"
+            >
+              <img
+                :src="wifiQrDataUrl"
+                alt="Kod QR połączenia z siecią Wi-Fi hotspota"
+                class="size-full object-contain"
+              />
+            </div>
           </div>
         </section>
 

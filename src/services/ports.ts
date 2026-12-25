@@ -85,6 +85,37 @@ export interface RemoteServerInfo {
   readonly operatorUrl: string
   readonly token: string
   readonly error: string | null
+  readonly httpsActive: boolean
+  readonly httpsPort: number
+  readonly httpsHostname: string
+  readonly httpsUrl: string
+  readonly httpsOperatorUrl: string
+  readonly httpsIpOperatorUrl: string
+  readonly caSetupUrl: string
+  readonly caCertUrl: string
+  readonly mdnsActive: boolean
+  readonly httpsError: string | null
+}
+
+export type HotspotStateKind = 'stopped' | 'starting' | 'running' | 'error' | 'unsupported'
+
+export interface HotspotStatus {
+  readonly state: HotspotStateKind
+  readonly active: boolean
+  readonly ssid: string
+  readonly passphrase: string
+  readonly wifiQrPayload: string
+  readonly adapterIp: string | null
+  readonly expectedIp: string
+  readonly connectedClients: number
+  readonly autoStart: boolean
+  readonly error: string | null
+}
+
+export interface UpdateHotspotConfigRequest {
+  readonly ssid?: string | null
+  readonly passphrase?: string | null
+  readonly autoStart?: boolean | null
 }
 
 export interface RemoteTriggerPayload {
@@ -185,10 +216,21 @@ export interface RemotePort {
   ) => Promise<UnlistenFn>
 }
 
+export interface HotspotPort {
+  readonly getStatus: () => Promise<Result<HotspotStatus, BackendError>>
+  readonly start: () => Promise<Result<HotspotStatus, BackendError>>
+  readonly stop: () => Promise<Result<HotspotStatus, BackendError>>
+  readonly updateConfig: (
+    req: UpdateHotspotConfigRequest,
+  ) => Promise<Result<HotspotStatus, BackendError>>
+  readonly regeneratePassphrase: () => Promise<Result<HotspotStatus, BackendError>>
+}
+
 export interface HardwarePorts {
   readonly health: HealthPort
   readonly camera: CameraPort
   readonly printer: PrinterPort
   readonly orchestrator: OrchestratorPort
   readonly remote: RemotePort
+  readonly hotspot: HotspotPort
 }

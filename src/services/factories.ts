@@ -64,6 +64,7 @@ export const createHardwarePorts =
       printer: overrides?.printer ?? base.printer,
       orchestrator: overrides?.orchestrator ?? base.orchestrator,
       remote: overrides?.remote ?? base.remote,
+      hotspot: overrides?.hotspot ?? base.hotspot,
     }
   }
 

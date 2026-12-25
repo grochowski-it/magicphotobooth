@@ -26,6 +26,9 @@ import type {
   HardwarePorts,
   HealthPort,
   HfpFolderStatus,
+  HotspotPort,
+  HotspotStateKind,
+  HotspotStatus,
   KioskSyncPayload,
   OrchestrationReport,
   OrchestratorPort,
@@ -37,6 +40,7 @@ import type {
   RemoteTriggerPayload,
   SubmitPrintSheetRequest,
   UnlistenFn,
+  UpdateHotspotConfigRequest,
 } from '@/services/ports'
 
 const MAX_DIAGNOSTIC_ENTRIES = 80
@@ -631,6 +635,109 @@ function generateMockToken(seq: number): string {
   return `mock${seq.toString(16).padStart(4, '0')}${randomPart}`
 }
 
+function escapeWifiQrField(value: string): string {
+  return value.replace(/([\\;,:"])/g, '\\$1')
+}
+
+function buildWifiQrPayload(ssid: string, passphrase: string): string {
+  return `WIFI:T:WPA;S:${escapeWifiQrField(ssid)};P:${escapeWifiQrField(passphrase)};;`
+}
+
+function generateMockHotspotPassphrase(seq: number): string {
+  const randomPart = Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, 'X')
+  return `Magia${String(seq).padStart(2, '0')}${randomPart}`
+}
+
+export function createMockHotspotPort(hooks?: {
+  readonly onStateChange?: (status: HotspotStatus) => void
+  readonly logInfo?: (message: string) => void
+}): HotspotPort {
+  let state: HotspotStateKind = 'stopped'
+  let ssid = 'DIRECT-MM-Fotobudka'
+  let passphraseSeq = 1
+  let passphrase = generateMockHotspotPassphrase(passphraseSeq)
+  let autoStart = false
+  let connectedClients = 0
+  const expectedIp = '192.168.137.1'
+
+  function snapshot(): HotspotStatus {
+    const active = state === 'running'
+    return {
+      state,
+      active,
+      ssid,
+      passphrase,
+      wifiQrPayload: buildWifiQrPayload(ssid, passphrase),
+      adapterIp: active ? expectedIp : null,
+      expectedIp,
+      connectedClients: active ? connectedClients : 0,
+      autoStart,
+      error: null,
+    }
+  }
+
+  function emit(): HotspotStatus {
+    const current = snapshot()
+    hooks?.onStateChange?.(current)
+    return current
+  }
+
+  return {
+    async getStatus(): Promise<Result<HotspotStatus, BackendError>> {
+      return ok(snapshot())
+    },
+
+    async start(): Promise<Result<HotspotStatus, BackendError>> {
+      state = 'running'
+      connectedClients = 1
+      hooks?.logInfo?.(`Uruchomiono hotspot Wi-Fi "${ssid}" (${expectedIp}) (TRYB MOCK)`)
+      return ok(emit())
+    },
+
+    async stop(): Promise<Result<HotspotStatus, BackendError>> {
+      state = 'stopped'
+      connectedClients = 0
+      hooks?.logInfo?.(`Zatrzymano hotspot Wi-Fi "${ssid}" (TRYB MOCK)`)
+      return ok(emit())
+    },
+
+    async updateConfig(req: UpdateHotspotConfigRequest): Promise<Result<HotspotStatus, BackendError>> {
+      if (typeof req.ssid === 'string') {
+        const trimmed = req.ssid.trim()
+        const utf8ByteLength = new TextEncoder().encode(trimmed).length
+        if (utf8ByteLength < 1 || utf8ByteLength > 32) {
+          return err({
+            kind: 'internal',
+            message: 'Nazwa sieci SSID hotspota musi mieć od 1 do 32 bajtów UTF-8',
+          })
+        }
+        ssid = trimmed
+      }
+      if (typeof req.passphrase === 'string') {
+        const trimmedPass = req.passphrase.trim()
+        if (trimmedPass.length < 8 || trimmedPass.length > 63) {
+          return err({
+            kind: 'internal',
+            message: 'Hasło WPA2 hotspota musi mieć od 8 do 63 znaków',
+          })
+        }
+        passphrase = trimmedPass
+      }
+      if (typeof req.autoStart === 'boolean') {
+        autoStart = req.autoStart
+      }
+      return ok(emit())
+    },
+
+    async regeneratePassphrase(): Promise<Result<HotspotStatus, BackendError>> {
+      passphraseSeq += 1
+      passphrase = generateMockHotspotPassphrase(passphraseSeq)
+      hooks?.logInfo?.(`Wygenerowano nowe hasło WPA2 dla hotspota "${ssid}" (TRYB MOCK)`)
+      return ok(emit())
+    },
+  }
+}
+
 export function createMockHardwarePorts(options: MockHardwareOptions = {}): HardwarePorts {
   const getFault = options.getFault ?? getMockFaultState
   const withFault = options.withFault ?? defaultWithMockFault
@@ -659,8 +766,18 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
 
   let tokenSeq = 1
   let remoteToken = generateMockToken(tokenSeq)
+  let hotspotAdapterIp: string | null = null
   const triggerListeners = new Set<(payload: RemoteTriggerPayload) => void>()
   const actionListeners = new Set<(payload: RemoteOperatorAction) => void>()
+
+  const hotspot = createMockHotspotPort({
+    onStateChange(status): void {
+      hotspotAdapterIp = status.active ? status.adapterIp : null
+    },
+    logInfo(message): void {
+      diagnostics.push('info', 'hotspot', message)
+    },
+  })
 
   registerMockRemoteEmitters({
     emitTrigger(payload: RemoteTriggerPayload): void {
@@ -690,6 +807,9 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
 
   function buildRemoteInfo(): RemoteServerInfo {
     const { remoteFault } = getFault()
+    const httpsHostname = 'fotobudka.local'
+    const httpsPort = 3443
+
     if (remoteFault === 'port_busy') {
       return {
         active: false,
@@ -699,9 +819,20 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
         operatorUrl: '',
         token: remoteToken,
         error: 'Port TCP 3000 jest zajęty przez inną aplikację (symulacja)',
+        httpsActive: false,
+        httpsPort,
+        httpsHostname,
+        httpsUrl: '',
+        httpsOperatorUrl: '',
+        httpsIpOperatorUrl: '',
+        caSetupUrl: '',
+        caCertUrl: '',
+        mdnsActive: false,
+        httpsError: 'Port TCP 3443 jest zajęty lub niedostępny (symulacja)',
       }
     }
-    if (remoteFault === 'no_lan') {
+
+    if (remoteFault === 'no_lan' && hotspotAdapterIp === null) {
       return {
         active: true,
         lanAvailable: false,
@@ -710,16 +841,38 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
         operatorUrl: `http://127.0.0.1:3000/?token=${remoteToken}`,
         token: remoteToken,
         error: 'Brak aktywnej sieci Wi-Fi / LAN — pilot dostępny tylko lokalnie (symulacja)',
+        httpsActive: true,
+        httpsPort,
+        httpsHostname,
+        httpsUrl: `https://${httpsHostname}:${httpsPort}`,
+        httpsOperatorUrl: `https://${httpsHostname}:${httpsPort}/?token=${remoteToken}`,
+        httpsIpOperatorUrl: `https://127.0.0.1:${httpsPort}/?token=${remoteToken}`,
+        caSetupUrl: 'http://127.0.0.1:3000/setup',
+        caCertUrl: 'http://127.0.0.1:3000/ca.crt',
+        mdnsActive: false,
+        httpsError: null,
       }
     }
+
+    const activeIp = hotspotAdapterIp ?? '192.168.1.50'
     return {
       active: true,
       lanAvailable: true,
       port: 3000,
-      url: 'http://192.168.1.50:3000',
-      operatorUrl: `http://192.168.1.50:3000/?token=${remoteToken}`,
+      url: `http://${activeIp}:3000`,
+      operatorUrl: `http://${activeIp}:3000/?token=${remoteToken}`,
       token: remoteToken,
       error: null,
+      httpsActive: true,
+      httpsPort,
+      httpsHostname,
+      httpsUrl: `https://${httpsHostname}:${httpsPort}`,
+      httpsOperatorUrl: `https://${httpsHostname}:${httpsPort}/?token=${remoteToken}`,
+      httpsIpOperatorUrl: `https://${activeIp}:${httpsPort}/?token=${remoteToken}`,
+      caSetupUrl: `http://${activeIp}:3000/setup`,
+      caCertUrl: `http://${activeIp}:3000/ca.crt`,
+      mdnsActive: true,
+      httpsError: null,
     }
   }
 
@@ -1182,5 +1335,6 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
     printer,
     orchestrator,
     remote,
+    hotspot,
   }
 }

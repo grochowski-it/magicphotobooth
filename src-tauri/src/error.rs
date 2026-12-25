@@ -25,6 +25,14 @@ pub enum CommandError {
     #[error("printer file write failed: {0}")]
     PrinterIo(String),
 
+    /// Invalid hotspot SSID or WPA2 passphrase configuration (`ADR-0007`).
+    #[error("invalid hotspot configuration: {0}")]
+    HotspotInvalidConfig(String),
+
+    /// Windows Wi-Fi Direct SoftAP operation failed (`ADR-0007`).
+    #[error("hotspot failed: {0}")]
+    HotspotFailed(String),
+
     /// Unexpected runtime failure while handling a command.
     #[error("internal error: {0}")]
     Internal(String),

@@ -7,6 +7,8 @@ export type BackendErrorKind =
   | 'printer_invalid_folder'
   | 'printer_invalid_input'
   | 'printer_io'
+  | 'hotspot_invalid_config'
+  | 'hotspot_failed'
   | 'internal'
 
 export interface BackendError {
@@ -25,6 +27,8 @@ function isBackendErrorKind(value: unknown): value is BackendErrorKind {
     value === 'printer_invalid_folder' ||
     value === 'printer_invalid_input' ||
     value === 'printer_io' ||
+    value === 'hotspot_invalid_config' ||
+    value === 'hotspot_failed' ||
     value === 'internal'
   )
 }

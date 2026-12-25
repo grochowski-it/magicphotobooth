@@ -21,6 +21,14 @@ import {
 } from '@/services/camera'
 import { isTauriRuntime } from '@/services/factories'
 import {
+  getHotspotStatus,
+  regenerateHotspotPassphrase as regenerateHotspotPassphraseService,
+  startHotspot,
+  stopHotspot,
+  updateHotspotConfig,
+  type HotspotStatus,
+} from '@/services/hotspot'
+import {
   clearDiagnosticAlert,
   exitToDesktop,
   getAutostartEnabled,
@@ -163,6 +171,8 @@ export const useSettingsStore = defineStore('settings', () => {
   const isSavingFolders = shallowRef<boolean>(false)
   const archivePaths = shallowRef<ArchivePaths | null>(null)
   const remoteInfo = shallowRef<RemoteServerInfo | null>(null)
+  const hotspotStatus = shallowRef<HotspotStatus | null>(null)
+  const isTogglingHotspot = shallowRef<boolean>(false)
   const autostartEnabled = shallowRef<boolean>(false)
   const diagnosticLogs = shallowRef<readonly DiagnosticEntry[]>([])
   const lastSettingsError = shallowRef<string | null>(null)
@@ -369,10 +379,11 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   async function refreshHardwareStatus(): Promise<void> {
-    const [camRes, prnRes, remoteRes, archRes] = await Promise.all([
+    const [camRes, prnRes, remoteRes, hotspotRes, archRes] = await Promise.all([
       checkCameraStatus(),
       getDirectPrinterStatus(),
       getRemoteServerInfo(),
+      getHotspotStatus(),
       archivePaths.value ? Promise.resolve(null) : getArchivePaths(),
     ])
 
@@ -426,6 +437,33 @@ export const useSettingsStore = defineStore('settings', () => {
         operatorUrl: '',
         token: '',
         error: remoteRes.error.message,
+        httpsActive: false,
+        httpsPort: remoteInfo.value?.httpsPort ?? 3443,
+        httpsHostname: remoteInfo.value?.httpsHostname ?? 'fotobudka.local',
+        httpsUrl: '',
+        httpsOperatorUrl: '',
+        httpsIpOperatorUrl: '',
+        caSetupUrl: '',
+        caCertUrl: '',
+        mdnsActive: false,
+        httpsError: remoteRes.error.message,
+      }
+    }
+
+    if (hotspotRes.ok) {
+      hotspotStatus.value = hotspotRes.value
+    } else {
+      hotspotStatus.value = {
+        state: 'error',
+        active: false,
+        ssid: hotspotStatus.value?.ssid ?? 'DIRECT-MM-Fotobudka',
+        passphrase: hotspotStatus.value?.passphrase ?? '',
+        wifiQrPayload: hotspotStatus.value?.wifiQrPayload ?? '',
+        adapterIp: null,
+        expectedIp: hotspotStatus.value?.expectedIp ?? '192.168.137.1',
+        connectedClients: 0,
+        autoStart: hotspotStatus.value?.autoStart ?? false,
+        error: hotspotRes.error.message,
       }
     }
 
@@ -462,6 +500,68 @@ export const useSettingsStore = defineStore('settings', () => {
       remoteInfo.value = res.value
       flashAutoSaved('Wygenerowano nowy kod QR')
     }
+  }
+
+  async function toggleHotspot(enable: boolean): Promise<boolean> {
+    if (isTogglingHotspot.value) return false
+    isTogglingHotspot.value = true
+    lastSettingsError.value = null
+    try {
+      const res = enable ? await startHotspot() : await stopHotspot()
+      if (!res.ok) {
+        lastSettingsError.value = res.error.message
+        await refreshHardwareStatus()
+        return false
+      }
+      hotspotStatus.value = res.value
+      if (res.value.error) {
+        lastSettingsError.value = res.value.error
+      } else {
+        flashAutoSaved(
+          res.value.active ? 'Uruchomiono hotspot Wi-Fi laptopa' : 'Wyłączono hotspot Wi-Fi',
+        )
+      }
+      await refreshHardwareStatus()
+      return res.value.active === enable
+    } finally {
+      isTogglingHotspot.value = false
+    }
+  }
+
+  async function toggleHotspotAutoStart(enabled: boolean): Promise<boolean> {
+    lastSettingsError.value = null
+    const res = await updateHotspotConfig({ autoStart: enabled })
+    if (!res.ok) {
+      lastSettingsError.value = res.error.message
+      return false
+    }
+    hotspotStatus.value = res.value
+    if (res.value.error) {
+      lastSettingsError.value = res.value.error
+      return false
+    }
+    flashAutoSaved(
+      res.value.autoStart
+        ? 'Hotspot będzie uruchamiany przy starcie'
+        : 'Wyłączono autostart hotspota',
+    )
+    return true
+  }
+
+  async function regenerateHotspotPassphrase(): Promise<boolean> {
+    lastSettingsError.value = null
+    const res = await regenerateHotspotPassphraseService()
+    if (!res.ok) {
+      lastSettingsError.value = res.error.message
+      return false
+    }
+    hotspotStatus.value = res.value
+    if (res.value.error) {
+      lastSettingsError.value = res.value.error
+      return false
+    }
+    flashAutoSaved('Wygenerowano nowe hasło hotspota')
+    return true
   }
 
   async function toggleAutostart(enabled: boolean): Promise<void> {
@@ -658,6 +758,8 @@ export const useSettingsStore = defineStore('settings', () => {
     isSavingFolders,
     archivePaths,
     remoteInfo,
+    hotspotStatus,
+    isTogglingHotspot,
     autostartEnabled,
     diagnosticLogs,
     lastSettingsError,
@@ -696,6 +798,9 @@ export const useSettingsStore = defineStore('settings', () => {
     resolveDiagnostic,
     clearAlert,
     regeneratePilotQr,
+    toggleHotspot,
+    toggleHotspotAutoStart,
+    regenerateHotspotPassphrase,
     toggleAutostart,
     minimizeCameraApp,
     softRestartCamera,

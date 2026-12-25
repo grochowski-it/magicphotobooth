@@ -2,17 +2,20 @@ mod archive;
 mod camera;
 mod diagnostics;
 mod error;
+mod hotspot;
+mod mdns;
 mod orchestrator;
 mod printer;
 mod remote;
+mod tls;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 
 use serde::Serialize;
 use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Notify};
 
 use crate::archive::{
     ArchivePaths, DEFAULT_ARCHIVE_ROOT, ensure_archive_dirs, resolve_archive_paths,
@@ -21,6 +24,8 @@ use crate::archive::{
 use crate::camera::{CameraClient, CameraStatus, DEFAULT_CAMERA_BASE_URL};
 use crate::diagnostics::{DiagnosticBuffer, DiagnosticEntry, DiagnosticLevel};
 use crate::error::CommandError;
+use crate::hotspot::{HotspotController, HotspotStatus};
+use crate::mdns::MdnsAdvertiser;
 use crate::orchestrator::{
     OrchestrationReport, ensure_camera_backend_ready, get_windows_autostart,
     kill_camera_sidecar_sync, set_windows_autostart, shutdown_camera_backend,
@@ -35,10 +40,13 @@ use crate::remote::{
     ActionHandler, KioskSyncPayload, REMOTE_ACTION_EVENT, REMOTE_PORT, REMOTE_TRIGGER_EVENT,
     RemoteServerInfo, RemoteState, TriggerHandler, run_server,
 };
+use crate::tls::HTTPS_PORT;
 
 /// Distinct managed state wrappers (Tauri keys state by concrete Rust type).
 struct PrinterQueueState(Mutex<String>);
 struct ArchiveEventState(Mutex<String>);
+struct NetworkRefreshState(Arc<Notify>);
+struct MdnsSlotState(Arc<StdMutex<Option<MdnsAdvertiser>>>);
 
 /// Minimal backend readiness payload for Tauri IPC verification.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -509,14 +517,145 @@ async fn archive_set_event_name(
     .await
 }
 
+async fn sync_hotspot_into_remote(
+    hotspot: &HotspotController,
+    remote_state: &Arc<Mutex<RemoteState>>,
+    network_refresh: &Arc<Notify>,
+) {
+    let active_ip = hotspot.active_ipv4();
+    {
+        let mut guard = remote_state.lock().await;
+        guard.preferred_ip = active_ip;
+    }
+    network_refresh.notify_one();
+}
+
+#[tauri::command]
+async fn hotspot_get_status(
+    hotspot: State<'_, Arc<HotspotController>>,
+    remote_state: State<'_, Arc<Mutex<RemoteState>>>,
+    network_refresh: State<'_, NetworkRefreshState>,
+) -> Result<HotspotStatus, CommandError> {
+    let hotspot_clone = Arc::clone(&hotspot);
+    let status = tokio::task::spawn_blocking(move || hotspot_clone.status())
+        .await
+        .map_err(|err| CommandError::Internal(format!("hotspot status task failed: {err}")))?;
+    let active_ip = if status.active {
+        status
+            .adapter_ip
+            .as_deref()
+            .and_then(|s| s.parse::<std::net::Ipv4Addr>().ok())
+            .or(Some(crate::hotspot::DEFAULT_HOTSPOT_IPV4))
+    } else {
+        None
+    };
+    let changed = {
+        let mut guard = remote_state.lock().await;
+        if guard.preferred_ip != active_ip {
+            guard.preferred_ip = active_ip;
+            true
+        } else {
+            false
+        }
+    };
+    if changed {
+        network_refresh.0.notify_one();
+    }
+    Ok(status)
+}
+
+#[tauri::command]
+async fn hotspot_start(
+    hotspot: State<'_, Arc<HotspotController>>,
+    remote_state: State<'_, Arc<Mutex<RemoteState>>>,
+    network_refresh: State<'_, NetworkRefreshState>,
+    diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
+) -> Result<HotspotStatus, CommandError> {
+    let res = hotspot.start().await;
+    sync_hotspot_into_remote(&hotspot, &remote_state, &network_refresh.0).await;
+    match &res {
+        Ok(status) => {
+            diagnostics.lock().await.push(
+                DiagnosticLevel::Info,
+                "hotspot",
+                format!(
+                    "Uruchomiono offline hotspot Wi-Fi '{}' ({})",
+                    status.ssid,
+                    status.adapter_ip.as_deref().unwrap_or(&status.expected_ip)
+                ),
+            );
+        }
+        Err(err) => {
+            diagnostics
+                .lock()
+                .await
+                .push(DiagnosticLevel::Error, "hotspot", err.to_string());
+        }
+    }
+    res
+}
+
+#[tauri::command]
+async fn hotspot_stop(
+    hotspot: State<'_, Arc<HotspotController>>,
+    remote_state: State<'_, Arc<Mutex<RemoteState>>>,
+    network_refresh: State<'_, NetworkRefreshState>,
+    diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
+) -> Result<HotspotStatus, CommandError> {
+    let res = hotspot.stop().await;
+    sync_hotspot_into_remote(&hotspot, &remote_state, &network_refresh.0).await;
+    if res.is_ok() {
+        diagnostics.lock().await.push(
+            DiagnosticLevel::Info,
+            "hotspot",
+            "Wyłączono offline hotspot Wi-Fi laptopa".to_owned(),
+        );
+    }
+    res
+}
+
+#[tauri::command]
+async fn hotspot_update_config(
+    hotspot: State<'_, Arc<HotspotController>>,
+    remote_state: State<'_, Arc<Mutex<RemoteState>>>,
+    network_refresh: State<'_, NetworkRefreshState>,
+    ssid: Option<String>,
+    passphrase: Option<String>,
+    auto_start: Option<bool>,
+) -> Result<HotspotStatus, CommandError> {
+    let res = hotspot.update_config(ssid, passphrase, auto_start).await;
+    sync_hotspot_into_remote(&hotspot, &remote_state, &network_refresh.0).await;
+    res
+}
+
+#[tauri::command]
+async fn hotspot_regenerate_passphrase(
+    hotspot: State<'_, Arc<HotspotController>>,
+    remote_state: State<'_, Arc<Mutex<RemoteState>>>,
+    network_refresh: State<'_, NetworkRefreshState>,
+) -> Result<HotspotStatus, CommandError> {
+    let res = hotspot.regenerate_passphrase().await;
+    sync_hotspot_into_remote(&hotspot, &remote_state, &network_refresh.0).await;
+    res
+}
+
 #[tauri::command]
 async fn orchestrator_exit_to_desktop(
     app: AppHandle,
     camera: State<'_, CameraClient>,
+    hotspot: State<'_, Arc<HotspotController>>,
 ) -> Result<(), CommandError> {
+    let _ = hotspot.stop().await;
     shutdown_camera_backend(&camera).await;
     app.exit(0);
     Ok(())
+}
+
+fn fallback_app_data_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("com.magicznymomentevent.magicphotobooth")
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -535,9 +674,16 @@ pub fn run() {
     let printer_folders = Mutex::new(HfpFolders::default());
     let remote_state = Arc::new(Mutex::new(RemoteState::new(REMOTE_PORT)));
     let remote_state_for_setup = Arc::clone(&remote_state);
+    let remote_state_for_hotspot = Arc::clone(&remote_state);
     let diagnostics = Arc::new(Mutex::new(DiagnosticBuffer::new()));
     let diagnostics_for_server = Arc::clone(&diagnostics);
     let diagnostics_for_boot = Arc::clone(&diagnostics);
+    let diagnostics_for_hotspot = Arc::clone(&diagnostics);
+    let network_refresh = Arc::new(Notify::new());
+    let network_refresh_for_server = Arc::clone(&network_refresh);
+    let network_refresh_for_hotspot = Arc::clone(&network_refresh);
+    let mdns_slot: Arc<StdMutex<Option<MdnsAdvertiser>>> = Arc::new(StdMutex::new(None));
+    let mdns_slot_for_server = Arc::clone(&mdns_slot);
 
     let builder = tauri::Builder::default()
         .manage(camera_client)
@@ -546,6 +692,8 @@ pub fn run() {
         .manage(printer_folders)
         .manage(remote_state)
         .manage(diagnostics)
+        .manage(NetworkRefreshState(network_refresh))
+        .manage(MdnsSlotState(mdns_slot))
         .setup(move |app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -554,6 +702,16 @@ pub fn run() {
                         .build(),
                 )?;
             }
+
+            let app_data_dir = app
+                .path()
+                .app_local_data_dir()
+                .unwrap_or_else(|_| fallback_app_data_dir());
+            let tls_dir = app_data_dir.join("tls");
+            let hotspot_controller =
+                Arc::new(HotspotController::new(app_data_dir.join("hotspot.json")));
+            let hotspot_for_autostart = Arc::clone(&hotspot_controller);
+            app.manage(hotspot_controller);
 
             let trigger_handle = app.handle().clone();
             let on_trigger: TriggerHandler = Arc::new(move |payload| {
@@ -573,11 +731,43 @@ pub fn run() {
                 remote_state_for_setup,
                 diagnostics_for_server,
                 REMOTE_PORT,
+                HTTPS_PORT,
+                tls_dir,
+                network_refresh_for_server,
+                mdns_slot_for_server,
                 on_trigger,
                 on_action,
             ));
 
-            // ZERO-GUI background boot: ensure digiCamControl starts silently in tray & keep focus.
+            // Optional offline Wi-Fi Direct SoftAP auto-start (`ADR-0007`, non-blocking).
+            if hotspot_for_autostart.status().auto_start {
+                tauri::async_runtime::spawn(async move {
+                    match hotspot_for_autostart.start().await {
+                        Ok(status) => {
+                            sync_hotspot_into_remote(
+                                &hotspot_for_autostart,
+                                &remote_state_for_hotspot,
+                                &network_refresh_for_hotspot,
+                            )
+                            .await;
+                            diagnostics_for_hotspot.lock().await.push(
+                                DiagnosticLevel::Info,
+                                "hotspot",
+                                format!("Autostart hotspota Wi-Fi '{}' aktywny", status.ssid),
+                            );
+                        }
+                        Err(err) => {
+                            diagnostics_for_hotspot.lock().await.push(
+                                DiagnosticLevel::Warn,
+                                "hotspot",
+                                format!("Autostart hotspota Wi-Fi nie powiódł się: {err}"),
+                            );
+                        }
+                    }
+                });
+            }
+
+            // ZERO-GUI background boot: ensure headless WPD camera sidecar starts silently & keep focus.
             let boot_app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let report = ensure_camera_backend_ready(&camera_for_boot).await;
@@ -621,6 +811,11 @@ pub fn run() {
             remote_set_kiosk_ready,
             remote_sync_state,
             remote_publish_test_shot,
+            hotspot_get_status,
+            hotspot_start,
+            hotspot_stop,
+            hotspot_update_config,
+            hotspot_regenerate_passphrase,
             diagnostics_get_logs,
             diagnostics_push,
             diagnostics_clear_alert,
@@ -642,8 +837,17 @@ pub fn run() {
         }
     };
 
-    app.run(|_app_handle, event| {
+    app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
+            if let Some(hotspot) = app_handle.try_state::<Arc<HotspotController>>() {
+                hotspot.shutdown_sync();
+            }
+            if let Some(mdns_state) = app_handle.try_state::<MdnsSlotState>()
+                && let Ok(mut guard) = mdns_state.0.try_lock()
+                && let Some(mut adv) = guard.take()
+            {
+                adv.shutdown();
+            }
             kill_camera_sidecar_sync();
         }
     });
