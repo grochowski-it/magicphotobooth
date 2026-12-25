@@ -16,15 +16,15 @@ description: Tauri 2.0 backend safety, async Rust rules, and frozen hardware/LAN
    - Never block the async runtime: offload blocking filesystem/image work via **`tokio::task::spawn_blocking`** or `tauri::async_runtime::spawn_blocking`, or use `tokio::fs` / async `reqwest`.
    - Use **`tokio::sync::Mutex`** (never `std::sync::Mutex`) whenever a lock must be held across `.await`.
 
-3. **Frozen Hardware & LAN Integration Specs (`ADR-0004` + `ADR-0005`, ZERO-GUI)**:
+3. **Frozen Hardware & LAN Integration Specs (`ADR-0004`–`ADR-0007`, ZERO-GUI)**:
    - **Camera (Canon EOS 1300D — NativeAOT WPD Sidecar `magicphotobooth-camera.exe` on `http://127.0.0.1:5513`, ZERO `digiCamControl`)**:
      - Bundled via Tauri `externalBin` (`src-tauri/binaries/magicphotobooth-camera-x86_64-pc-windows-msvc.exe`), built by `pnpm run build:camera` (`scripts/build-camera-sidecar.ps1`, `SharpAstro.Canon.SDK 6.0.1751` MIT, Zero-LGPL `dumpbin /symbols` gate).
      - Starts silently as headless daemon (`serve --port 5513`) over Windows `WPD (raw ioctl)`; shuts down cleanly in `RunEvent::Exit`.
-     - Single-click capture `0x9128(3, 1)` + `0x9129(3)` while Live View stays active (`~280 ms`, `DEFAULT_COUNTDOWN_DELAY_MS = 280`), non-blocking AF tracking `AfBusy` + `CancelAutoFocus`, full `5184×3456` sRGB JPEG.
+     - Deterministic event-driven PTP capture (`0xD1B7`/`0xC18B`, `DEFAULT_COUNTDOWN_DELAY_MS = 120`), 3-mode USB AF (`quick` 9-pt phase / `live_face` 2900 ms / `manual`) via `0xD1BA` with `_afSawBusy` guard, full `5184×3456` sRGB JPEG.
      - *(Legacy `digiCamControl` integration is archived on backup branch `feature-backup-working-copy`.)*
    - **Printer (Direct Win32 `DS-RX1` via `CreateDCW` + `PTConvertPrintTicketToDevMode` + `TFSM+0x78`, ZERO `HotFolderPrint.exe`)**:
      - Scenario 1 (`photo_4x6`): full landscape `15×10 cm` (`1844 × 1240 px` @ 300 DPI, `PC`, `TFSM+0x78 = 0`, no cut).
-     - Scenario 2 (`strips_2x6`): dual identical strips `5×15 cm` (`1240 × 1844 px` @ 300 DPI, `PR_4x6`, `SAFE_MARGIN = 36 px`, `STRIP_FOOTER_HEIGHT_PX = 120`, `TFSM+0x78 = 1`, automatic guillotine cut).
+     - Scenario 2 (`strips_2x6`): dual identical strips `5×15 cm` (`1240 × 1844 px` @ 300 DPI, `PR_4x6`, `OUTER_BLEED = 24 px`, `VISIBLE_MARGIN = 32 px`, `SAFE_MARGIN = 56 px`, `STRIP_FOOTER_HEIGHT_PX = 124`, slots `532×520`, `+596 px` right shift, `TFSM+0x78 = 1`, automatic guillotine cut).
      - Emergency Plan B fallback: HFP folders (`C:\DNP\HotFolderPrint\Prints\s4x6` and `s6x2_2`).
-   - **LAN Remote Trigger (`axum :3000`, Operator Pilot PWA)**:
-     - Lightweight `axum` HTTP server on port **`3000`** with QR + session token (`401` without token), zero-payload `HEAD`/`OPTIONS /api/ping` (`204 No Content`), PWA (`/manifest.webmanifest`, `/sw.js`, PNG icons), and Windows Firewall TCP `3000` rule in `src-tauri/wix/installer-hooks.wxs` (no WebRTC in MVP).
+   - **LAN Remote Trigger (`axum :3000` + HTTPS `:3443` + mDNS + SoftAP — `ADR-0006` & `ADR-0007`)**:
+     - Pure-Rust `ring`-only local Root CA (`rcgen` ECDSA P-256, zero OpenSSL/CMake/NASM) + dynamic 366-day leaf TLS on `:3443` + `mdns-sd` `fotobudka.local.` (IPv4-only) + public `/ca.crt` & `/setup` + WinRT `WiFiDirectAdvertisementPublisher` SoftAP with `WiFiDirectConnectionListener` + idempotent WiX Firewall rules for TCP `3000`, TCP `3443`, UDP `5353` (`profile=any`).
