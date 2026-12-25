@@ -48,7 +48,7 @@ const ringDashOffset = computed(() => {
 })
 
 // Exact WYSIWYG container-query frame matching compositor.ts:
-// 15x10 cm landscape = 1844x1240 (1.487), 2x 5x15 strip slot = 548x534 (1.026).
+// 15x10 cm landscape = 1844x1240 (1.487), 2x 5x15 strip slot = 532x520 (1.023).
 const activeWysiwygFrameClass = computed(() => {
   if (state.value.kind === 'idle') return 'wysiwyg-2x6-slot'
   return state.value.layout === 'portrait_4x6' ? 'wysiwyg-4x6' : 'wysiwyg-2x6-slot'

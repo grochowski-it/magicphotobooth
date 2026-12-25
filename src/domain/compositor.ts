@@ -9,8 +9,19 @@ export const SHEET_LANDSCAPE_WIDTH_PX = 1844
 export const SHEET_LANDSCAPE_HEIGHT_PX = 1240
 export const SHEET_DPI = 300
 
-/** Protects outer overprint bleed (~20 px) and central guillotine cut tolerance. */
-export const SAFE_MARGIN_PX = 36
+/**
+ * DNP DS-RX1HS physical borderless overbleed trimmed off the 4 OUTER sheet edges (~2.0 mm @ 300 DPI).
+ * The center guillotine cut (`x = 620 px`) removes 0 px, so outer edges require `+24 px` bleed
+ * compensation to keep cut 5×15 strips visually symmetrical on left, right, top and bottom.
+ */
+export const OUTER_BLEED_X_PX = 24
+export const OUTER_BLEED_Y_PX = 24
+
+/** Identical visible border (~2.7 mm @ 300 DPI) around all 4 edges of every cut 5×15 strip. */
+export const VISIBLE_MARGIN_PX = 32
+
+/** Outer safe distance from raw raster edge (`OUTER_BLEED + VISIBLE_MARGIN = 56 px`). */
+export const SAFE_MARGIN_PX = OUTER_BLEED_X_PX + VISIBLE_MARGIN_PX
 
 /** Exact center guillotine line for 2x6 Default (DriverCut). */
 export const STRIP_CUT_X_PX = 620
@@ -18,8 +29,8 @@ export const STRIP_CUT_X_PX = 620
 /** Vertical spacing between 3 shots inside each 5x15 strip. */
 export const STRIP_GAP_PX = 24
 
-/** Bottom signature space on cotton paper (#F7F5EF) inside safe margin. */
-export const STRIP_FOOTER_HEIGHT_PX = 120
+/** Bottom signature space on cotton paper (#F7F5EF) inside visible margin (exact 0 px vertical remainder). */
+export const STRIP_FOOTER_HEIGHT_PX = 124
 
 export const SHEET_PAPER_COLOR = '#F7F5EF'
 export const SHEET_BRAND_LABEL = 'Magiczny Moment'
@@ -111,10 +122,12 @@ export function computeCoverCrop(
 }
 
 /**
- * Builds an immutable placement plan for a 1240 x 1844 px (300 DPI) DNP print sheet.
- * - `portrait_4x6`: 1 full-bleed shot covering 1240 x 1844 px (no cut).
- * - `strips_2x6`: 3 shots arranged in left strip [36..584] and duplicated identically
- *   onto right strip [656..1204] with symmetric 36 px safety around x = 620 px cut line.
+ * Builds an immutable placement plan for a 300 DPI DNP DS-RX1HS print sheet.
+ * - `portrait_4x6`: 1 full-bleed landscape shot covering 1844 × 1240 px (no cut).
+ * - `strips_2x6`: 3 shots arranged in left strip [56..588] and duplicated onto right strip
+ *   [652..1184] (532 × 520 px slots). Compensates asymmetric DNP outer overbleed (24 px on
+ *   outer sheet edges vs 0 px at center guillotine x = 620 px) so both cut strips finish with
+ *   identical 32 px visible borders on all 4 sides and centered footers at x = 322 / 918 px.
  */
 export function buildSheetPlan(
   layout: PrintLayout,
@@ -153,35 +166,45 @@ export function buildSheetPlan(
     })
   }
 
-  const slotWidth = STRIP_CUT_X_PX - SAFE_MARGIN_PX * 2
+  const leftOriginX = OUTER_BLEED_X_PX + VISIBLE_MARGIN_PX // 56 px
+  const rightOriginX = STRIP_CUT_X_PX + VISIBLE_MARGIN_PX // 652 px
+  const topOriginY = OUTER_BLEED_Y_PX + VISIBLE_MARGIN_PX // 56 px
+  const bottomLimitY = SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX - VISIBLE_MARGIN_PX // 1788 px
+
+  // Left strip visible paper is [24..620] (596 px); right strip visible paper is [620..1216] (596 px).
+  const slotWidth = STRIP_CUT_X_PX - OUTER_BLEED_X_PX - VISIBLE_MARGIN_PX * 2 // 532 px
   const availablePhotoHeight =
-    SHEET_HEIGHT_PX - SAFE_MARGIN_PX * 2 - STRIP_FOOTER_HEIGHT_PX - STRIP_GAP_PX * 2
-  const slotHeight = Math.floor(availablePhotoHeight / 3)
+    bottomLimitY - topOriginY - STRIP_FOOTER_HEIGHT_PX - STRIP_GAP_PX * 2 // 1560 px
+  const slotHeight = Math.floor(availablePhotoHeight / 3) // 520 px exact (0 px remainder)
 
   const leftSlots: SheetPhotoSlot[] = [0, 1, 2].map((shotIndex) => ({
     shotIndex,
     dest: {
-      x: SAFE_MARGIN_PX,
-      y: SAFE_MARGIN_PX + shotIndex * (slotHeight + STRIP_GAP_PX),
+      x: leftOriginX,
+      y: topOriginY + shotIndex * (slotHeight + STRIP_GAP_PX),
       width: slotWidth,
       height: slotHeight,
     },
   }))
 
-  const rightSlots: SheetPhotoSlot[] = leftSlots.map((slot) => ({
-    shotIndex: slot.shotIndex,
+  const rightSlots: SheetPhotoSlot[] = [0, 1, 2].map((shotIndex) => ({
+    shotIndex,
     dest: {
-      x: slot.dest.x + STRIP_CUT_X_PX,
-      y: slot.dest.y,
-      width: slot.dest.width,
-      height: slot.dest.height,
+      x: rightOriginX,
+      y: topOriginY + shotIndex * (slotHeight + STRIP_GAP_PX),
+      width: slotWidth,
+      height: slotHeight,
     },
   }))
 
-  const footerY = SHEET_HEIGHT_PX - SAFE_MARGIN_PX - Math.round(STRIP_FOOTER_HEIGHT_PX * 0.38)
+  // Visual centers of the two physical cut strips after DNP trims 24 px outer bleed:
+  // Strip 1: (24 + 620) / 2 = 322 px; Strip 2: (620 + 1216) / 2 = 918 px.
+  const leftCenterX = leftOriginX + slotWidth / 2
+  const rightCenterX = rightOriginX + slotWidth / 2
+  const footerY = bottomLimitY - Math.round(STRIP_FOOTER_HEIGHT_PX * 0.42)
   const footers: SheetTextAnchor[] = [
-    { text: SHEET_BRAND_LABEL, x: STRIP_CUT_X_PX / 2, y: footerY },
-    { text: SHEET_BRAND_LABEL, x: STRIP_CUT_X_PX + STRIP_CUT_X_PX / 2, y: footerY },
+    { text: SHEET_BRAND_LABEL, x: leftCenterX, y: footerY },
+    { text: SHEET_BRAND_LABEL, x: rightCenterX, y: footerY },
   ]
 
   return ok({

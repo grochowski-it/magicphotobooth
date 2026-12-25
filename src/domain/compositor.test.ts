@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   buildSheetPlan,
   computeCoverCrop,
+  OUTER_BLEED_X_PX,
+  OUTER_BLEED_Y_PX,
   patchJpegDpi,
   SAFE_MARGIN_PX,
   SHEET_DPI,
@@ -10,10 +12,12 @@ import {
   SHEET_LANDSCAPE_WIDTH_PX,
   SHEET_WIDTH_PX,
   STRIP_CUT_X_PX,
+  STRIP_FOOTER_HEIGHT_PX,
+  VISIBLE_MARGIN_PX,
 } from './compositor'
 import { clampCopies, clampCountdownDelayMs } from './types'
 
-describe('compositor geometry (Snapshot v8: 1240 x 1844 px @ 300 DPI)', () => {
+describe('compositor geometry (DNP DS-RX1HS 300 DPI + asymmetric outer bleed compensation)', () => {
   it('builds full-bleed landscape 15x10 (1844x1240) portrait_4x6 plan for 1 shot without cut line', () => {
     const res = buildSheetPlan('portrait_4x6', 1)
     expect(res.ok).toBe(true)
@@ -31,18 +35,23 @@ describe('compositor geometry (Snapshot v8: 1240 x 1844 px @ 300 DPI)', () => {
     })
   })
 
-  it('builds symmetric strips_2x6 plan duplicated across x = 620 px with SAFE_MARGIN = 36 px', () => {
+  it('builds bleed-compensated strips_2x6 plan yielding identical 32 px visible margins on both cut strips', () => {
     const res = buildSheetPlan('strips_2x6', 3)
     expect(res.ok).toBe(true)
     if (!res.ok) return
 
     const plan = res.value
     expect(plan.cutLineX).toBe(STRIP_CUT_X_PX)
+    expect(plan.safeMargin).toBe(SAFE_MARGIN_PX)
     expect(plan.slots).toHaveLength(6)
     expect(plan.footers).toHaveLength(2)
 
     const leftSlots = plan.slots.slice(0, 3)
     const rightSlots = plan.slots.slice(3, 6)
+
+    // Physical strip bounds after DNP DS-RX1HS trims 24 px off the 4 outer edges and slices x = 620 px:
+    const visibleStripWidth = STRIP_CUT_X_PX - OUTER_BLEED_X_PX // 596 px
+    const visibleStripHeight = SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX * 2 // 1796 px
 
     for (let i = 0; i < 3; i++) {
       const left = leftSlots[i]
@@ -54,35 +63,47 @@ describe('compositor geometry (Snapshot v8: 1240 x 1844 px @ 300 DPI)', () => {
       expect(left.shotIndex).toBe(i)
       expect(right.shotIndex).toBe(i)
 
-      // Exact +620 px horizontal duplication onto the right strip
-      expect(right.dest.x).toBe(left.dest.x + STRIP_CUT_X_PX)
+      // Strip 2 is shifted by visibleStripWidth (596 px) so both cut strips are 100% identical!
+      expect(right.dest.x).toBe(left.dest.x + visibleStripWidth)
       expect(right.dest.y).toBe(left.dest.y)
       expect(right.dest.width).toBe(left.dest.width)
       expect(right.dest.height).toBe(left.dest.height)
 
-      // Safe margin around outer edges AND both sides of the guillotine cut line
-      expect(left.dest.x).toBeGreaterThanOrEqual(SAFE_MARGIN_PX)
-      expect(left.dest.x + left.dest.width).toBeLessThanOrEqual(STRIP_CUT_X_PX - SAFE_MARGIN_PX)
-      expect(right.dest.x).toBeGreaterThanOrEqual(STRIP_CUT_X_PX + SAFE_MARGIN_PX)
-      expect(right.dest.x + right.dest.width).toBeLessThanOrEqual(SHEET_WIDTH_PX - SAFE_MARGIN_PX)
-      expect(left.dest.y).toBeGreaterThanOrEqual(SAFE_MARGIN_PX)
-      expect(left.dest.y + left.dest.height).toBeLessThanOrEqual(SHEET_HEIGHT_PX - SAFE_MARGIN_PX)
+      // Exact visible margin proof AFTER DNP outer trim (24 px) and center guillotine cut (0 px):
+      const leftStripLeftBorder = left.dest.x - OUTER_BLEED_X_PX
+      const leftStripRightBorder = STRIP_CUT_X_PX - (left.dest.x + left.dest.width)
+      const rightStripLeftBorder = right.dest.x - STRIP_CUT_X_PX
+      const rightStripRightBorder =
+        SHEET_WIDTH_PX - OUTER_BLEED_X_PX - (right.dest.x + right.dest.width)
+
+      expect(leftStripLeftBorder).toBe(VISIBLE_MARGIN_PX)
+      expect(leftStripRightBorder).toBe(VISIBLE_MARGIN_PX)
+      expect(rightStripLeftBorder).toBe(VISIBLE_MARGIN_PX)
+      expect(rightStripRightBorder).toBe(VISIBLE_MARGIN_PX)
     }
 
-    // No vertical overlap between consecutive frames
-    expect(leftSlots[1]!.dest.y).toBeGreaterThan(leftSlots[0]!.dest.y + leftSlots[0]!.dest.height)
-    expect(leftSlots[2]!.dest.y).toBeGreaterThan(leftSlots[1]!.dest.y + leftSlots[1]!.dest.height)
+    // Exact top visible margin and exact zero-remainder footer bottom margin:
+    expect(leftSlots[0]!.dest.y - OUTER_BLEED_Y_PX).toBe(VISIBLE_MARGIN_PX)
+    const bottomOfLastSlot = leftSlots[2]!.dest.y + leftSlots[2]!.dest.height
+    const remainingVisibleFooterAndBorder =
+      SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX - bottomOfLastSlot
+    expect(remainingVisibleFooterAndBorder).toBe(STRIP_FOOTER_HEIGHT_PX + VISIBLE_MARGIN_PX)
+    expect(visibleStripHeight).toBe(1796)
 
-    // Exact pixel geometry matching 960b1b9 5x15 PNG frames (STRIP_FOOTER_HEIGHT_PX = 120)
+    // Both footers sit at exact horizontal visual center of their physical cut strip (298 px = 596 / 2):
+    expect(plan.footers[0]!.x - OUTER_BLEED_X_PX).toBe(visibleStripWidth / 2)
+    expect(plan.footers[1]!.x - STRIP_CUT_X_PX).toBe(visibleStripWidth / 2)
+
+    // Exact pixel geometry matching DTP mock-wedding-2x6.png (532 x 520 px):
     expect(leftSlots.map((s) => s.dest)).toEqual([
-      { x: 36, y: 36, width: 548, height: 534 },
-      { x: 36, y: 594, width: 548, height: 534 },
-      { x: 36, y: 1152, width: 548, height: 534 },
+      { x: 56, y: 56, width: 532, height: 520 },
+      { x: 56, y: 600, width: 532, height: 520 },
+      { x: 56, y: 1144, width: 532, height: 520 },
     ])
     expect(rightSlots.map((s) => s.dest)).toEqual([
-      { x: 656, y: 36, width: 548, height: 534 },
-      { x: 656, y: 594, width: 548, height: 534 },
-      { x: 656, y: 1152, width: 548, height: 534 },
+      { x: 652, y: 56, width: 532, height: 520 },
+      { x: 652, y: 600, width: 532, height: 520 },
+      { x: 652, y: 1144, width: 532, height: 520 },
     ])
   })
 

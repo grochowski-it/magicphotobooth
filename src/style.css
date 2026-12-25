@@ -64,8 +64,8 @@
 }
 
 @utility wysiwyg-2x6-slot {
-  aspect-ratio: 548 / 534;
-  width: min(100cqi, calc(100cqh * 548 / 534));
+  aspect-ratio: 532 / 520;
+  width: min(100cqi, calc(100cqh * 532 / 520));
   height: auto;
 }
 

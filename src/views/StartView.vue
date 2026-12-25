@@ -219,15 +219,15 @@ async function handleStartSession(): Promise<void> {
                 </p>
               </div>
             </div>
-            <div
-              aria-hidden="true"
-              class="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l-2 border-dashed border-primary/65"
-            />
             <img
               v-if="frame2x6DataUrl"
               :src="frame2x6DataUrl"
               alt="Podgląd wybranej ramki pasków"
               class="pointer-events-none absolute inset-0 h-full w-full object-fill"
+            />
+            <div
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l-2 border-dashed border-primary/65"
             />
           </div>
         </div>
