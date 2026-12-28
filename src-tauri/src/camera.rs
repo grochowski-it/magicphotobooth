@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::CommandError;
 
@@ -16,13 +16,303 @@ const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);
 const JPEG_SOI_PREFIX: [u8; 2] = [0xFF, 0xD8];
 
-/// Readiness snapshot of the local digiCamControl HTTP server.
+/// Severity level for deterministic camera focus/exposure preflight checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CameraPreflightSeverity {
+    Error,
+    Warn,
+}
+
+/// Operator-facing warning computed from Canon EOS sidecar `/health` telemetry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraPreflightWarning {
+    pub code: String,
+    pub severity: CameraPreflightSeverity,
+    pub message: String,
+    pub action: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SidecarHealthPayload {
+    #[serde(default)]
+    connected: bool,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_battery")]
+    battery: Option<String>,
+    #[serde(default)]
+    af_mode: Option<String>,
+    #[serde(default)]
+    effective_af_system: Option<String>,
+    #[serde(default)]
+    af_apply_error: Option<String>,
+    #[serde(default)]
+    ae_mode_code: Option<u32>,
+    #[serde(default)]
+    ae_mode_label: Option<String>,
+    #[serde(default)]
+    is_basic_zone: Option<bool>,
+    #[serde(default)]
+    shutter_speed: Option<String>,
+    #[serde(default)]
+    shutter_speed_us: Option<u64>,
+    #[serde(default)]
+    shutter_source: Option<String>,
+    #[serde(default)]
+    aperture: Option<String>,
+    #[serde(default)]
+    iso: Option<u32>,
+    #[serde(default)]
+    lens_manual_focus: Option<bool>,
+    #[serde(default)]
+    last_af_in_focus: Option<bool>,
+    #[serde(default)]
+    last_af_elapsed_ms: Option<u64>,
+    #[serde(default)]
+    last_captured: Option<String>,
+    #[allow(dead_code)]
+    #[serde(default)]
+    last_error: Option<String>,
+}
+
+/// Readiness & exposure/focus preflight snapshot of the local camera server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CameraStatus {
     pub connected: bool,
     pub base_url: String,
     pub last_captured: Option<String>,
+    pub model: Option<String>,
+    pub battery: Option<String>,
+    pub ae_mode: Option<String>,
+    pub is_basic_zone: Option<bool>,
+    pub shutter_speed: Option<String>,
+    pub shutter_speed_us: Option<u64>,
+    pub shutter_source: Option<String>,
+    pub aperture: Option<String>,
+    pub iso: Option<u32>,
+    pub lens_manual_focus: Option<bool>,
+    pub af_mode: Option<String>,
+    pub effective_af_system: Option<String>,
+    pub af_apply_error: Option<String>,
+    pub last_af_in_focus: Option<bool>,
+    pub last_af_elapsed_ms: Option<u64>,
+    pub warnings: Vec<CameraPreflightWarning>,
+}
+
+impl CameraStatus {
+    fn empty(connected: bool, base_url: String, last_captured: Option<String>) -> Self {
+        Self {
+            connected,
+            base_url,
+            last_captured,
+            model: None,
+            battery: None,
+            ae_mode: None,
+            is_basic_zone: None,
+            shutter_speed: None,
+            shutter_speed_us: None,
+            shutter_source: None,
+            aperture: None,
+            iso: None,
+            lens_manual_focus: None,
+            af_mode: None,
+            effective_af_system: None,
+            af_apply_error: None,
+            last_af_in_focus: None,
+            last_af_elapsed_ms: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    fn from_health_payload(base_url: String, payload: SidecarHealthPayload) -> Self {
+        let ae_mode = clean_optional_text(payload.ae_mode_label)
+            .or_else(|| payload.ae_mode_code.map(|code| format!("0x{code:02X}")));
+        let mut status = Self {
+            connected: payload.connected,
+            base_url,
+            last_captured: clean_last_captured(payload.last_captured.as_deref()),
+            model: clean_optional_text(payload.model),
+            battery: clean_optional_text(payload.battery),
+            ae_mode,
+            is_basic_zone: payload.is_basic_zone,
+            shutter_speed: clean_optional_text(payload.shutter_speed),
+            shutter_speed_us: payload.shutter_speed_us,
+            shutter_source: clean_optional_text(payload.shutter_source),
+            aperture: clean_optional_text(payload.aperture),
+            iso: payload.iso,
+            lens_manual_focus: payload.lens_manual_focus,
+            af_mode: clean_optional_text(payload.af_mode),
+            effective_af_system: clean_optional_text(payload.effective_af_system),
+            af_apply_error: clean_optional_text(payload.af_apply_error),
+            last_af_in_focus: payload.last_af_in_focus,
+            last_af_elapsed_ms: payload.last_af_elapsed_ms,
+            warnings: Vec::new(),
+        };
+        status.warnings = evaluate_camera_preflight(&status);
+        status
+    }
+}
+
+/// Evaluates deterministic exposure and autofocus preflight checks for a connected camera.
+pub fn evaluate_camera_preflight(status: &CameraStatus) -> Vec<CameraPreflightWarning> {
+    if !status.connected {
+        return Vec::new();
+    }
+
+    let mut warnings = Vec::new();
+
+    if status.is_basic_zone == Some(true) {
+        let ae = status.ae_mode.as_deref().unwrap_or("Auto");
+        warnings.push(CameraPreflightWarning {
+            code: "basic_zone_dial".to_owned(),
+            severity: CameraPreflightSeverity::Error,
+            message: format!(
+                "Pokrętło aparatu w trybie Auto/Easy ({ae}) — korpus ogranicza kontrolę ekspozycji i AF."
+            ),
+            action: "Przestaw pokrętło Canona na Tv (1/125 s) lub M (1/125 s, f/5.6)."
+                .to_owned(),
+        });
+    }
+
+    if let Some(us) = status.shutter_speed_us {
+        if us > 10_000 {
+            let speed = status
+                .shutter_speed
+                .as_deref()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format_shutter_us_fallback(us));
+            warnings.push(CameraPreflightWarning {
+                code: "slow_shutter".to_owned(),
+                severity: CameraPreflightSeverity::Error,
+                message: format!(
+                    "Czas migawki {speed} — wysokie ryzyko poruszenia pozujących gości!"
+                ),
+                action: "Ustaw czas ≥ 1/125 s (tryb Tv/M) albo doświetl scenę lampą.".to_owned(),
+            });
+        } else if us > 8_000 {
+            let speed = status
+                .shutter_speed
+                .as_deref()
+                .map(str::to_owned)
+                .unwrap_or_else(|| format_shutter_us_fallback(us));
+            warnings.push(CameraPreflightWarning {
+                code: "slow_shutter".to_owned(),
+                severity: CameraPreflightSeverity::Warn,
+                message: format!("Czas migawki {speed} — ryzyko poruszenia pozujących gości."),
+                action: "Ustaw czas ≥ 1/125 s (tryb Tv/M) albo doświetl scenę lampą.".to_owned(),
+            });
+        }
+    }
+
+    if let Some(err) = status
+        .af_apply_error
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        warnings.push(CameraPreflightWarning {
+            code: "af_mode_rejected".to_owned(),
+            severity: CameraPreflightSeverity::Error,
+            message: format!("Korpus odrzucił zmianę trybu AF: {err}"),
+            action: "Sprawdź pokrętło trybów (M/Tv/Av) i przełącznik AF na obiektywie.".to_owned(),
+        });
+    }
+
+    let is_manual_panel_mode = status.af_mode.as_deref() == Some("manual");
+
+    if status.lens_manual_focus == Some(true) && !is_manual_panel_mode {
+        warnings.push(CameraPreflightWarning {
+            code: "lens_manual_focus".to_owned(),
+            severity: CameraPreflightSeverity::Warn,
+            message: "Przełącznik na obiektywie stoi w pozycji MF, a w panelu wybrano autofokus."
+                .to_owned(),
+            action: "Przełącz suwak na obiektywie na AF albo wybierz tryb Stała (MF) w panelu."
+                .to_owned(),
+        });
+    }
+
+    if status.last_af_in_focus == Some(false) && !is_manual_panel_mode {
+        warnings.push(CameraPreflightWarning {
+            code: "af_missed_focus".to_owned(),
+            severity: CameraPreflightSeverity::Warn,
+            message: "Ostatni autofokus nie potwierdził ostrości (timeout).".to_owned(),
+            action:
+                "Doświetl twarze gości, wybierz tryb Szybki 9-pkt albo sprawdź odległość ostrzenia."
+                    .to_owned(),
+        });
+    }
+
+    warnings
+}
+
+fn deserialize_optional_battery<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum BatteryValue {
+        Unsigned(u64),
+        Signed(i64),
+        Text(String),
+    }
+
+    let raw = Option::<BatteryValue>::deserialize(deserializer)?;
+    Ok(match raw {
+        None => None,
+        Some(BatteryValue::Unsigned(n)) => Some(format!("{n}%")),
+        Some(BatteryValue::Signed(n)) if n >= 0 => Some(format!("{n}%")),
+        Some(BatteryValue::Signed(_)) => None,
+        Some(BatteryValue::Text(text)) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            }
+        }
+    })
+}
+
+fn clean_optional_text(raw: Option<String>) -> Option<String> {
+    raw.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        }
+    })
+}
+
+fn clean_last_captured(raw: Option<&str>) -> Option<String> {
+    raw.and_then(|value| {
+        let trimmed = value.trim();
+        if trimmed.is_empty() || trimmed == "-" || trimmed == "?" {
+            None
+        } else {
+            Some(trimmed.to_owned())
+        }
+    })
+}
+
+fn format_shutter_us_fallback(us: u64) -> String {
+    if us >= 1_000_000 {
+        let secs = us as f64 / 1_000_000.0;
+        format!("{secs:.1} s")
+    } else if let Some(denom) = us
+        .saturating_div(2)
+        .saturating_add(1_000_000)
+        .checked_div(us)
+    {
+        format!("1/{denom} s")
+    } else {
+        "nieznany".to_owned()
+    }
 }
 
 /// Async HTTP client for digiCamControl's local web server (`:5513`).
@@ -61,28 +351,26 @@ impl CameraClient {
 
     /// Probes the local camera server without failing when the camera or daemon is offline.
     pub async fn check_status(&self) -> CameraStatus {
+        match self.get_text("/health", STATUS_TIMEOUT).await {
+            Ok(raw_health) => {
+                if let Ok(payload) = serde_json::from_str::<SidecarHealthPayload>(&raw_health) {
+                    return CameraStatus::from_health_payload(self.base_url.clone(), payload);
+                }
+            }
+            Err(CommandError::CameraUnreachable(_)) => {
+                return CameraStatus::empty(false, self.base_url.clone(), None);
+            }
+            Err(_) => {}
+        }
+
         match self
             .get_text("/?slc=get&param1=lastcaptured&param2=", STATUS_TIMEOUT)
             .await
         {
             Ok(raw) => {
-                let trimmed = raw.trim();
-                let last_captured = if trimmed.is_empty() || trimmed == "-" || trimmed == "?" {
-                    None
-                } else {
-                    Some(trimmed.to_owned())
-                };
-                CameraStatus {
-                    connected: true,
-                    base_url: self.base_url.clone(),
-                    last_captured,
-                }
+                CameraStatus::empty(true, self.base_url.clone(), clean_last_captured(Some(&raw)))
             }
-            Err(_) => CameraStatus {
-                connected: false,
-                base_url: self.base_url.clone(),
-                last_captured: None,
-            },
+            Err(_) => CameraStatus::empty(false, self.base_url.clone(), None),
         }
     }
 
@@ -456,5 +744,151 @@ mod tests {
         let status = client.check_status().await;
         assert!(!status.connected);
         assert_eq!(status.last_captured, None);
+        assert!(status.warnings.is_empty());
+    }
+
+    #[test]
+    fn preflight_flags_basic_zone_slow_shutter_rejected_af_lens_mf_and_missed_focus() {
+        let mut problematic = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
+        problematic.ae_mode = Some("Flash Off".to_owned());
+        problematic.is_basic_zone = Some(true);
+        problematic.shutter_speed = Some("1/15 s".to_owned());
+        problematic.shutter_speed_us = Some(66_667);
+        problematic.af_mode = Some("live_face".to_owned());
+        problematic.af_apply_error = Some("PTP 0x2019 DeviceBusy".to_owned());
+        problematic.lens_manual_focus = Some(true);
+        problematic.last_af_in_focus = Some(false);
+
+        let warnings = evaluate_camera_preflight(&problematic);
+        assert_eq!(warnings.len(), 5);
+        assert_eq!(warnings[0].code, "basic_zone_dial");
+        assert_eq!(warnings[0].severity, CameraPreflightSeverity::Error);
+        assert!(warnings[0].message.contains("Flash Off"));
+
+        assert_eq!(warnings[1].code, "slow_shutter");
+        assert_eq!(warnings[1].severity, CameraPreflightSeverity::Error);
+        assert!(warnings[1].message.contains("1/15 s"));
+        assert!(warnings[1].message.contains("wysokie ryzyko poruszenia"));
+
+        assert_eq!(warnings[2].code, "af_mode_rejected");
+        assert_eq!(warnings[2].severity, CameraPreflightSeverity::Error);
+        assert!(warnings[2].message.contains("PTP 0x2019 DeviceBusy"));
+
+        assert_eq!(warnings[3].code, "lens_manual_focus");
+        assert_eq!(warnings[3].severity, CameraPreflightSeverity::Warn);
+
+        assert_eq!(warnings[4].code, "af_missed_focus");
+        assert_eq!(warnings[4].severity, CameraPreflightSeverity::Warn);
+
+        // Borderline slow shutter (1/100 s = 10_000 us) produces Warn, not Error.
+        let mut warn_shutter = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
+        warn_shutter.shutter_speed = Some("1/100 s".to_owned());
+        warn_shutter.shutter_speed_us = Some(10_000);
+        let warn_only = evaluate_camera_preflight(&warn_shutter);
+        assert_eq!(warn_only.len(), 1);
+        assert_eq!(warn_only[0].code, "slow_shutter");
+        assert_eq!(warn_only[0].severity, CameraPreflightSeverity::Warn);
+
+        // Clean creative-zone setup (M, 1/160 s, AF OK) yields zero warnings.
+        let mut clean = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
+        clean.ae_mode = Some("M".to_owned());
+        clean.is_basic_zone = Some(false);
+        clean.shutter_speed = Some("1/160 s".to_owned());
+        clean.shutter_speed_us = Some(6_250);
+        clean.af_mode = Some("quick".to_owned());
+        clean.lens_manual_focus = Some(false);
+        clean.last_af_in_focus = Some(true);
+        assert!(evaluate_camera_preflight(&clean).is_empty());
+
+        // Intentional panel `manual` mode must NOT produce false lens_manual_focus or af_missed_focus.
+        let mut manual_ok = clean.clone();
+        manual_ok.af_mode = Some("manual".to_owned());
+        manual_ok.lens_manual_focus = Some(true);
+        manual_ok.last_af_in_focus = Some(false);
+        assert!(evaluate_camera_preflight(&manual_ok).is_empty());
+
+        // Disconnected camera yields zero preflight warnings.
+        let mut offline = problematic;
+        offline.connected = false;
+        assert!(evaluate_camera_preflight(&offline).is_empty());
+    }
+
+    #[tokio::test]
+    async fn check_status_parses_rich_health_telemetry_and_evaluates_warnings() {
+        let health_json = r#"{
+            "connected": true,
+            "model": "Canon EOS 1300D",
+            "battery": 85,
+            "afMode": "live_face",
+            "effectiveAfSystem": "Live+Face",
+            "afApplyError": null,
+            "aeModeCode": 7,
+            "aeModeLabel": "Flash Off",
+            "isBasicZone": true,
+            "shutterSpeed": "1/15 s",
+            "shutterSpeedUs": 66667,
+            "shutterSource": "exif",
+            "aperture": "f/5.6",
+            "iso": 800,
+            "lensManualFocus": false,
+            "lastAfInFocus": true,
+            "lastAfElapsedMs": 420,
+            "lastCaptured": "IMG_0099.JPG",
+            "lastError": null
+        }"#;
+
+        let app = Router::new().route(
+            "/health",
+            get(move || async move { (StatusCode::OK, health_json) }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("ephemeral test listener should bind");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = CameraClient::new(format!("http://{addr}")).expect("client");
+        let status = client.check_status().await;
+
+        assert!(status.connected);
+        assert_eq!(status.model.as_deref(), Some("Canon EOS 1300D"));
+        assert_eq!(status.battery.as_deref(), Some("85%"));
+        assert_eq!(status.ae_mode.as_deref(), Some("Flash Off"));
+        assert_eq!(status.is_basic_zone, Some(true));
+        assert_eq!(status.shutter_speed.as_deref(), Some("1/15 s"));
+        assert_eq!(status.shutter_speed_us, Some(66_667));
+        assert_eq!(status.shutter_source.as_deref(), Some("exif"));
+        assert_eq!(status.aperture.as_deref(), Some("f/5.6"));
+        assert_eq!(status.iso, Some(800));
+        assert_eq!(status.lens_manual_focus, Some(false));
+        assert_eq!(status.af_mode.as_deref(), Some("live_face"));
+        assert_eq!(status.effective_af_system.as_deref(), Some("Live+Face"));
+        assert_eq!(status.af_apply_error, None);
+        assert_eq!(status.last_af_in_focus, Some(true));
+        assert_eq!(status.last_af_elapsed_ms, Some(420));
+        assert_eq!(status.last_captured.as_deref(), Some("IMG_0099.JPG"));
+
+        let codes: Vec<&str> = status.warnings.iter().map(|w| w.code.as_str()).collect();
+        assert_eq!(codes, vec!["basic_zone_dial", "slow_shutter"]);
+    }
+
+    #[test]
+    fn health_payload_deserializes_battery_from_integer_string_and_null() {
+        let int_payload: SidecarHealthPayload =
+            serde_json::from_str(r#"{"connected":true,"battery":85}"#)
+                .expect("numeric battery parses");
+        assert_eq!(int_payload.battery.as_deref(), Some("85%"));
+
+        let str_payload: SidecarHealthPayload =
+            serde_json::from_str(r#"{"connected":true,"battery":"75%"}"#)
+                .expect("string battery parses");
+        assert_eq!(str_payload.battery.as_deref(), Some("75%"));
+
+        let null_payload: SidecarHealthPayload =
+            serde_json::from_str(r#"{"connected":true,"battery":null}"#)
+                .expect("null battery parses");
+        assert_eq!(null_payload.battery, None);
     }
 }

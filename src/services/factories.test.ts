@@ -194,6 +194,59 @@ describe('Mock Camera Adapter — happy path & all backend fault modes', () => {
     expect(!nonJpegLv.ok && nonJpegLv.error.kind === 'camera_request_failed').toBe(true)
     expect(!nonJpegCap.ok && nonJpegCap.error.kind === 'camera_request_failed').toBe(true)
   })
+
+  it('simulates healthy Canon telemetry and Preflight Guard faults (basic_zone_slow_shutter, af_mode_rejected)', async () => {
+    const ports = createMockHardwarePorts({ printDelayMs: 0, enableWebcam: false })
+
+    const healthy = await ports.camera.checkStatus()
+    expect(healthy.ok).toBe(true)
+    if (healthy.ok) {
+      expect(healthy.value.connected).toBe(true)
+      expect(healthy.value.model).toBe('Canon EOS 1300D (Mock)')
+      expect(healthy.value.battery).toBe('85%')
+      expect(healthy.value.aeMode).toBe('M')
+      expect(healthy.value.isBasicZone).toBe(false)
+      expect(healthy.value.shutterSpeed).toBe('1/160')
+      expect(healthy.value.shutterSpeedUs).toBe(6250)
+      expect(healthy.value.shutterSource).toBe('ptp')
+      expect(healthy.value.aperture).toBe('f/5.6')
+      expect(healthy.value.iso).toBe(400)
+      expect(healthy.value.lensManualFocus).toBe(false)
+      expect(healthy.value.afApplyError).toBeNull()
+      expect(healthy.value.lastAfInFocus).toBe(true)
+      expect(healthy.value.warnings).toEqual([])
+    }
+
+    setMockFaultState({ cameraFault: 'basic_zone_slow_shutter' })
+    const basicZone = await ports.camera.checkStatus()
+    expect(basicZone.ok).toBe(true)
+    if (basicZone.ok) {
+      expect(basicZone.value.connected).toBe(true)
+      expect(basicZone.value.aeMode).toBe('Flash Off')
+      expect(basicZone.value.isBasicZone).toBe(true)
+      expect(basicZone.value.shutterSpeed).toBe('1/15')
+      expect(basicZone.value.shutterSpeedUs).toBe(66667)
+      expect(basicZone.value.shutterSource).toBe('exif')
+      expect(basicZone.value.aperture).toBe('f/5.0')
+      expect(basicZone.value.iso).toBe(3200)
+      const codes = basicZone.value.warnings?.map((w) => w.code) ?? []
+      expect(codes).toContain('basic_zone_dial')
+      expect(codes).toContain('slow_shutter')
+    }
+
+    setMockFaultState({ cameraFault: 'af_mode_rejected' })
+    const rejectedAf = await ports.camera.setAfMode('live_face')
+    expect(!rejectedAf.ok && rejectedAf.error.kind === 'camera_request_failed').toBe(true)
+
+    const rejectedStatus = await ports.camera.checkStatus()
+    expect(rejectedStatus.ok).toBe(true)
+    if (rejectedStatus.ok) {
+      expect(rejectedStatus.value.connected).toBe(true)
+      expect(rejectedStatus.value.afApplyError).toBeTruthy()
+      const rejectedWarn = rejectedStatus.value.warnings?.find((w) => w.code === 'af_mode_rejected')
+      expect(rejectedWarn?.severity).toBe('error')
+    }
+  })
 })
 
 describe('Mock Printer, Archive & Remote Adapters', () => {

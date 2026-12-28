@@ -1,6 +1,7 @@
 import { computed, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
+  computeAfTriggerDelayMs,
   computeCaptureTiming,
   INITIAL_SESSION_STATE,
   isKioskReadyForRemote,
@@ -80,6 +81,7 @@ export const useSessionStore = defineStore('session', () => {
   let liveViewToken = 0
   let countdownTimerId: number | null = null
   let preTriggerTimerId: number | null = null
+  let afTriggerTimerId: number | null = null
   let liveViewTimerId: number | null = null
   let inactivityIntervalId: number | null = null
   let liveViewBusy = false
@@ -116,6 +118,10 @@ export const useSessionStore = defineStore('session', () => {
         ? cur.totalShots
         : settings.activeLayoutSpec.shotCount
 
+    const warnings = settings.cameraStatus?.warnings
+    const primaryCameraWarning =
+      warnings?.find((warning) => warning.severity === 'error') ?? warnings?.[0] ?? null
+
     void syncRemoteKioskState({
       ready: isKioskReadyForRemote(cur),
       sessionKind: cur.kind,
@@ -127,6 +133,7 @@ export const useSessionStore = defineStore('session', () => {
       cameraConnected: settings.isCameraConnected,
       printerReady: settings.isPrinterReady,
       printerDetail: settings.printerStatus?.detail ?? 'Sprawdzanie drukarki…',
+      cameraWarning: primaryCameraWarning?.message ?? null,
     })
   }
 
@@ -190,6 +197,7 @@ export const useSessionStore = defineStore('session', () => {
       settings.isCameraConnected,
       settings.isPrinterReady,
       settings.printerStatus?.detail,
+      settings.cameraStatus?.warnings,
     ],
     () => {
       syncPilotState()
@@ -204,6 +212,10 @@ export const useSessionStore = defineStore('session', () => {
     if (preTriggerTimerId !== null) {
       window.clearTimeout(preTriggerTimerId)
       preTriggerTimerId = null
+    }
+    if (afTriggerTimerId !== null) {
+      window.clearTimeout(afTriggerTimerId)
+      afTriggerTimerId = null
     }
   }
 
@@ -459,20 +471,35 @@ export const useSessionStore = defineStore('session', () => {
       await startLiveViewLoop(token)
       if (token !== runToken || state.value.kind !== 'countdown') return
 
-      // Start non-blocking Live View contrast AF right at countdown start (4 -> 2, max 1.8 s)
-      // while Live View streams smoothly, so focus locks and cancels well before shutterFireAtMs.
-      if (settings.useAutofocus) {
-        void triggerCameraAutofocus()
-      }
-
       const countdownStartMs = performance.now()
       const countdownZeroAtMs = countdownStartMs + timing.visualDurationMs
 
       scheduleNextCountdownTick(token, countdownStartMs, 1)
 
+      // Schedule non-blocking AF near the end of the countdown so focus locks right before
+      // shutter fire while Live View keeps streaming smoothly (skipped in 'manual' mode).
+      const afDelayMs = computeAfTriggerDelayMs(
+        settings.countdownSeconds,
+        settings.countdownDelayMs,
+        settings.afMode,
+      )
+      if (afDelayMs !== null) {
+        const waitAfMs = Math.max(0, countdownStartMs + afDelayMs - performance.now())
+        afTriggerTimerId = window.setTimeout(() => {
+          afTriggerTimerId = null
+          if (token !== runToken || state.value.kind !== 'countdown') return
+          void triggerCameraAutofocus().then((res) => {
+            if (!res.ok && isMockHardwareEnabled()) {
+              void pushDiagnosticLog('warn', 'camera-af', res.error.message)
+            }
+          })
+        }, waitAfMs)
+      }
+
       if (timing.leadBeforeZeroMs > 0) {
         const fireDelayMs = Math.max(0, countdownZeroAtMs - timing.leadBeforeZeroMs - performance.now())
         preTriggerTimerId = window.setTimeout(() => {
+          preTriggerTimerId = null
           if (token !== runToken) return
           pendingCapturePromise = firePhysicalCapture(token)
         }, fireDelayMs)
@@ -701,6 +728,9 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   function disposeRemoteTriggerListener(): void {
+    runToken += 1
+    clearTimers()
+    pauseLiveViewLoop()
     clearInactivityTimer()
     if (unlistenRemoteTrigger) {
       unlistenRemoteTrigger()

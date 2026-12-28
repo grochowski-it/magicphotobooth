@@ -9,6 +9,7 @@ mod printer;
 mod remote;
 mod tls;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -21,7 +22,10 @@ use crate::archive::{
     ArchivePaths, DEFAULT_ARCHIVE_ROOT, ensure_archive_dirs, resolve_archive_paths,
     save_archive_jpeg, today_date_prefix,
 };
-use crate::camera::{CameraClient, CameraStatus, DEFAULT_CAMERA_BASE_URL};
+use crate::camera::{
+    CameraClient, CameraPreflightSeverity, CameraPreflightWarning, CameraStatus,
+    DEFAULT_CAMERA_BASE_URL,
+};
 use crate::diagnostics::{DiagnosticBuffer, DiagnosticEntry, DiagnosticLevel};
 use crate::error::CommandError;
 use crate::hotspot::{HotspotController, HotspotStatus};
@@ -47,6 +51,7 @@ struct PrinterQueueState(Mutex<String>);
 struct ArchiveEventState(Mutex<String>);
 struct NetworkRefreshState(Arc<Notify>);
 struct MdnsSlotState(Arc<StdMutex<Option<MdnsAdvertiser>>>);
+struct CameraPreflightAlertState(Mutex<HashSet<String>>);
 
 /// Minimal backend readiness payload for Tauri IPC verification.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -68,11 +73,52 @@ async fn health_check() -> Result<BackendHealth, CommandError> {
     Ok(current_health())
 }
 
+async fn sync_preflight_warnings(
+    warnings: &[CameraPreflightWarning],
+    active_codes: &Mutex<HashSet<String>>,
+    diagnostics: &Arc<Mutex<DiagnosticBuffer>>,
+) {
+    let current_codes: HashSet<&str> = warnings.iter().map(|w| w.code.as_str()).collect();
+    let newly_triggered: Vec<&CameraPreflightWarning> = {
+        let mut active = active_codes.lock().await;
+        active.retain(|code| current_codes.contains(code.as_str()));
+        let mut added = Vec::new();
+        for warning in warnings {
+            if active.insert(warning.code.clone()) {
+                added.push(warning);
+            }
+        }
+        added
+    };
+
+    if newly_triggered.is_empty() {
+        return;
+    }
+
+    let mut diag = diagnostics.lock().await;
+    for warning in newly_triggered {
+        let level = match warning.severity {
+            CameraPreflightSeverity::Error => DiagnosticLevel::Error,
+            CameraPreflightSeverity::Warn => DiagnosticLevel::Warn,
+        };
+        diag.push_with_instruction(
+            level,
+            "camera-preflight",
+            warning.message.clone(),
+            Some(warning.action.clone()),
+        );
+    }
+}
+
 #[tauri::command]
 async fn camera_check_status(
     camera: State<'_, CameraClient>,
+    diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
+    preflight_alerts: State<'_, CameraPreflightAlertState>,
 ) -> Result<CameraStatus, CommandError> {
-    Ok(camera.check_status().await)
+    let status = camera.check_status().await;
+    sync_preflight_warnings(&status.warnings, &preflight_alerts.0, &diagnostics).await;
+    Ok(status)
 }
 
 #[tauri::command]
@@ -132,9 +178,19 @@ async fn camera_autofocus(
 #[tauri::command]
 async fn camera_set_af_mode(
     camera: State<'_, CameraClient>,
+    diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
     mode: String,
 ) -> Result<String, CommandError> {
-    camera.set_af_mode(&mode).await
+    let res = camera.set_af_mode(&mode).await;
+    if let Err(ref err) = res {
+        diagnostics.lock().await.push_with_instruction(
+            DiagnosticLevel::Error,
+            "camera-preflight",
+            format!("Nie udało się zmienić trybu AF ({mode}): {err}"),
+            Some("Sprawdź pokrętło trybów (M/Tv/Av) i przełącznik AF na obiektywie.".to_owned()),
+        );
+    }
+    res
 }
 
 #[tauri::command]
@@ -369,6 +425,7 @@ async fn remote_sync_state(
     guard.copies = payload.copies;
     guard.countdown_delay_ms = payload.countdown_delay_ms;
     guard.camera_connected = payload.camera_connected;
+    guard.camera_warning = payload.camera_warning;
     guard.printer_ready = payload.printer_ready;
     guard.printer_detail = payload.printer_detail;
     drop(guard);
@@ -684,6 +741,7 @@ pub fn run() {
     let network_refresh_for_hotspot = Arc::clone(&network_refresh);
     let mdns_slot: Arc<StdMutex<Option<MdnsAdvertiser>>> = Arc::new(StdMutex::new(None));
     let mdns_slot_for_server = Arc::clone(&mdns_slot);
+    let preflight_alerts = CameraPreflightAlertState(Mutex::new(HashSet::new()));
 
     let builder = tauri::Builder::default()
         .manage(camera_client)
@@ -694,6 +752,7 @@ pub fn run() {
         .manage(diagnostics)
         .manage(NetworkRefreshState(network_refresh))
         .manage(MdnsSlotState(mdns_slot))
+        .manage(preflight_alerts)
         .setup(move |app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -862,5 +921,40 @@ mod tests {
         let health = current_health();
         assert_eq!(health.status, "ready");
         assert_eq!(health.app_version, env!("CARGO_PKG_VERSION"));
+    }
+
+    #[tokio::test]
+    async fn sync_preflight_warnings_deduplicates_and_rearms_after_clear() {
+        let active_codes = Mutex::new(HashSet::new());
+        let diagnostics = Arc::new(Mutex::new(DiagnosticBuffer::new()));
+
+        let warning = CameraPreflightWarning {
+            code: "slow_shutter".to_owned(),
+            severity: CameraPreflightSeverity::Error,
+            message: "Czas migawki 1/15 s — wysokie ryzyko poruszenia pozujących gości!".to_owned(),
+            action: "Ustaw czas ≥ 1/125 s (tryb Tv/M) albo doświetl scenę lampą.".to_owned(),
+        };
+
+        // First occurrence pushes diagnostic entry with explicit instruction.
+        sync_preflight_warnings(std::slice::from_ref(&warning), &active_codes, &diagnostics).await;
+        let first_snap = diagnostics.lock().await.snapshot();
+        assert_eq!(first_snap.len(), 1);
+        assert_eq!(first_snap[0].source, "camera-preflight");
+        assert_eq!(first_snap[0].level, DiagnosticLevel::Error);
+        assert_eq!(
+            first_snap[0].instruction.as_deref(),
+            Some(warning.action.as_str())
+        );
+
+        // Repeated poll with the same code must not spam diagnostics.
+        sync_preflight_warnings(std::slice::from_ref(&warning), &active_codes, &diagnostics).await;
+        assert_eq!(diagnostics.lock().await.snapshot().len(), 1);
+
+        // Clearing warnings removes active code so a recurrence alerts again.
+        sync_preflight_warnings(&[], &active_codes, &diagnostics).await;
+        assert!(active_codes.lock().await.is_empty());
+
+        sync_preflight_warnings(&[warning], &active_codes, &diagnostics).await;
+        assert_eq!(diagnostics.lock().await.snapshot().len(), 2);
     }
 }

@@ -93,6 +93,8 @@ pub struct KioskSyncPayload {
     pub copies: u8,
     pub countdown_delay_ms: u32,
     pub camera_connected: bool,
+    #[serde(default)]
+    pub camera_warning: Option<String>,
     pub printer_ready: bool,
     pub printer_detail: String,
 }
@@ -108,6 +110,7 @@ pub struct RemoteState {
     pub copies: u8,
     pub countdown_delay_ms: u32,
     pub camera_connected: bool,
+    pub camera_warning: Option<String>,
     pub printer_ready: bool,
     pub printer_detail: String,
     pub active: bool,
@@ -134,6 +137,7 @@ impl RemoteState {
             copies: 1,
             countdown_delay_ms: 120,
             camera_connected: false,
+            camera_warning: None,
             printer_ready: false,
             printer_detail: "Sprawdzanie drukarki…".to_owned(),
             active: false,
@@ -214,6 +218,7 @@ struct RemoteApiStatus {
     copies: u8,
     countdown_delay_ms: u32,
     camera_connected: bool,
+    camera_warning: Option<String>,
     printer_ready: bool,
     printer_detail: String,
     has_test_shot: bool,
@@ -830,6 +835,7 @@ async fn handle_status(
         copies: guard.copies,
         countdown_delay_ms: guard.countdown_delay_ms,
         camera_connected: guard.camera_connected,
+        camera_warning: guard.camera_warning.clone(),
         printer_ready: guard.printer_ready,
         printer_detail: guard.printer_detail.clone(),
         has_test_shot: guard.last_test_shot_jpeg.is_some(),
@@ -1380,6 +1386,8 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
 
     .alert-banner { display: none; padding: 12px 14px; border-radius: 12px; background: var(--err-bg); border: 1px solid rgba(229,72,77,0.5); color: #FFB4B7; font-size: 13px; line-height: 1.4; }
     .alert-banner.show { display: block; }
+    .warn-banner { display: none; padding: 12px 14px; border-radius: 12px; background: #2A2110; border: 1px solid rgba(245,166,35,0.55); color: #FFE2A8; font-size: 13px; line-height: 1.4; font-weight: 600; }
+    .warn-banner.show { display: block; }
 
     .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 5px; border-radius: 14px; background: var(--panel); border: 1px solid var(--border); }
     .tab-btn { padding: 10px 6px; border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--text-secondary); font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
@@ -1449,6 +1457,7 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     </header>
 
     <div id="alertBanner" class="alert-banner"></div>
+    <div id="cameraWarnBanner" class="warn-banner"></div>
 
     <nav class="tabs">
       <button type="button" class="tab-btn active" data-tab="session">Sesja</button>
@@ -1789,6 +1798,7 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
     const statusPill = document.getElementById("statusPill");
     const statusText = document.getElementById("statusText");
     const alertBanner = document.getElementById("alertBanner");
+    const cameraWarnBanner = document.getElementById("cameraWarnBanner");
     const triggerBtn = document.getElementById("triggerBtn");
     const shutterLabel = document.getElementById("shutterLabel");
     const feedback = document.getElementById("feedback");
@@ -2056,7 +2066,21 @@ const MOBILE_REMOTE_HTML: &str = r##"<!doctype html>
         if (document.activeElement !== delayInput) {
           delayInput.value = String(data.countdownDelayMs);
         }
-        hwSummary.textContent = "Aparat: " + (data.cameraConnected ? "Połączony" : "OFFLINE") + " · Drukarka: " + (data.printerReady ? "Gotowa" : data.printerDetail);
+        const camWarn = typeof data.cameraWarning === "string" ? data.cameraWarning.trim() : "";
+        hwSummary.textContent =
+          "Aparat: " +
+          (data.cameraConnected ? "Połączony" : "OFFLINE") +
+          (camWarn ? " (⚠ " + camWarn + ")" : "") +
+          " · Drukarka: " +
+          (data.printerReady ? "Gotowa" : data.printerDetail);
+
+        if (camWarn) {
+          cameraWarnBanner.textContent = "⚠ " + camWarn;
+          cameraWarnBanner.classList.add("show");
+        } else {
+          cameraWarnBanner.textContent = "";
+          cameraWarnBanner.classList.remove("show");
+        }
 
         if (data.lastAlert) {
           alertBanner.textContent = "ALERT [" + data.lastAlert.source + "]: " + data.lastAlert.message;
@@ -2265,8 +2289,12 @@ mod tests {
         assert!(html.contains("Synchronizacja migawki"));
         assert!(html.contains("Domyślnie 120 ms dla Canon EOS 1300D"));
         assert!(html.contains("Próbne zdjęcie (światło, kadr i ostrość)"));
+        assert!(html.contains("cameraWarnBanner"));
+        assert!(html.contains("data.cameraWarning"));
         assert!(!html.contains("HUMAN_REACTION_MS"));
         assert!(!html.contains("stopwatchDisplay"));
+
+        shared.lock().await.camera_warning = Some("Flash Off · 1/15 s".to_owned());
 
         let status_body: RemoteApiStatus = serde_json::from_str(
             &client
@@ -2282,6 +2310,10 @@ mod tests {
         assert!(status_body.ready);
         assert_eq!(status_body.countdown_delay_ms, 120);
         assert_eq!(status_body.port, REMOTE_PORT);
+        assert_eq!(
+            status_body.camera_warning.as_deref(),
+            Some("Flash Off · 1/15 s")
+        );
 
         let trigger_res = client
             .post(format!("{base_url}/api/trigger?token={token}"))

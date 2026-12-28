@@ -30,6 +30,8 @@ const CAMERA_FAULTS: readonly { readonly value: CameraFault; readonly label: str
   { value: 'af_failed', label: 'Błąd AF (CaptureNoAf fallback)' },
   { value: 'capture_timeout', label: 'Timeout migawki' },
   { value: 'non_jpeg_payload', label: 'Uszkodzony JPEG (non-JPEG)' },
+  { value: 'basic_zone_slow_shutter', label: 'Preflight: Flash Off + migawka 1/15 s' },
+  { value: 'af_mode_rejected', label: 'Preflight: odrzucony tryb AF (0xD1BA)' },
 ]
 
 const PRINTER_FAULTS: readonly { readonly value: PrinterFault; readonly label: string }[] = [

@@ -128,6 +128,18 @@ function writePersistedSettings(settings: PersistedSettings): void {
   }
 }
 
+function formatShutterSpeed(raw: string): string {
+  const trimmed = raw.trim()
+  if (
+    trimmed.includes('"') ||
+    trimmed.toLowerCase().endsWith('s') ||
+    trimmed.toLowerCase() === 'bulb'
+  ) {
+    return trimmed
+  }
+  return `${trimmed} s`
+}
+
 function readImageDimensions(url: string): Promise<{ width: number; height: number } | null> {
   return new Promise((resolve) => {
     const img = new Image()
@@ -262,6 +274,10 @@ export const useSettingsStore = defineStore('settings', () => {
     } else {
       lastSettingsError.value = null
     }
+    const statusRes = await checkCameraStatus()
+    if (statusRes.ok) {
+      cameraStatus.value = statusRes.value
+    }
   }
 
   function setUseAutofocus(enabled: boolean): void {
@@ -282,6 +298,10 @@ export const useSettingsStore = defineStore('settings', () => {
       return true
     } finally {
       isFocusingCamera.value = false
+      const statusRes = await checkCameraStatus()
+      if (statusRes.ok) {
+        cameraStatus.value = statusRes.value
+      }
     }
   }
 
@@ -623,6 +643,8 @@ export const useSettingsStore = defineStore('settings', () => {
     lastSettingsError.value = null
     testShotInfo.value = 'Wyzwalanie aparatu…'
 
+    let statusRefreshed = false
+
     try {
       if (useAutofocus.value) {
         testShotInfo.value = 'Ustawianie ostrości (AF)…'
@@ -682,11 +704,28 @@ export const useSettingsStore = defineStore('settings', () => {
         URL.revokeObjectURL(prevUrl)
       }
 
+      await refreshHardwareStatus()
+      statusRefreshed = true
+
+      const cam = cameraStatus.value
+      const exposureParts: string[] = []
+      if (cam?.shutterSpeed) {
+        exposureParts.push(formatShutterSpeed(cam.shutterSpeed))
+        if (cam.aperture) {
+          exposureParts.push(cam.aperture)
+        }
+        if (typeof cam.iso === 'number' && Number.isFinite(cam.iso)) {
+          exposureParts.push(`ISO ${cam.iso}`)
+        }
+      }
+      const exposureSuffix = exposureParts.length > 0 ? ` · ${exposureParts.join(' ')}` : ''
+
       const dims = await readImageDimensions(blobUrl)
       const sizeKb = Math.round(bytes.byteLength / 1024)
-      const label = dims
+      const baseLabel = dims
         ? `${capturedName} · ${dims.width}×${dims.height} px · ${sizeKb} KB`
         : `${capturedName} · ${sizeKb} KB`
+      const label = `${baseLabel}${exposureSuffix}`
       testShotInfo.value = label
 
       await publishRemoteTestShot(bytesToBase64(bytes), label)
@@ -694,7 +733,9 @@ export const useSettingsStore = defineStore('settings', () => {
       return true
     } finally {
       isRunningTestShot.value = false
-      void refreshHardwareStatus()
+      if (!statusRefreshed) {
+        void refreshHardwareStatus()
+      }
     }
   }
 

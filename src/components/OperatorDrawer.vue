@@ -23,6 +23,7 @@ import {
   ShieldCheckIcon,
   SparklesIcon,
   Trash2Icon,
+  TriangleAlertIcon,
   WifiIcon,
 } from '@lucide/vue'
 import CanonAutoPowerOffGuide from '@/components/CanonAutoPowerOffGuide.vue'
@@ -65,6 +66,7 @@ const {
   afMode,
   frame4x6DataUrl,
   frame2x6DataUrl,
+  cameraStatus,
   printerStatus,
   archivePaths,
   remoteInfo,
@@ -224,6 +226,124 @@ const printerFlags = computed<readonly { readonly label: string; readonly alert:
   items.push({ label: `Zadania: ${status.jobs}`, alert: false })
   return items
 })
+
+type TelemetryPillTone = 'neutral' | 'ok' | 'warn' | 'error'
+
+interface CameraTelemetryPill {
+  readonly key: string
+  readonly label: string
+  readonly tone: TelemetryPillTone
+}
+
+function formatShutterSpeed(raw: string): string {
+  const trimmed = raw.trim()
+  if (
+    trimmed.includes('"') ||
+    trimmed.toLowerCase().endsWith('s') ||
+    trimmed.toLowerCase() === 'bulb'
+  ) {
+    return trimmed
+  }
+  return `${trimmed} s`
+}
+
+function formatWarningCountLabel(count: number): string {
+  if (count === 1) return '1 ostrzeżenie'
+  const mod10 = count % 10
+  const mod100 = count % 100
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return `${count} ostrzeżenia`
+  }
+  return `${count} ostrzeżeń`
+}
+
+const cameraTelemetryPills = computed<readonly CameraTelemetryPill[]>(() => {
+  const status = cameraStatus.value
+  if (!status || !status.connected) return []
+  const pills: CameraTelemetryPill[] = []
+
+  if (status.aeMode) {
+    pills.push({
+      key: 'aeMode',
+      label: `Tryb: ${status.aeMode}`,
+      tone: status.isBasicZone ? 'error' : 'neutral',
+    })
+  }
+  if (status.shutterSpeed) {
+    const shutterTone: TelemetryPillTone =
+      typeof status.shutterSpeedUs === 'number'
+        ? status.shutterSpeedUs > 10000
+          ? 'error'
+          : status.shutterSpeedUs > 8000
+            ? 'warn'
+            : 'neutral'
+        : 'neutral'
+    pills.push({
+      key: 'shutter',
+      label: `Migawka: ${formatShutterSpeed(status.shutterSpeed)}`,
+      tone: shutterTone,
+    })
+  }
+  if (status.aperture) {
+    pills.push({
+      key: 'aperture',
+      label: `Przysłona: ${status.aperture}`,
+      tone: 'neutral',
+    })
+  }
+  if (typeof status.iso === 'number' && Number.isFinite(status.iso)) {
+    pills.push({
+      key: 'iso',
+      label: `ISO ${status.iso}`,
+      tone: 'neutral',
+    })
+  }
+  if (status.battery) {
+    pills.push({
+      key: 'battery',
+      label: `Bateria: ${status.battery}`,
+      tone: 'neutral',
+    })
+  }
+  if (status.lensManualFocus === true) {
+    pills.push({
+      key: 'lensMf',
+      label: 'Obiektyw: MF',
+      tone: 'warn',
+    })
+  }
+  if (typeof status.lastAfInFocus === 'boolean') {
+    const elapsed =
+      typeof status.lastAfElapsedMs === 'number' && Number.isFinite(status.lastAfElapsedMs)
+        ? ` (${Math.round(status.lastAfElapsedMs)} ms)`
+        : ''
+    pills.push({
+      key: 'lastAf',
+      label: status.lastAfInFocus ? `AF OK${elapsed}` : 'AF brak locka',
+      tone: status.lastAfInFocus ? 'ok' : 'warn',
+    })
+  }
+
+  return pills
+})
+
+const cameraPreflightWarnings = computed(() => cameraStatus.value?.warnings ?? [])
+const hasCameraPreflightError = computed(() =>
+  cameraPreflightWarnings.value.some((warning) => warning.severity === 'error'),
+)
+
+function telemetryPillClass(tone: TelemetryPillTone): string {
+  switch (tone) {
+    case 'error':
+      return 'rounded-full border border-destructive/45 bg-destructive-bg px-2.5 py-0.5 text-xs font-medium text-[var(--destructive-text)] tabular-nums'
+    case 'warn':
+      return 'rounded-full border border-amber-500/45 bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-200 tabular-nums'
+    case 'ok':
+      return 'rounded-full border border-status-ok/45 bg-status-ok/15 px-2.5 py-0.5 text-xs font-medium text-status-ok tabular-nums'
+    default:
+      return 'rounded-full border border-border bg-card px-2.5 py-0.5 text-xs text-muted-foreground tabular-nums'
+  }
+}
 
 const delayInputValue = computed<number>({
   get: () => countdownDelayMs.value,
@@ -1012,6 +1132,87 @@ async function handleExitToDesktop(): Promise<void> {
             >
               {{ printerStatus.detail }}
             </p>
+          </div>
+
+          <!-- Telemetria ekspozycji i ostrości aparatu Canon -->
+          <div
+            v-if="cameraStatus?.connected && cameraTelemetryPills.length > 0"
+            data-testid="camera-telemetry-card"
+            class="flex flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3.5"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-medium text-foreground">
+                {{ cameraStatus.model || 'Canon EOS' }}:
+              </span>
+              <span
+                v-for="pill in cameraTelemetryPills"
+                :key="pill.key"
+                :class="telemetryPillClass(pill.tone)"
+              >
+                {{ pill.label }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Strażnik ostrości i ekspozycji (Preflight Guard) -->
+          <div
+            v-if="cameraPreflightWarnings.length > 0"
+            data-testid="camera-preflight-guard"
+            :class="[
+              'flex flex-col gap-2.5 rounded-xl border p-3.5',
+              hasCameraPreflightError
+                ? 'border-destructive/50 bg-destructive-bg'
+                : 'border-amber-500/50 bg-amber-500/10',
+            ]"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <TriangleAlertIcon
+                  :class="[
+                    'size-4 shrink-0',
+                    hasCameraPreflightError ? 'text-[var(--destructive-text)]' : 'text-amber-300',
+                  ]"
+                />
+                <span
+                  :class="[
+                    'text-xs font-semibold',
+                    hasCameraPreflightError ? 'text-[var(--destructive-text)]' : 'text-amber-200',
+                  ]"
+                >
+                  Strażnik ostrości i ekspozycji
+                </span>
+              </div>
+              <Badge :variant="hasCameraPreflightError ? 'destructive' : 'secondary'">
+                {{ formatWarningCountLabel(cameraPreflightWarnings.length) }}
+              </Badge>
+            </div>
+
+            <div class="flex flex-col gap-2">
+              <div
+                v-for="warning in cameraPreflightWarnings"
+                :key="warning.code"
+                :class="[
+                  'flex flex-col gap-1 rounded-lg border px-3 py-2',
+                  warning.severity === 'error'
+                    ? 'border-destructive/40 bg-card/55'
+                    : 'border-amber-500/35 bg-card/55',
+                ]"
+              >
+                <p
+                  :class="[
+                    'text-xs font-semibold',
+                    warning.severity === 'error'
+                      ? 'text-[var(--destructive-text)]'
+                      : 'text-amber-200',
+                  ]"
+                >
+                  {{ warning.message }}
+                </p>
+                <p class="text-xs leading-relaxed text-foreground/90">
+                  {{ warning.action }}
+                </p>
+              </div>
+            </div>
           </div>
 
           <!-- Sterowanie autofokusem Canon (3 tryby USB 0xD1BA) -->

@@ -9,10 +9,35 @@ export interface BackendHealth {
   readonly appVersion: string
 }
 
+export type CameraPreflightSeverity = 'error' | 'warn'
+
+export interface CameraPreflightWarning {
+  readonly code: string
+  readonly severity: CameraPreflightSeverity
+  readonly message: string
+  readonly action: string
+}
+
 export interface CameraStatus {
   readonly connected: boolean
   readonly baseUrl: string
   readonly lastCaptured: string | null
+  readonly model?: string | null
+  readonly battery?: string | null
+  readonly aeMode?: string | null
+  readonly isBasicZone?: boolean | null
+  readonly shutterSpeed?: string | null
+  readonly shutterSpeedUs?: number | null
+  readonly shutterSource?: string | null
+  readonly aperture?: string | null
+  readonly iso?: number | null
+  readonly lensManualFocus?: boolean | null
+  readonly afMode?: string | null
+  readonly effectiveAfSystem?: string | null
+  readonly afApplyError?: string | null
+  readonly lastAfInFocus?: boolean | null
+  readonly lastAfElapsedMs?: number | null
+  readonly warnings?: readonly CameraPreflightWarning[]
 }
 
 export interface DirectPrinterStatus {
@@ -142,6 +167,7 @@ export interface KioskSyncPayload {
   readonly cameraConnected: boolean
   readonly printerReady: boolean
   readonly printerDetail: string
+  readonly cameraWarning?: string | null
 }
 
 export interface HealthPort {

@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -26,6 +28,7 @@ internal static class Program
             "serve" => await RunServeAsync(rest),
             "status" => await RunStatusAsync(),
             "af" => await RunAfAsync(),
+            "probe-af" => await RunProbeAfAsync(),
             "capture" => await RunCaptureAsync(rest),
             "liveview" => await RunLiveViewAsync(rest),
             "report" => await RunReportAsync(rest),
@@ -49,6 +52,7 @@ internal static class Program
               serve [--port 5513]                  Run headless HTTP daemon on 127.0.0.1 (drop-in for MagicPhotobooth)
               status                               Check connected Canon EOS camera over WPD (no GUI, no Zadig)
               af                                   Run Live View contrast-detect autofocus and cancel AF cleanly
+              probe-af                             Diagnostic AF probe: AEMode, FocusState, 0xD1BA read-back, 0x9154 vs 0x9128(1,0)
               capture [--no-af] [--out file.jpg]   Trigger shutter and download full-res JPEG from camera RAM
               liveview [--frames 20] [--out f.jpg] Stream Live View frames, print FPS and optionally save last frame
               report [--out report.md]             Generate full Canon PTP capability & property report
@@ -81,6 +85,187 @@ internal static class Program
         var (ok, detail) = await mgr.RunAutofocusAsync(CancellationToken.None);
         Console.WriteLine(ok ? $"AF OK: {detail}" : $"AF FAILED: {detail}");
         return ok ? 0 : 1;
+    }
+
+    private static async Task<int> RunProbeAfAsync()
+    {
+        string? deviceId = null;
+        foreach (var (id, _) in CanonCamera.EnumerateWpdCameras())
+        {
+            deviceId = id;
+            break;
+        }
+
+        if (deviceId is null)
+        {
+            Console.Error.WriteLine("PROBE-AF FAILED: No Canon WPD camera connected");
+            return 1;
+        }
+
+        var sw = Stopwatch.StartNew();
+        CanonCamera? cam = null;
+        bool liveViewStarted = false;
+
+        try
+        {
+            cam = await CanonCamera.ConnectWpdAutoAsync(deviceId, CancellationToken.None);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] Connected WPD transport={cam.TransportName}");
+
+            cam.PropertyChanged += (_, e) =>
+            {
+                if (e.PtpCode is 0xD1B7 or 0xD1BA or 0xD105 or 0xD108 or 0xD1A8)
+                {
+                    Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] EVT PropertyChanged ptp=0x{e.PtpCode:X4} ({e.PropertyId}) val=0x{e.Value:X} ({e.Value})");
+                }
+            };
+            cam.StateChanged += (_, e) =>
+            {
+                Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] EVT StateChanged type={e.EventType} param=0x{e.Param:X} ({e.Param})");
+            };
+
+            var openErr = await cam.OpenSessionAsync(CancellationToken.None);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] OpenSession -> {openErr} (Model={cam.Model}, Battery={cam.BatteryLevelPercent}%)");
+            if (openErr is not EdsError.OK)
+            {
+                return 1;
+            }
+
+            cam.StartEventPolling(TimeSpan.FromMilliseconds(50));
+            await cam.DrainEventsAsync(CancellationToken.None);
+
+            Console.WriteLine("=== [1] Camera & Mode Diagnostics ===");
+            var (aeErr, aeMode) = await cam.GetAEModeAsync(CancellationToken.None);
+            uint aeRaw = (uint)aeMode;
+            var (aeLabel, isBasic) = CameraSessionManager.DescribeAeMode(aeRaw);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] AEMode: err={aeErr}, raw=0x{aeRaw:X} ({aeRaw}), label={aeLabel ?? "null"}, isBasicZone={(isBasic.HasValue ? isBasic.Value.ToString() : "null")}");
+
+            var (focusErr, focusState) = await cam.GetFocusStateAsync(CancellationToken.None);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] FocusState: err={focusErr}, AutoFocusAvailable={focusState.AutoFocusAvailable}, FocusMode={focusState.FocusMode}, LensAttached={focusState.LensAttached}, LensPresent={focusState.LensPresent}, LensName='{focusState.LensName ?? ""}'");
+
+            uint[]? allowedBefore = await cam.GetRawAllowedValuesAsync(0xD1BA, CancellationToken.None);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] AllowedValues(0xD1BA) BEFORE LV: {FormatAllowedValues(allowedBefore)}");
+
+            var (evfAfInitErr, evfAfInit) = await cam.GetEvfAfSystemAsync(CancellationToken.None);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] Initial GetEvfAfSystem(0xD1BA): err={evfAfInitErr}, val={evfAfInit} (0x{(uint)evfAfInit:X})");
+
+            Console.WriteLine("=== [2] Write + Read-Back 0xD1BA = Quick (0) BEFORE StartLiveView ===");
+            var setBeforeErr = await cam.SetEvfAfSystemAsync(CanonEvfAfSystem.Quick, CancellationToken.None);
+            try { await cam.RequestPropertyPushAsync(0xD1BA, CancellationToken.None); } catch { }
+            await cam.DrainEventsAsync(CancellationToken.None);
+            var (rbBeforeErr, rbBeforeVal) = await cam.GetEvfAfSystemAsync(CancellationToken.None);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] SetEvfAfSystem(Quick) BEFORE LV -> {setBeforeErr}; Read-back -> err={rbBeforeErr}, val={rbBeforeVal} (0x{(uint)rbBeforeVal:X})");
+
+            Console.WriteLine("=== [3] StartLiveView + Write + Read-Back 0xD1BA = Quick (0) AFTER StartLiveView ===");
+            var startLvErr = await cam.StartLiveViewAsync(CancellationToken.None);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] StartLiveView -> {startLvErr}");
+            if (startLvErr is not EdsError.OK)
+            {
+                return 1;
+            }
+            liveViewStarted = true;
+
+            var waitSw = Stopwatch.StartNew();
+            while (waitSw.ElapsedMilliseconds < 2500)
+            {
+                var (fe, mem, _) = await cam.GetLiveViewFrameAndInfoAsync(CancellationToken.None);
+                await cam.DrainEventsAsync(CancellationToken.None);
+                if (fe is EdsError.OK && mem.Length > 2 && mem.Span[0] == 0xFF && mem.Span[1] == 0xD8)
+                {
+                    Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] First fresh LV frame arrived ({mem.Length:N0} B in {waitSw.ElapsedMilliseconds}ms)");
+                    break;
+                }
+                await Task.Delay(30);
+            }
+
+            uint[]? allowedAfter = await cam.GetRawAllowedValuesAsync(0xD1BA, CancellationToken.None);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] AllowedValues(0xD1BA) AFTER LV: {FormatAllowedValues(allowedAfter)}");
+
+            var setAfterErr = await cam.SetEvfAfSystemAsync(CanonEvfAfSystem.Quick, CancellationToken.None);
+            try { await cam.RequestPropertyPushAsync(0xD1BA, CancellationToken.None); } catch { }
+            await cam.DrainEventsAsync(CancellationToken.None);
+            var (rbAfterErr, rbAfterVal) = await cam.GetEvfAfSystemAsync(CancellationToken.None);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] SetEvfAfSystem(Quick) AFTER LV -> {setAfterErr}; Read-back -> err={rbAfterErr}, val={rbAfterVal} (0x{(uint)rbAfterVal:X})");
+
+            Console.WriteLine("=== [4] Probe A: 0x9154 (AutoFocusLiveViewAsync) ===");
+            var af9154Err = await cam.AutoFocusLiveViewAsync(CancellationToken.None);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] AutoFocusLiveView(0x9154) -> {af9154Err}");
+            try
+            {
+                await ProbeLiveViewAfWindowAsync(cam, sw, "0x9154", 2000);
+            }
+            finally
+            {
+                var cancelA = await cam.CancelAutoFocusAsync(CancellationToken.None);
+                await cam.DrainEventsAsync(CancellationToken.None);
+                Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] CancelAutoFocus after 0x9154 -> {cancelA}");
+            }
+
+            await Task.Delay(250);
+            await cam.DrainEventsAsync(CancellationToken.None);
+
+            Console.WriteLine("=== [5] Probe B: 0x9128(1, 0) (RemoteReleaseOn Half-Press) ===");
+            var halfOnErr = await cam.SendRawCommandAsync(0x9128, 1u, 0u);
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] SendRawCommand(0x9128, 1, 0) -> {halfOnErr}");
+            try
+            {
+                await ProbeLiveViewAfWindowAsync(cam, sw, "0x9128(1,0)", 2000);
+            }
+            finally
+            {
+                var halfOffErr = await cam.SendRawCommandAsync(0x9129, 1u);
+                var cancelB = await cam.CancelAutoFocusAsync(CancellationToken.None);
+                await cam.DrainEventsAsync(CancellationToken.None);
+                Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] Release 0x9129(1) -> {halfOffErr}, CancelAutoFocus -> {cancelB}");
+            }
+
+            Console.WriteLine($"[+{sw.ElapsedMilliseconds}ms] PROBE-AF COMPLETE");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"PROBE-AF ERROR: {ex}");
+            return 1;
+        }
+        finally
+        {
+            if (cam is not null)
+            {
+                try { await cam.CancelAutoFocusAsync(CancellationToken.None); } catch { }
+                if (liveViewStarted)
+                {
+                    try { await cam.StopLiveViewAsync(CancellationToken.None); } catch { }
+                }
+                try { await cam.StopEventPollingAsync(); } catch { }
+                try { await cam.CloseSessionAsync(CancellationToken.None); } catch { }
+                try { await cam.DisposeAsync(); } catch { }
+            }
+        }
+    }
+
+    private static async Task ProbeLiveViewAfWindowAsync(CanonCamera cam, Stopwatch sw, string label, int windowMs)
+    {
+        var probeSw = Stopwatch.StartNew();
+        int sample = 0;
+        while (probeSw.ElapsedMilliseconds < windowMs)
+        {
+            sample++;
+            var (fe, mem, info) = await cam.GetLiveViewFrameAndInfoAsync(CancellationToken.None);
+            await cam.DrainEventsAsync(CancellationToken.None);
+            var (evfErr, evfState) = await cam.GetRawPropertyAsync(0xD1B7, CancellationToken.None);
+            string frameDesc = info.AfFrame is { } f
+                ? $"AfFrame(InFocus={f.InFocus},State=0x{f.State:X},Rect={f.X},{f.Y},{f.Width}x{f.Height})"
+                : $"AfFrame=null(rawBytes={info.AfFrames.Length})";
+            Console.WriteLine(
+                $"[+{sw.ElapsedMilliseconds}ms] [{label} +{probeSw.ElapsedMilliseconds}ms #{sample}] LV={fe}({mem.Length}B) 0xD1B7={(evfErr is EdsError.OK ? evfState.ToString(CultureInfo.InvariantCulture) : evfErr.ToString())} AfBusy={(info.AfBusy.HasValue ? info.AfBusy.Value.ToString() : "null")} {frameDesc}");
+            await Task.Delay(80);
+        }
+    }
+
+    private static string FormatAllowedValues(uint[]? values)
+    {
+        if (values is null) return "null";
+        if (values.Length == 0) return "[]";
+        return "[" + string.Join(", ", values.Select(v => $"0x{v:X}({v})")) + "]";
     }
 
     private static async Task<int> RunCaptureAsync(string[] args)
@@ -362,10 +547,11 @@ internal static class Program
                             case "SetAfMode":
                             {
                                 queryParams.TryGetValue("param1", out string? modeParam);
-                                var (ok, normalizedMode, err) = await manager.SetAfModeAsync(modeParam ?? string.Empty, shutdownCts.Token);
+                                var (ok, statusCode, normalizedMode, err) = await manager.SetAfModeAsync(modeParam ?? string.Empty, shutdownCts.Token);
                                 if (!ok || normalizedMode is null)
                                 {
-                                    await WriteTextAsync(stream, 400, "Bad Request", err ?? "Invalid AF mode", shutdownCts.Token);
+                                    string reason = statusCode == 400 ? "Bad Request" : "Service Unavailable";
+                                    await WriteTextAsync(stream, statusCode, reason, err ?? "Failed to set AF mode", shutdownCts.Token);
                                     return;
                                 }
 
@@ -521,21 +707,72 @@ internal static class Program
             $"\"connected\":{(snap.Connected ? "true" : "false")}," +
             $"\"model\":\"{EscapeJson(snap.Model ?? "")}\"," +
             $"\"transport\":\"{EscapeJson(snap.Transport ?? "")}\"," +
-            $"\"battery\":{(snap.Battery.HasValue ? snap.Battery.Value.ToString() : "null")}," +
+            $"\"battery\":{FormatJsonByteOrNull(snap.Battery)}," +
             $"\"liveViewActive\":{(snap.LiveViewActive ? "true" : "false")}," +
             $"\"afMode\":\"{EscapeJson(snap.AfMode)}\"," +
-            $"\"lastCaptured\":{(snap.LastCaptured is not null ? $"\"{EscapeJson(snap.LastCaptured)}\"" : "null")}," +
-            $"\"lastError\":{(snap.LastError is not null ? $"\"{EscapeJson(snap.LastError)}\"" : "null")}" +
+            $"\"effectiveAfSystem\":{FormatJsonStringOrNull(snap.EffectiveAfSystem)}," +
+            $"\"afApplyError\":{FormatJsonStringOrNull(snap.AfApplyError)}," +
+            $"\"aeModeCode\":{FormatJsonUIntOrNull(snap.AeModeCode)}," +
+            $"\"aeModeLabel\":{FormatJsonStringOrNull(snap.AeModeLabel)}," +
+            $"\"isBasicZone\":{FormatJsonBoolOrNull(snap.IsBasicZone)}," +
+            $"\"shutterSpeed\":{FormatJsonStringOrNull(snap.ShutterSpeed)}," +
+            $"\"shutterSpeedUs\":{FormatJsonLongOrNull(snap.ShutterSpeedUs)}," +
+            $"\"shutterSource\":{FormatJsonStringOrNull(snap.ShutterSource)}," +
+            $"\"aperture\":{FormatJsonStringOrNull(snap.Aperture)}," +
+            $"\"iso\":{FormatJsonIntOrNull(snap.Iso)}," +
+            $"\"lensManualFocus\":{FormatJsonBoolOrNull(snap.LensManualFocus)}," +
+            $"\"lastAfInFocus\":{FormatJsonBoolOrNull(snap.LastAfInFocus)}," +
+            $"\"lastAfElapsedMs\":{FormatJsonIntOrNull(snap.LastAfElapsedMs)}," +
+            $"\"lastCaptured\":{FormatJsonStringOrNull(snap.LastCaptured)}," +
+            $"\"lastError\":{FormatJsonStringOrNull(snap.LastError)}" +
             "}";
     }
 
+    private static string FormatJsonStringOrNull(string? value) =>
+        value is not null ? $"\"{EscapeJson(value)}\"" : "null";
+
+    private static string FormatJsonBoolOrNull(bool? value) =>
+        value.HasValue ? (value.Value ? "true" : "false") : "null";
+
+    private static string FormatJsonByteOrNull(byte? value) =>
+        value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : "null";
+
+    private static string FormatJsonIntOrNull(int? value) =>
+        value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : "null";
+
+    private static string FormatJsonUIntOrNull(uint? value) =>
+        value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : "null";
+
+    private static string FormatJsonLongOrNull(long? value) =>
+        value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : "null";
+
     private static string EscapeJson(string input)
     {
-        return input
-            .Replace("\\", "\\\\")
-            .Replace("\"", "\\\"")
-            .Replace("\r", "\\r")
-            .Replace("\n", "\\n");
+        var sb = new StringBuilder(input.Length + 8);
+        foreach (char c in input)
+        {
+            switch (c)
+            {
+                case '\\': sb.Append("\\\\"); break;
+                case '"': sb.Append("\\\""); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\t': sb.Append("\\t"); break;
+                case '\b': sb.Append("\\b"); break;
+                case '\f': sb.Append("\\f"); break;
+                default:
+                    if (c < 0x20)
+                    {
+                        sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                    }
+                    else
+                    {
+                        sb.Append(c);
+                    }
+                    break;
+            }
+        }
+        return sb.ToString();
     }
 }
 
@@ -546,8 +783,27 @@ internal readonly record struct CameraSnapshot(
     byte? Battery,
     bool LiveViewActive,
     string AfMode,
+    string? EffectiveAfSystem,
+    string? AfApplyError,
+    uint? AeModeCode,
+    string? AeModeLabel,
+    bool? IsBasicZone,
+    string? ShutterSpeed,
+    long? ShutterSpeedUs,
+    string? ShutterSource,
+    string? Aperture,
+    int? Iso,
+    bool? LensManualFocus,
+    bool? LastAfInFocus,
+    int? LastAfElapsedMs,
     string? LastCaptured,
     string? LastError);
+
+internal readonly record struct ExifExposureInfo(
+    string? ShutterSpeed,
+    long? ShutterSpeedUs,
+    string? Aperture,
+    int? Iso);
 
 internal sealed class CameraSessionManager : IAsyncDisposable
 {
@@ -558,14 +814,21 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private const int LiveViewFramePollBudgetMs = 250;
     private const int LiveViewFramePollStepMs = 25;
     private const int StaleFrameCacheMaxAgeMs = 2000;
-    private const int LiveFaceAfWindowMs = 2900;
+    private const int LiveFaceAfWindowMs = 2400;
     private const int QuickAfWindowMs = 1500;
     private const int QuickAfMinSettleMs = 450;
-    private const int StandaloneLiveFaceAfWindowMs = 3200;
+    private const int StandaloneLiveFaceAfWindowMs = 2800;
     private const int StandaloneQuickAfWindowMs = 1800;
     private const ushort PtpCanonRemoteReleaseOn = 0x9128;
     private const ushort PtpCanonRemoteReleaseOff = 0x9129;
+    private const ushort PtpPropAv = 0xD101;
+    private const ushort PtpPropTv = 0xD102;
+    private const ushort PtpPropIso = 0xD103;
+    private const ushort PtpPropAeMode = 0xD105;
+    private const ushort PtpPropAfMode = 0xD108;
+    private const ushort PtpPropLensStatus = 0xD1A8;
     private const ushort PtpPropEvfState = 0xD1B7;
+    private const ushort PtpPropEvfAfSystem = 0xD1BA;
     private const ushort PtpPropSaveTo = 0xD11C;
     private const ushort PtpPropAvailableShots = 0xD11B;
     private const uint EvfStateReady = 1u;
@@ -595,6 +858,21 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private uint _cameraStatus;
     private uint _saveTo;
     private uint _availableShots;
+    private string? _effectiveAfSystem;
+    private string? _afApplyError;
+    private uint? _aeModeCode;
+    private string? _aeModeLabel;
+    private bool? _isBasicZone;
+    private string? _shutterSpeed;
+    private long? _shutterSpeedUs;
+    private string? _shutterSource;
+    private string? _aperture;
+    private int? _iso;
+    private bool? _lensManualFocus;
+    private uint? _afModePtp;
+    private uint? _lensStatus;
+    private bool? _lastAfInFocus;
+    private int? _lastAfElapsedMs;
     private long? _lastValidLvMadeAt;
     private long? _lastCaptureMadeAt;
     private byte[]? _lastValidLvBytes;
@@ -642,6 +920,30 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         lock (_stateLock) _afSawBusy = value;
     }
 
+    private string? ReadEffectiveAfSystem()
+    {
+        lock (_stateLock) return _effectiveAfSystem;
+    }
+
+    private void WriteEffectiveAfSystem(string? value)
+    {
+        lock (_stateLock) _effectiveAfSystem = value;
+    }
+
+    private void WriteAfApplyError(string? value)
+    {
+        lock (_stateLock) _afApplyError = value;
+    }
+
+    private void WriteLastAfOutcome(bool? inFocus, int? elapsedMs)
+    {
+        lock (_stateLock)
+        {
+            _lastAfInFocus = inFocus;
+            _lastAfElapsedMs = elapsedMs;
+        }
+    }
+
     private static long? MadeAtToMs(CanonEvfFrameInfo info) =>
         info.MadeAt.HasValue ? (long)info.MadeAt.Value.TotalMilliseconds : null;
 
@@ -675,32 +977,75 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private static int GetAfWindowMsForMode(string mode) =>
         mode == "live_face" ? LiveFaceAfWindowMs : QuickAfWindowMs;
 
-    private async Task ApplyEvfAfSystemLockedAsync(CanonCamera cam, string mode, CancellationToken ct)
+    private async Task<(bool Ok, string? EffectiveSystem, string? Error)> ApplyEvfAfSystemLockedAsync(
+        CanonCamera cam,
+        string mode,
+        CancellationToken ct)
     {
+        CanonEvfAfSystem target;
         if (mode == "quick")
         {
-            var err = await cam.SetEvfAfSystemAsync(CanonEvfAfSystem.Quick, ct);
-            if (err is not EdsError.OK)
-            {
-                Console.Error.WriteLine($"SetEvfAfSystem(Quick) returned {err}");
-            }
+            target = CanonEvfAfSystem.Quick;
         }
         else if (mode == "live_face")
         {
-            var err = await cam.SetEvfAfSystemAsync(CanonEvfAfSystem.LiveFace, ct);
-            if (err is not EdsError.OK)
-            {
-                Console.Error.WriteLine($"SetEvfAfSystem(LiveFace) returned {err}");
-            }
+            target = CanonEvfAfSystem.LiveFace;
         }
+        else
+        {
+            WriteAfApplyError(null);
+            return (true, ReadEffectiveAfSystem(), null);
+        }
+
+        var setErr = await cam.SetEvfAfSystemAsync(target, ct);
+        if (setErr is not EdsError.OK)
+        {
+            string errMsg = $"SetEvfAfSystem({target}) returned {setErr}";
+            Console.Error.WriteLine(errMsg);
+            WriteAfApplyError(errMsg);
+            return (false, ReadEffectiveAfSystem(), errMsg);
+        }
+
+        try
+        {
+            await cam.RequestPropertyPushAsync(PtpPropEvfAfSystem, ct);
+        }
+        catch
+        {
+            // Some bodies reject explicit push; GetEvfAfSystemAsync reads the property cache directly.
+        }
+        await cam.DrainEventsAsync(ct);
+
+        var (readErr, actualSystem) = await cam.GetEvfAfSystemAsync(ct);
+        if (readErr is not EdsError.OK)
+        {
+            string errMsg = $"SetEvfAfSystem({target}) returned OK, but GetEvfAfSystem read-back returned {readErr}";
+            Console.Error.WriteLine(errMsg);
+            WriteAfApplyError(errMsg);
+            return (false, ReadEffectiveAfSystem(), errMsg);
+        }
+
+        string actualLabel = FormatEvfAfSystem(actualSystem);
+        WriteEffectiveAfSystem(actualLabel);
+
+        if (actualSystem != target)
+        {
+            string errMsg = $"Camera ignored EvfAfSystem={mode}: read-back returned {actualLabel} (0x{(uint)actualSystem:X})";
+            Console.Error.WriteLine(errMsg);
+            WriteAfApplyError(errMsg);
+            return (false, actualLabel, errMsg);
+        }
+
+        WriteAfApplyError(null);
+        return (true, actualLabel, null);
     }
 
-    public async Task<(bool Ok, string? Mode, string? Error)> SetAfModeAsync(string mode, CancellationToken ct)
+    public async Task<(bool Ok, int StatusCode, string? Mode, string? Error)> SetAfModeAsync(string mode, CancellationToken ct)
     {
         string normalized = (mode ?? string.Empty).Trim().ToLowerInvariant();
         if (normalized is not ("quick" or "live_face" or "manual"))
         {
-            return (false, null, $"Unsupported AF mode '{mode}' (expected quick, live_face, or manual)");
+            return (false, 400, null, $"Unsupported AF mode '{mode}' (expected quick, live_face, or manual)");
         }
 
         await _gate.WaitAsync(ct);
@@ -724,17 +1069,31 @@ internal sealed class CameraSessionManager : IAsyncDisposable
 
                 if (normalized is "quick" or "live_face")
                 {
-                    await ApplyEvfAfSystemLockedAsync(_camera, normalized, ct);
+                    var (applyOk, _, applyErr) = await ApplyEvfAfSystemLockedAsync(_camera, normalized, ct);
+                    if (!applyOk)
+                    {
+                        return (false, 503, null, applyErr ?? $"Camera failed to apply AF mode '{normalized}'");
+                    }
+                }
+                else
+                {
+                    WriteAfApplyError(null);
                 }
             }
+            else if (normalized == "manual")
+            {
+                WriteAfApplyError(null);
+            }
 
-            Console.WriteLine($"AF mode set to '{normalized}'");
-            return (true, normalized, null);
+            Console.WriteLine($"AF mode set to '{normalized}' (effective={ReadEffectiveAfSystem() ?? "n/a"})");
+            return (true, 200, normalized, null);
         }
         catch (Exception ex) when (IsTransportFailure(ex))
         {
-            await ResetCameraLockedAsync($"SetAfMode transport error: {ex.Message}");
-            return (true, normalized, null);
+            string errMsg = $"SetAfMode transport error: {ex.Message}";
+            await ResetCameraLockedAsync(errMsg);
+            WriteAfApplyError(errMsg);
+            return (false, 503, null, errMsg);
         }
         finally
         {
@@ -754,18 +1113,57 @@ internal sealed class CameraSessionManager : IAsyncDisposable
 
             if (_camera is null)
             {
-                return new CameraSnapshot(false, null, null, null, false, _afMode, _lastCapturedName, _lastError);
+                string? afApplyError;
+                lock (_stateLock) afApplyError = _afApplyError;
+                return new CameraSnapshot(
+                    Connected: false,
+                    Model: null,
+                    Transport: null,
+                    Battery: null,
+                    LiveViewActive: false,
+                    AfMode: _afMode,
+                    EffectiveAfSystem: null,
+                    AfApplyError: afApplyError,
+                    AeModeCode: null,
+                    AeModeLabel: null,
+                    IsBasicZone: null,
+                    ShutterSpeed: null,
+                    ShutterSpeedUs: null,
+                    ShutterSource: null,
+                    Aperture: null,
+                    Iso: null,
+                    LensManualFocus: null,
+                    LastAfInFocus: null,
+                    LastAfElapsedMs: null,
+                    LastCaptured: _lastCapturedName,
+                    LastError: _lastError);
             }
 
-            return new CameraSnapshot(
-                true,
-                _camera.Model,
-                _camera.TransportName,
-                _camera.BatteryLevelPercent,
-                _liveViewActive,
-                _afMode,
-                _lastCapturedName,
-                null);
+            lock (_stateLock)
+            {
+                return new CameraSnapshot(
+                    Connected: true,
+                    Model: _camera.Model,
+                    Transport: _camera.TransportName,
+                    Battery: _camera.BatteryLevelPercent,
+                    LiveViewActive: _liveViewActive,
+                    AfMode: _afMode,
+                    EffectiveAfSystem: _effectiveAfSystem,
+                    AfApplyError: _afApplyError,
+                    AeModeCode: _aeModeCode,
+                    AeModeLabel: _aeModeLabel,
+                    IsBasicZone: _isBasicZone,
+                    ShutterSpeed: _shutterSpeed,
+                    ShutterSpeedUs: _shutterSpeedUs,
+                    ShutterSource: _shutterSource,
+                    Aperture: _aperture,
+                    Iso: _iso,
+                    LensManualFocus: _lensManualFocus,
+                    LastAfInFocus: _lastAfInFocus,
+                    LastAfElapsedMs: _lastAfElapsedMs,
+                    LastCaptured: _lastCapturedName,
+                    LastError: null);
+            }
         }
         finally
         {
@@ -809,6 +1207,11 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 return (false, frameErr ?? "Live View started but no fresh frame arrived");
             }
 
+            if (_afMode is "quick" or "live_face")
+            {
+                await ApplyEvfAfSystemLockedAsync(_camera, _afMode, ct);
+            }
+
             _lastKeepAliveUtc = DateTime.UtcNow;
             return (true, null);
         }
@@ -850,6 +1253,11 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     return (false, null, $"Auto-StartLiveView returned {startErr}");
                 }
                 _liveViewActive = true;
+
+                if (_afMode is "quick" or "live_face")
+                {
+                    await ApplyEvfAfSystemLockedAsync(_camera, _afMode, ct);
+                }
             }
 
             var pollSw = Stopwatch.StartNew();
@@ -880,12 +1288,29 @@ internal sealed class CameraSessionManager : IAsyncDisposable
 
                         long elapsedMs = (long)(DateTime.UtcNow - _afStartedUtc).TotalMilliseconds;
                         int afWindowMs = GetAfWindowMsForMode(_activeAfRunMode);
-                        bool inFocus = info.AfFrame?.InFocus == true;
-                        bool finished = _activeAfRunMode == "quick"
-                            ? inFocus || (ReadAfSawBusy() && ReadEvfState() == EvfStateReady && elapsedMs >= QuickAfMinSettleMs) || elapsedMs >= afWindowMs
-                            : inFocus || elapsedMs >= afWindowMs;
+                        bool sawBusy = ReadAfSawBusy();
+                        bool singleFrameLocked = info.AfFrame?.InFocus == true;
+                        bool multiFrameSettled = info.AfFrame is null
+                            && sawBusy
+                            && info.AfBusy == false
+                            && elapsedMs >= QuickAfMinSettleMs;
+                        bool quickSettled = _activeAfRunMode == "quick"
+                            && sawBusy
+                            && info.AfBusy != true
+                            && ReadEvfState() == EvfStateReady
+                            && elapsedMs >= QuickAfMinSettleMs;
+
+                        bool matched = _activeAfRunMode == "quick"
+                            ? singleFrameLocked || quickSettled
+                            : singleFrameLocked || multiFrameSettled;
+
+                        bool finished = matched || elapsedMs >= afWindowMs;
+
                         if (finished)
                         {
+                            bool inFocus = matched;
+                            WriteLastAfOutcome(inFocus, (int)Math.Clamp(elapsedMs, 0, int.MaxValue));
+
                             var cancelErr = await CancelAfWithRetryLockedAsync(_camera, ct);
                             if (cancelErr is not EdsError.OK)
                             {
@@ -915,11 +1340,6 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 if (!transientEmpty)
                 {
                     return (false, null, $"GetLiveViewFrame returned {err}");
-                }
-
-                if (_afInProgress)
-                {
-                    WriteAfSawBusy(true);
                 }
 
                 await _camera.DrainEventsAsync(ct);
@@ -989,7 +1409,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             }
 
             // During active Live View (e.g. countdown 4->2 or explicit OperatorDrawer AF button),
-            // start non-blocking AF (0x9154) using Quick (also when in manual mode) or LiveFace (2900 ms).
+            // start non-blocking AF (0x9154) using Quick (also when in manual mode) or LiveFace (2400 ms).
             if (_liveViewActive)
             {
                 string effectiveMode = _afMode == "live_face" ? "live_face" : "quick";
@@ -1000,13 +1420,14 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     _afInProgress = false;
                 }
 
-                if (_afMode == "manual")
+                if (!string.Equals(ReadEffectiveAfSystem(), effectiveMode, StringComparison.OrdinalIgnoreCase))
                 {
                     await ApplyEvfAfSystemLockedAsync(_camera, effectiveMode, ct);
                 }
 
                 _activeAfRunMode = effectiveMode;
                 WriteAfSawBusy(false);
+                WriteLastAfOutcome(null, null);
 
                 var afErr = await _camera.AutoFocusLiveViewAsync(ct);
                 if (afErr is EdsError.OK)
@@ -1018,12 +1439,12 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     ArmAfSafetyTimerLocked(_camera, generation, windowMs);
                     return (true, $"Live View AF ({effectiveMode}, {windowMs} ms window) started (non-blocking)");
                 }
+                WriteLastAfOutcome(false, 0);
                 return (false, $"AutoFocusLiveView returned {afErr}");
             }
 
             // Standalone AF (OperatorDrawer button, test shot AF, or CLI `af`):
-            // open LV, wait for fresh frame, run 0x9154 using Quick (also when in manual mode so
-            // the operator can focus once before locking MF) or LiveFace (3200 ms window),
+            // open LV, apply/verify 0xD1BA, wait for fresh frame, run 0x9154 using Quick or LiveFace,
             // cancel AF, wait for 0xD1B7 == 1, then stop LV cleanly.
             if (ReadCameraStatus() != 0u)
             {
@@ -1054,47 +1475,78 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 return (false, frameErr ?? "Live View frame not ready for AF");
             }
 
+            if (!string.Equals(ReadEffectiveAfSystem(), standaloneMode, StringComparison.OrdinalIgnoreCase))
+            {
+                await ApplyEvfAfSystemLockedAsync(_camera, standaloneMode, ct);
+            }
+
             WriteAfSawBusy(false);
+            WriteLastAfOutcome(null, null);
+            bool afLocked = false;
+            long afElapsedMs = 0;
+
             var standaloneAfErr = await _camera.AutoFocusLiveViewAsync(ct);
             if (standaloneAfErr is EdsError.OK)
             {
-                bool sawBusy = false;
                 var deadline = Stopwatch.StartNew();
                 while (deadline.ElapsedMilliseconds < standaloneWindowMs)
                 {
                     var (fe, mem, info) = await _camera.GetLiveViewFrameAndInfoAsync(ct);
+                    await _camera.DrainEventsAsync(ct);
+
+                    bool singleFrameLocked = false;
+                    bool multiFrameSettled = false;
+                    bool frameAfBusy = false;
+
                     if (fe is EdsError.OK && mem.Length > 2)
                     {
                         if (info.AfBusy == true)
                         {
-                            sawBusy = true;
+                            frameAfBusy = true;
+                            WriteAfSawBusy(true);
                         }
-                        if (info.AfFrame?.InFocus == true)
-                        {
-                            break;
-                        }
-                    }
-                    else if ((fe is EdsError.OK && mem.Length == 0)
-                        || fe is EdsError.ObjectNotReady or EdsError.DeviceBusy)
-                    {
-                        sawBusy = true;
+
+                        long frameElapsedMs = deadline.ElapsedMilliseconds;
+                        bool frameSawBusy = ReadAfSawBusy();
+                        singleFrameLocked = info.AfFrame?.InFocus == true;
+                        multiFrameSettled = info.AfFrame is null
+                            && frameSawBusy
+                            && info.AfBusy == false
+                            && frameElapsedMs >= QuickAfMinSettleMs;
                     }
 
-                    await _camera.DrainEventsAsync(ct);
-                    if (ReadEvfState() != EvfStateReady || ReadAfSawBusy())
+                    if (ReadEvfState() != EvfStateReady)
                     {
-                        sawBusy = true;
+                        WriteAfSawBusy(true);
                     }
 
-                    if (standaloneMode == "quick"
-                        && sawBusy
+                    long curElapsedMs = deadline.ElapsedMilliseconds;
+                    bool quickSettled = standaloneMode == "quick"
+                        && ReadAfSawBusy()
+                        && !frameAfBusy
                         && ReadEvfState() == EvfStateReady
-                        && deadline.ElapsedMilliseconds >= QuickAfMinSettleMs)
+                        && curElapsedMs >= QuickAfMinSettleMs;
+
+                    bool matched = standaloneMode == "quick"
+                        ? singleFrameLocked || quickSettled
+                        : singleFrameLocked || multiFrameSettled;
+
+                    if (matched)
                     {
+                        afLocked = true;
+                        afElapsedMs = curElapsedMs;
                         break;
                     }
+
                     await Task.Delay(35, ct);
                 }
+
+                if (!afLocked)
+                {
+                    afElapsedMs = deadline.ElapsedMilliseconds;
+                }
+
+                WriteLastAfOutcome(afLocked, (int)Math.Clamp(afElapsedMs, 0, int.MaxValue));
 
                 await CancelAfWithRetryLockedAsync(_camera, ct);
                 WriteAfSawBusy(false);
@@ -1104,15 +1556,25 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     TimeSpan.FromMilliseconds(600),
                     ct);
             }
+            else
+            {
+                WriteLastAfOutcome(false, 0);
+            }
 
             await _camera.StopLiveViewAsync(ct);
             _liveViewActive = false;
             WriteEvfState(EvfStateOff);
             _lastValidLvBytes = null;
             _lastValidLvUtc = DateTime.MinValue;
-            return standaloneAfErr is EdsError.OK
-                ? (true, $"Live View AF ({standaloneMode}) locked and released")
-                : (false, $"AutoFocusLiveView returned {standaloneAfErr}");
+
+            if (standaloneAfErr is not EdsError.OK)
+            {
+                return (false, $"AutoFocusLiveView returned {standaloneAfErr}");
+            }
+
+            return afLocked
+                ? (true, $"Live View AF ({standaloneMode}) locked and released ({afElapsedMs} ms)")
+                : (true, $"Live View AF ({standaloneMode}) timed out without focus lock ({afElapsedMs} ms)");
         }
         catch (Exception ex) when (IsTransportFailure(ex))
         {
@@ -1143,6 +1605,8 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             // 1. Release any in-flight Live View contrast AF before shutter without stopping Live View.
             if (_afInProgress)
             {
+                long interruptedMs = (long)(DateTime.UtcNow - _afStartedUtc).TotalMilliseconds;
+                WriteLastAfOutcome(false, (int)Math.Clamp(interruptedMs, 0, int.MaxValue));
                 DisarmAfSafetyTimerLocked();
                 await CancelAfWithRetryLockedAsync(_camera, ct);
                 _afInProgress = false;
@@ -1251,6 +1715,27 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 if (bytes[0] != 0xFF || bytes[1] != 0xD8)
                 {
                     return (false, null, null, $"Camera returned non-JPEG payload ({bytes[0]:X2} {bytes[1]:X2}, {bytes.Length} bytes) — set camera quality to Large Fine JPEG");
+                }
+
+                if (TryParseJpegExifExposure(bytes, out var exif))
+                {
+                    lock (_stateLock)
+                    {
+                        if (exif.ShutterSpeed is not null)
+                        {
+                            _shutterSpeed = exif.ShutterSpeed;
+                            _shutterSpeedUs = exif.ShutterSpeedUs;
+                            _shutterSource = "exif";
+                        }
+                        if (exif.Aperture is not null)
+                        {
+                            _aperture = exif.Aperture;
+                        }
+                        if (exif.Iso is not null)
+                        {
+                            _iso = exif.Iso;
+                        }
+                    }
                 }
 
                 int seq = Interlocked.Increment(ref _captureSequence);
@@ -1459,6 +1944,21 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 _cameraStatus = 0u;
                 _saveTo = 0u;
                 _availableShots = 0u;
+                _effectiveAfSystem = null;
+                _afApplyError = null;
+                _aeModeCode = null;
+                _aeModeLabel = null;
+                _isBasicZone = null;
+                _shutterSpeed = null;
+                _shutterSpeedUs = null;
+                _shutterSource = null;
+                _aperture = null;
+                _iso = null;
+                _lensManualFocus = null;
+                _afModePtp = null;
+                _lensStatus = null;
+                _lastAfInFocus = null;
+                _lastAfElapsedMs = null;
                 _activeCaptureTcs = null;
                 _captureAcceptedTcs = null;
             }
@@ -1480,6 +1980,8 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             {
                 WriteEvfState(evfRawVal);
             }
+
+            await ReadInitialTelemetryLockedAsync(cam, ct);
 
             await cam.CancelAutoFocusAsync(ct);
             await cam.SetAutoPowerOffAsync(0, ct);
@@ -1511,7 +2013,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             _lastError = null;
             _lastKeepAliveUtc = DateTime.UtcNow;
             Console.WriteLine(
-                $"Connected: {cam.Model} via {cam.TransportName} (Battery {cam.BatteryLevelPercent}%, SaveTo={ReadSaveTo()}, AvailShots={ReadAvailableShots()}, EvfState={ReadEvfState()})");
+                $"Connected: {cam.Model} via {cam.TransportName} (Battery {cam.BatteryLevelPercent}%, SaveTo={ReadSaveTo()}, AvailShots={ReadAvailableShots()}, EvfState={ReadEvfState()}, AE={_aeModeLabel ?? "n/a"}, EvfAf={ReadEffectiveAfSystem() ?? "n/a"})");
             return true;
         }
         catch (Exception ex)
@@ -1546,6 +2048,64 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 else if (e.PtpCode == PtpPropAvailableShots)
                 {
                     _availableShots = e.Value;
+                }
+                else if (e.PtpCode == PtpPropEvfAfSystem)
+                {
+                    _effectiveAfSystem = FormatEvfAfSystem((CanonEvfAfSystem)e.Value);
+                }
+                else if (e.PtpCode == PtpPropAeMode)
+                {
+                    ApplyAeModeUnderLock(e.Value);
+                }
+                else if (e.PtpCode == PtpPropTv)
+                {
+                    var (tvLabel, tvUs) = TryDecodeCanonTv(e.Value);
+                    if (tvLabel is not null)
+                    {
+                        _shutterSpeed = tvLabel;
+                        _shutterSpeedUs = tvUs;
+                        _shutterSource = "ptp";
+                    }
+                }
+                else if (e.PtpCode == PtpPropAv)
+                {
+                    string? avLabel = TryDecodeCanonAv(e.Value);
+                    if (avLabel is not null)
+                    {
+                        _aperture = avLabel;
+                    }
+                }
+                else if (e.PtpCode == PtpPropIso)
+                {
+                    int? isoVal = TryDecodeCanonIso(e.Value);
+                    if (isoVal.HasValue)
+                    {
+                        _iso = isoVal.Value;
+                    }
+                }
+                else if (e.PtpCode == PtpPropAfMode)
+                {
+                    _afModePtp = e.Value;
+                    if (e.Value == (uint)EdsAFMode.ManualFocus)
+                    {
+                        _lensManualFocus = true;
+                    }
+                    else if (e.Value is 0u or 1u or 2u)
+                    {
+                        _lensManualFocus = _lensStatus == 0u;
+                    }
+                }
+                else if (e.PtpCode == PtpPropLensStatus)
+                {
+                    _lensStatus = e.Value;
+                    if (e.Value == 0u)
+                    {
+                        _lensManualFocus = true;
+                    }
+                    else if (e.Value == 1u && _afModePtp is 0u or 1u or 2u)
+                    {
+                        _lensManualFocus = false;
+                    }
                 }
             }
         };
@@ -1751,6 +2311,9 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                         return;
                     }
 
+                    long elapsedMs = (long)(DateTime.UtcNow - _afStartedUtc).TotalMilliseconds;
+                    WriteLastAfOutcome(false, (int)Math.Clamp(elapsedMs, 0, int.MaxValue));
+
                     var err = await CancelAfWithRetryLockedAsync(cam, CancellationToken.None);
                     if (err is not EdsError.OK)
                     {
@@ -1857,6 +2420,21 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             _cameraStatus = 0u;
             _saveTo = 0u;
             _availableShots = 0u;
+            _effectiveAfSystem = null;
+            _afApplyError = null;
+            _aeModeCode = null;
+            _aeModeLabel = null;
+            _isBasicZone = null;
+            _shutterSpeed = null;
+            _shutterSpeedUs = null;
+            _shutterSource = null;
+            _aperture = null;
+            _iso = null;
+            _lensManualFocus = null;
+            _afModePtp = null;
+            _lensStatus = null;
+            _lastAfInFocus = null;
+            _lastAfElapsedMs = null;
             _activeCaptureTcs?.TrySetCanceled();
             _activeCaptureTcs = null;
             _captureAcceptedTcs?.TrySetCanceled();
@@ -1870,6 +2448,676 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             try { await cam.DisposeAsync(); } catch { }
         }
     }
+
+    private async Task ReadInitialTelemetryLockedAsync(CanonCamera cam, CancellationToken ct)
+    {
+        try
+        {
+            var (aeErr, aeMode) = await cam.GetAEModeAsync(ct);
+            if (aeErr is EdsError.OK)
+            {
+                lock (_stateLock)
+                {
+                    ApplyAeModeUnderLock((uint)aeMode);
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var (tvErr, tv) = await cam.GetShutterSpeedAsync(ct);
+            if (tvErr is EdsError.OK)
+            {
+                var (tvLabel, tvUs) = TryDecodeCanonTv((uint)tv);
+                if (tvLabel is not null)
+                {
+                    lock (_stateLock)
+                    {
+                        _shutterSpeed = tvLabel;
+                        _shutterSpeedUs = tvUs;
+                        _shutterSource = "ptp";
+                    }
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var (avErr, av) = await cam.GetApertureAsync(ct);
+            if (avErr is EdsError.OK)
+            {
+                string? avLabel = TryDecodeCanonAv((uint)av);
+                if (avLabel is not null)
+                {
+                    lock (_stateLock)
+                    {
+                        _aperture = avLabel;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var (isoErr, iso) = await cam.GetISOAsync(ct);
+            if (isoErr is EdsError.OK)
+            {
+                int? isoVal = TryDecodeCanonIso((uint)iso);
+                if (isoVal.HasValue)
+                {
+                    lock (_stateLock)
+                    {
+                        _iso = isoVal.Value;
+                    }
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var (focusErr, focusState) = await cam.GetFocusStateAsync(ct);
+            if (focusErr is EdsError.OK)
+            {
+                lock (_stateLock)
+                {
+                    _afModePtp = (uint)focusState.FocusMode;
+                    _lensStatus = focusState.LensPresent.HasValue
+                        ? (focusState.LensPresent.Value ? 1u : 0u)
+                        : null;
+                    _lensManualFocus = !focusState.AutoFocusAvailable
+                        || focusState.FocusMode == EdsAFMode.ManualFocus;
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var (evfAfErr, evfAfSys) = await cam.GetEvfAfSystemAsync(ct);
+            if (evfAfErr is EdsError.OK)
+            {
+                WriteEffectiveAfSystem(FormatEvfAfSystem(evfAfSys));
+            }
+        }
+        catch { }
+    }
+
+    private void ApplyAeModeUnderLock(uint rawCode)
+    {
+        if (rawCode == 0xFFFFFFFFu)
+        {
+            _aeModeCode = null;
+            _aeModeLabel = null;
+            _isBasicZone = null;
+            return;
+        }
+
+        var (label, isBasic) = DescribeAeMode(rawCode);
+        _aeModeCode = rawCode;
+        _aeModeLabel = label;
+        _isBasicZone = isBasic;
+    }
+
+    internal static (string? Label, bool? IsBasicZone) DescribeAeMode(uint code)
+    {
+        if (code == 0xFFFFFFFFu)
+        {
+            return (null, null);
+        }
+
+        // Creative Zone on Canon EOS: 0=P, 1=Tv, 2=Av, 3=M, 4=Bulb, 5=A-DEP.
+        // Everything outside {0..5} is treated as Basic Zone (FullAuto, SceneIntelligentAuto, FlashOff, CA, Portrait, Landscape, CloseUp, Sports, NightPortrait, Food, etc.).
+        bool isBasicZone = code is not (0u or 1u or 2u or 3u or 4u or 5u);
+        string label = code switch
+        {
+            0u => "Program (P)",
+            1u => "Tv",
+            2u => "Av",
+            3u => "Manual (M)",
+            4u => "Bulb",
+            5u => "A-DEP",
+            6u => "DEP",
+            7u => "Custom",
+            8u => "Lock",
+            9u => "Full Auto",
+            10u => "Night Portrait",
+            11u => "Sports",
+            12u => "Portrait",
+            13u => "Landscape",
+            14u => "Close-Up",
+            15u => "Flash Off",
+            19u => "Creative Auto",
+            20u => "Movie",
+            22u => "Scene Intelligent Auto (A+)",
+            25u => "SCN",
+            29u => "Food",
+            _ => $"Mode 0x{code:X}",
+        };
+        return (label, isBasicZone);
+    }
+
+    private static string FormatEvfAfSystem(CanonEvfAfSystem sys) => sys switch
+    {
+        CanonEvfAfSystem.Quick => "quick",
+        CanonEvfAfSystem.Live => "live",
+        CanonEvfAfSystem.LiveFace => "live_face",
+        _ => $"0x{(uint)sys:X}",
+    };
+
+    private static (string? Label, long? Microseconds) TryDecodeCanonTv(uint raw)
+    {
+        if (raw is 0u or 0xFFu or 0xFFFFFFFFu)
+        {
+            return (null, null);
+        }
+
+        return raw switch
+        {
+            0x0Cu => ("Bulb", null),
+            0x10u => ("30\"", 30_000_000),
+            0x13u => ("25\"", 25_000_000),
+            0x14u => ("20\"", 20_000_000),
+            0x15u => ("20\"", 20_000_000),
+            0x18u => ("15\"", 15_000_000),
+            0x1Bu => ("13\"", 13_000_000),
+            0x1Cu => ("10\"", 10_000_000),
+            0x1Du => ("10\"", 10_000_000),
+            0x20u => ("8\"", 8_000_000),
+            0x23u => ("6\"", 6_000_000),
+            0x24u => ("6\"", 6_000_000),
+            0x25u => ("5\"", 5_000_000),
+            0x28u => ("4\"", 4_000_000),
+            0x2Bu => ("3.2\"", 3_200_000),
+            0x2Cu => ("3\"", 3_000_000),
+            0x2Du => ("2.5\"", 2_500_000),
+            0x30u => ("2\"", 2_000_000),
+            0x33u => ("1.6\"", 1_600_000),
+            0x34u => ("1.5\"", 1_500_000),
+            0x35u => ("1.3\"", 1_300_000),
+            0x38u => ("1\"", 1_000_000),
+            0x3Bu => ("0.8\"", 800_000),
+            0x3Cu => ("0.7\"", 700_000),
+            0x3Du => ("0.6\"", 600_000),
+            0x40u => ("0.5\"", 500_000),
+            0x43u => ("0.4\"", 400_000),
+            0x44u => ("0.3\"", 300_000),
+            0x45u => ("0.3\"", 300_000),
+            0x48u => ("1/4", 250_000),
+            0x4Bu => ("1/5", 200_000),
+            0x4Cu => ("1/6", 166_667),
+            0x4Du => ("1/6", 166_667),
+            0x50u => ("1/8", 125_000),
+            0x53u => ("1/10", 100_000),
+            0x54u => ("1/10", 100_000),
+            0x55u => ("1/13", 76_923),
+            0x58u => ("1/15", 66_667),
+            0x5Bu => ("1/20", 50_000),
+            0x5Cu => ("1/20", 50_000),
+            0x5Du => ("1/25", 40_000),
+            0x60u => ("1/30", 33_333),
+            0x63u => ("1/40", 25_000),
+            0x64u => ("1/45", 22_222),
+            0x65u => ("1/50", 20_000),
+            0x68u => ("1/60", 16_667),
+            0x6Bu => ("1/80", 12_500),
+            0x6Cu => ("1/90", 11_111),
+            0x6Du => ("1/100", 10_000),
+            0x70u => ("1/125", 8_000),
+            0x73u => ("1/160", 6_250),
+            0x74u => ("1/180", 5_556),
+            0x75u => ("1/200", 5_000),
+            0x78u => ("1/250", 4_000),
+            0x7Bu => ("1/320", 3_125),
+            0x7Cu => ("1/350", 2_857),
+            0x7Du => ("1/400", 2_500),
+            0x80u => ("1/500", 2_000),
+            0x83u => ("1/640", 1_563),
+            0x84u => ("1/750", 1_333),
+            0x85u => ("1/800", 1_250),
+            0x88u => ("1/1000", 1_000),
+            0x8Bu => ("1/1250", 800),
+            0x8Cu => ("1/1500", 667),
+            0x8Du => ("1/1600", 625),
+            0x90u => ("1/2000", 500),
+            0x93u => ("1/2500", 400),
+            0x94u => ("1/3000", 333),
+            0x95u => ("1/3200", 313),
+            0x98u => ("1/4000", 250),
+            0x9Bu => ("1/5000", 200),
+            0x9Cu => ("1/6000", 167),
+            0x9Du => ("1/6400", 156),
+            0xA0u => ("1/8000", 125),
+            >= 0x10u and <= 0xA0u => DecodeCanonTvApexFallback(raw),
+            _ => (null, null),
+        };
+    }
+
+    private static (string Label, long Microseconds) DecodeCanonTvApexFallback(uint raw)
+    {
+        double tvApex = ((int)raw - 0x38) / 8.0;
+        double seconds = Math.Pow(2.0, -tvApex);
+        long us = Math.Max(1L, (long)Math.Round(seconds * 1_000_000.0));
+        string label = seconds >= 1.0
+            ? $"{seconds.ToString("0.#", CultureInfo.InvariantCulture)}\""
+            : $"1/{Math.Max(1L, (long)Math.Round(1.0 / seconds))}";
+        return (label, us);
+    }
+
+    private static string? TryDecodeCanonAv(uint raw)
+    {
+        if (raw is 0u or 0xFFu or 0xFFFFFFFFu)
+        {
+            return null;
+        }
+
+        return raw switch
+        {
+            0x08u => "f/1.0",
+            0x0Bu => "f/1.1",
+            0x0Cu => "f/1.2",
+            0x0Du => "f/1.2",
+            0x10u => "f/1.4",
+            0x13u => "f/1.6",
+            0x14u => "f/1.8",
+            0x15u => "f/1.8",
+            0x18u => "f/2.0",
+            0x1Bu => "f/2.2",
+            0x1Cu => "f/2.5",
+            0x1Du => "f/2.5",
+            0x20u => "f/2.8",
+            0x23u => "f/3.2",
+            0x24u => "f/3.5",
+            0x25u => "f/3.5",
+            0x28u => "f/4.0",
+            0x2Bu => "f/4.5",
+            0x2Cu => "f/4.5",
+            0x2Du => "f/5.0",
+            0x30u => "f/5.6",
+            0x33u => "f/6.3",
+            0x34u => "f/6.7",
+            0x35u => "f/7.1",
+            0x38u => "f/8.0",
+            0x3Bu => "f/9.0",
+            0x3Cu => "f/9.5",
+            0x3Du => "f/10",
+            0x40u => "f/11",
+            0x43u => "f/13",
+            0x44u => "f/13",
+            0x45u => "f/14",
+            0x48u => "f/16",
+            0x4Bu => "f/18",
+            0x4Cu => "f/19",
+            0x4Du => "f/20",
+            0x50u => "f/22",
+            0x53u => "f/25",
+            0x54u => "f/27",
+            0x55u => "f/29",
+            0x58u => "f/32",
+            0x5Bu => "f/36",
+            0x5Du => "f/40",
+            0x60u => "f/45",
+            0x63u => "f/51",
+            0x65u => "f/57",
+            0x68u => "f/64",
+            >= 0x08u and <= 0x68u => FormatFNumber(Math.Pow(2.0, ((int)raw - 0x08) / 16.0)),
+            _ => null,
+        };
+    }
+
+    private static string FormatFNumber(double f)
+    {
+        if (f >= 10.0 && Math.Abs(f - Math.Round(f)) < 0.05)
+        {
+            return $"f/{(int)Math.Round(f)}";
+        }
+        return $"f/{f.ToString("0.0", CultureInfo.InvariantCulture)}";
+    }
+
+    private static int? TryDecodeCanonIso(uint raw) => raw switch
+    {
+        0x40u => 50,
+        0x48u => 100,
+        0x4Bu => 125,
+        0x4Du => 160,
+        0x50u => 200,
+        0x53u => 250,
+        0x55u => 320,
+        0x58u => 400,
+        0x5Bu => 500,
+        0x5Du => 640,
+        0x60u => 800,
+        0x63u => 1000,
+        0x65u => 1250,
+        0x68u => 1600,
+        0x6Bu => 2000,
+        0x6Du => 2500,
+        0x70u => 3200,
+        0x73u => 4000,
+        0x75u => 5000,
+        0x78u => 6400,
+        0x7Bu => 8000,
+        0x7Du => 10000,
+        0x80u => 12800,
+        0x83u => 16000,
+        0x85u => 20000,
+        0x88u => 25600,
+        0x90u => 51200,
+        0x98u => 102400,
+        _ => null,
+    };
+
+    private static bool TryParseJpegExifExposure(byte[] jpegBytes, out ExifExposureInfo info)
+    {
+        info = default;
+        if (jpegBytes is null || jpegBytes.Length < 16 || jpegBytes[0] != 0xFF || jpegBytes[1] != 0xD8)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> data = jpegBytes;
+        int pos = 2;
+
+        while (pos + 4 <= data.Length)
+        {
+            while (pos < data.Length && data[pos] == 0xFF)
+            {
+                pos++;
+            }
+            if (pos >= data.Length)
+            {
+                return false;
+            }
+
+            byte marker = data[pos++];
+            // SOS (0xDA) or EOI (0xD9): image scan starts or file ends, no more metadata segments.
+            if (marker is 0xDA or 0xD9)
+            {
+                return false;
+            }
+            // Standalone markers without length (RST0..RST7, SOI, TEM).
+            if (marker is >= 0xD0 and <= 0xD8 or 0x01)
+            {
+                continue;
+            }
+
+            if (pos + 2 > data.Length)
+            {
+                return false;
+            }
+
+            int segLen = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(pos, 2));
+            if (segLen < 2 || pos + segLen > data.Length)
+            {
+                return false;
+            }
+
+            int payloadStart = pos + 2;
+            int payloadLen = segLen - 2;
+            pos += segLen;
+
+            // APP1 (0xE1) with "Exif\0\0" header.
+            if (marker != 0xE1 || payloadLen < 14)
+            {
+                continue;
+            }
+
+            ReadOnlySpan<byte> payload = data.Slice(payloadStart, payloadLen);
+            if (payload[0] != (byte)'E' || payload[1] != (byte)'x' || payload[2] != (byte)'i'
+                || payload[3] != (byte)'f' || payload[4] != 0 || payload[5] != 0)
+            {
+                continue;
+            }
+
+            ReadOnlySpan<byte> tiff = payload.Slice(6);
+            if (tiff.Length < 8)
+            {
+                return false;
+            }
+
+            bool littleEndian;
+            if (tiff[0] == (byte)'I' && tiff[1] == (byte)'I')
+            {
+                littleEndian = true;
+            }
+            else if (tiff[0] == (byte)'M' && tiff[1] == (byte)'M')
+            {
+                littleEndian = false;
+            }
+            else
+            {
+                return false;
+            }
+
+            if (ReadUInt16(tiff, 2, littleEndian) != 0x002A)
+            {
+                return false;
+            }
+
+            uint ifd0Offset = ReadUInt32(tiff, 4, littleEndian);
+            if (!TryFindExifSubIfdOffset(tiff, ifd0Offset, littleEndian, out uint exifIfdOffset))
+            {
+                return false;
+            }
+
+            return TryReadExifSubIfdExposure(tiff, exifIfdOffset, littleEndian, out info);
+        }
+
+        return false;
+    }
+
+    private static bool TryFindExifSubIfdOffset(
+        ReadOnlySpan<byte> tiff,
+        uint ifdOffset,
+        bool littleEndian,
+        out uint exifIfdOffset)
+    {
+        exifIfdOffset = 0;
+        if (ifdOffset > (uint)tiff.Length || (int)ifdOffset + 2 > tiff.Length)
+        {
+            return false;
+        }
+
+        int offset = (int)ifdOffset;
+        ushort entryCount = ReadUInt16(tiff, offset, littleEndian);
+        offset += 2;
+
+        for (int i = 0; i < entryCount; i++)
+        {
+            int entryPos = offset + i * 12;
+            if (entryPos + 12 > tiff.Length)
+            {
+                break;
+            }
+
+            ushort tag = ReadUInt16(tiff, entryPos, littleEndian);
+            if (tag == 0x8769)
+            {
+                ushort fieldType = ReadUInt16(tiff, entryPos + 2, littleEndian);
+                if (fieldType == 4) // LONG
+                {
+                    exifIfdOffset = ReadUInt32(tiff, entryPos + 8, littleEndian);
+                    return true;
+                }
+                if (fieldType == 3) // SHORT
+                {
+                    exifIfdOffset = ReadUInt16(tiff, entryPos + 8, littleEndian);
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryReadExifSubIfdExposure(
+        ReadOnlySpan<byte> tiff,
+        uint exifIfdOffset,
+        bool littleEndian,
+        out ExifExposureInfo info)
+    {
+        info = default;
+        if (exifIfdOffset > (uint)tiff.Length || (int)exifIfdOffset + 2 > tiff.Length)
+        {
+            return false;
+        }
+
+        int offset = (int)exifIfdOffset;
+        ushort entryCount = ReadUInt16(tiff, offset, littleEndian);
+        offset += 2;
+
+        string? shutterSpeed = null;
+        long? shutterSpeedUs = null;
+        string? aperture = null;
+        int? iso = null;
+
+        for (int i = 0; i < entryCount; i++)
+        {
+            int entryPos = offset + i * 12;
+            if (entryPos + 12 > tiff.Length)
+            {
+                break;
+            }
+
+            ushort tag = ReadUInt16(tiff, entryPos, littleEndian);
+            ushort fieldType = ReadUInt16(tiff, entryPos + 2, littleEndian);
+            uint count = ReadUInt32(tiff, entryPos + 4, littleEndian);
+
+            if (tag == 0x829A && fieldType == 5 && count >= 1) // ExposureTime (RATIONAL)
+            {
+                uint valOffset = ReadUInt32(tiff, entryPos + 8, littleEndian);
+                if (TryReadRational(tiff, valOffset, littleEndian, out uint num, out uint den)
+                    && num > 0 && den > 0)
+                {
+                    double seconds = (double)num / den;
+                    shutterSpeedUs = Math.Max(1L, (long)Math.Round(seconds * 1_000_000.0));
+                    shutterSpeed = FormatExifShutterSpeed(num, den, seconds);
+                }
+            }
+            else if (tag == 0x829D && fieldType == 5 && count >= 1) // FNumber (RATIONAL)
+            {
+                uint valOffset = ReadUInt32(tiff, entryPos + 8, littleEndian);
+                if (TryReadRational(tiff, valOffset, littleEndian, out uint num, out uint den)
+                    && num > 0 && den > 0)
+                {
+                    double fVal = (double)num / den;
+                    if (fVal is > 0.1 and <= 256.0)
+                    {
+                        aperture = FormatFNumber(fVal);
+                    }
+                }
+            }
+            else if (tag == 0x8827 && count >= 1) // ISOSpeedRatings (SHORT or LONG)
+            {
+                uint rawIso = 0;
+                if (fieldType == 3) // SHORT
+                {
+                    if (count <= 2)
+                    {
+                        rawIso = ReadUInt16(tiff, entryPos + 8, littleEndian);
+                    }
+                    else
+                    {
+                        uint valOffset = ReadUInt32(tiff, entryPos + 8, littleEndian);
+                        if (valOffset <= (uint)tiff.Length && (int)valOffset + 2 <= tiff.Length)
+                        {
+                            rawIso = ReadUInt16(tiff, (int)valOffset, littleEndian);
+                        }
+                    }
+                }
+                else if (fieldType == 4) // LONG
+                {
+                    if (count == 1)
+                    {
+                        rawIso = ReadUInt32(tiff, entryPos + 8, littleEndian);
+                    }
+                    else
+                    {
+                        uint valOffset = ReadUInt32(tiff, entryPos + 8, littleEndian);
+                        if (valOffset <= (uint)tiff.Length && (int)valOffset + 4 <= tiff.Length)
+                        {
+                            rawIso = ReadUInt32(tiff, (int)valOffset, littleEndian);
+                        }
+                    }
+                }
+
+                if (rawIso is > 0 and <= 1_000_000)
+                {
+                    iso = (int)rawIso;
+                }
+            }
+        }
+
+        if (shutterSpeed is null && aperture is null && !iso.HasValue)
+        {
+            return false;
+        }
+
+        info = new ExifExposureInfo(shutterSpeed, shutterSpeedUs, aperture, iso);
+        return true;
+    }
+
+    private static string FormatExifShutterSpeed(uint num, uint den, double seconds)
+    {
+        if (seconds >= 1.0)
+        {
+            if (Math.Abs(seconds - Math.Round(seconds)) < 0.05)
+            {
+                return $"{(long)Math.Round(seconds)}\"";
+            }
+            return $"{seconds.ToString("0.#", CultureInfo.InvariantCulture)}\"";
+        }
+
+        if (num == 1 && den >= 2)
+        {
+            return $"1/{den}";
+        }
+
+        if (num > 0 && den % num == 0)
+        {
+            return $"1/{den / num}";
+        }
+
+        if (seconds < 0.25)
+        {
+            return $"1/{Math.Max(1L, (long)Math.Round(1.0 / seconds))}";
+        }
+
+        return $"{seconds.ToString("0.#", CultureInfo.InvariantCulture)}\"";
+    }
+
+    private static bool TryReadRational(
+        ReadOnlySpan<byte> tiff,
+        uint offset,
+        bool littleEndian,
+        out uint numerator,
+        out uint denominator)
+    {
+        numerator = 0;
+        denominator = 0;
+        if (offset > (uint)tiff.Length || (int)offset + 8 > tiff.Length)
+        {
+            return false;
+        }
+
+        int pos = (int)offset;
+        numerator = ReadUInt32(tiff, pos, littleEndian);
+        denominator = ReadUInt32(tiff, pos + 4, littleEndian);
+        return true;
+    }
+
+    private static ushort ReadUInt16(ReadOnlySpan<byte> span, int offset, bool littleEndian) =>
+        littleEndian
+            ? BinaryPrimitives.ReadUInt16LittleEndian(span.Slice(offset, 2))
+            : BinaryPrimitives.ReadUInt16BigEndian(span.Slice(offset, 2));
+
+    private static uint ReadUInt32(ReadOnlySpan<byte> span, int offset, bool littleEndian) =>
+        littleEndian
+            ? BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(offset, 4))
+            : BinaryPrimitives.ReadUInt32BigEndian(span.Slice(offset, 4));
 
     private static bool IsTransportFailure(Exception ex) =>
         ex is IOException or System.Runtime.InteropServices.COMException or ObjectDisposedException;

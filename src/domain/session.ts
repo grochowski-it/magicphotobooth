@@ -4,6 +4,7 @@ import {
   clampCountdownDelayMs,
   DEFAULT_COUNTDOWN_SECONDS,
   getLayoutSpec,
+  type CameraAfMode,
   type PrintLayout,
 } from './types'
 
@@ -126,6 +127,9 @@ function invalidTransition(
   })
 }
 
+export const QUICK_AF_LEAD_MS = 1700
+export const LIVE_FACE_AF_LEAD_MS = 2700
+
 export interface CaptureTimingSchedule {
   /** Total visual countdown duration in milliseconds (`countdownSeconds * 1000`). */
   readonly visualDurationMs: number
@@ -154,6 +158,26 @@ export function computeCaptureTiming(
     shutterFireAtMs,
     leadBeforeZeroMs,
   }
+}
+
+/**
+ * Computes when during the countdown to dispatch autofocus so focus locks
+ * near the end of the countdown (right before shutter fire) instead of at t=0.
+ * Returns `null` in `'manual'` mode (no AF pulse).
+ */
+export function computeAfTriggerDelayMs(
+  countdownSeconds: number,
+  countdownDelayMs: number,
+  afMode: CameraAfMode,
+): number | null {
+  if (afMode === 'manual') {
+    return null
+  }
+  const timing = computeCaptureTiming(countdownSeconds, countdownDelayMs)
+  const targetFireAtMs =
+    timing.leadBeforeZeroMs > 0 ? timing.shutterFireAtMs : timing.visualDurationMs
+  const leadMs = afMode === 'live_face' ? LIVE_FACE_AF_LEAD_MS : QUICK_AF_LEAD_MS
+  return Math.max(0, targetFireAtMs - leadMs)
 }
 
 /** True when mobile LAN trigger (`axum :3000`) is allowed to start a new session. */

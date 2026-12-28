@@ -9,6 +9,8 @@ export type CameraFault =
   | 'af_failed'
   | 'capture_timeout'
   | 'non_jpeg_payload'
+  | 'basic_zone_slow_shutter'
+  | 'af_mode_rejected'
 
 export type PrinterFault =
   | 'none'

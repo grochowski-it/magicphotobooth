@@ -890,12 +890,100 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
           connected: false,
           baseUrl: MOCK_CAMERA_BASE_URL,
           lastCaptured: null,
+          warnings: [],
+        })
+      }
+      if (fault === 'basic_zone_slow_shutter') {
+        return ok({
+          connected: true,
+          baseUrl: MOCK_CAMERA_BASE_URL,
+          lastCaptured: lastCapturedFilename,
+          model: 'Canon EOS 1300D (Mock)',
+          battery: '85%',
+          aeMode: 'Flash Off',
+          isBasicZone: true,
+          shutterSpeed: '1/15',
+          shutterSpeedUs: 66667,
+          shutterSource: 'exif',
+          aperture: 'f/5.0',
+          iso: 3200,
+          lensManualFocus: false,
+          afMode: _afMode,
+          effectiveAfSystem: _afMode,
+          afApplyError: null,
+          lastAfInFocus: true,
+          lastAfElapsedMs: 360,
+          warnings: [
+            {
+              code: 'basic_zone_dial',
+              severity: 'error',
+              message:
+                'Pokrętło aparatu jest w trybie automatycznym (Flash Off) — blokuje ekspozycję i AF.',
+              action: 'Przekręć górne pokrętło trybów na Canon EOS 1300D na M (Manual) lub Av.',
+            },
+            {
+              code: 'slow_shutter',
+              severity: 'error',
+              message: 'Zbyt długi czas migawki (1/15 s) — zdjęcia gości będą poruszone.',
+              action:
+                'Skróć czas migawki do minimum 1/125 s (zalecane 1/160 s przy lampie studyjnej).',
+            },
+          ],
+        })
+      }
+      if (fault === 'af_mode_rejected') {
+        const rejectMsg =
+          'Aparat Canon EOS 1300D odrzucił zmianę trybu AF po USB 0xD1BA (symulacja)'
+        return ok({
+          connected: true,
+          baseUrl: MOCK_CAMERA_BASE_URL,
+          lastCaptured: lastCapturedFilename,
+          model: 'Canon EOS 1300D (Mock)',
+          battery: '85%',
+          aeMode: 'M',
+          isBasicZone: false,
+          shutterSpeed: '1/160',
+          shutterSpeedUs: 6250,
+          shutterSource: 'ptp',
+          aperture: 'f/5.6',
+          iso: 400,
+          lensManualFocus: false,
+          afMode: _afMode,
+          effectiveAfSystem: 'quick',
+          afApplyError: rejectMsg,
+          lastAfInFocus: false,
+          lastAfElapsedMs: null,
+          warnings: [
+            {
+              code: 'af_mode_rejected',
+              severity: 'error',
+              message: 'Aparat odrzucił ustawienie trybu autofokusu po USB (0xD1BA).',
+              action:
+                'Upewnij się, że pokrętło jest na M/Av oraz przełącznik na obiektywie jest ustawiony na AF.',
+            },
+          ],
         })
       }
       return ok({
         connected: true,
         baseUrl: MOCK_CAMERA_BASE_URL,
         lastCaptured: lastCapturedFilename,
+        model: 'Canon EOS 1300D (Mock)',
+        battery: '85%',
+        aeMode: 'M',
+        isBasicZone: false,
+        shutterSpeed: '1/160',
+        shutterSpeedUs: 6250,
+        shutterSource: 'ptp',
+        aperture: 'f/5.6',
+        iso: 400,
+        lensManualFocus: false,
+        afMode: _afMode,
+        effectiveAfSystem: _afMode,
+        afApplyError: null,
+        lastAfInFocus: fault !== 'af_failed',
+        lastAfElapsedMs: fault === 'af_failed' ? 1500 : 340,
+        warnings: [],
       })
     },
 
@@ -991,12 +1079,21 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
       return null
     })(async () => ok(undefined)),
 
-    setAfMode: guardFault((fault) => cameraFaultToError(fault.cameraFault))(
-      async (mode: CameraAfMode) => {
-        _afMode = mode
-        return ok(_afMode)
-      },
-    ),
+    setAfMode: guardFault((fault) => {
+      const baseErr = cameraFaultToError(fault.cameraFault)
+      if (baseErr) return baseErr
+      if (fault.cameraFault === 'af_mode_rejected') {
+        return {
+          kind: 'camera_request_failed',
+          message:
+            'Aparat Canon EOS 1300D odrzucił zmianę trybu AF po USB 0xD1BA (symulacja)',
+        }
+      }
+      return null
+    })(async (mode: CameraAfMode) => {
+      _afMode = mode
+      return ok(_afMode)
+    }),
 
     getLastCaptured: guardFault((fault) => cameraFaultToError(fault.cameraFault))(async () =>
       ok(lastCapturedFilename ?? '-'),

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  computeAfTriggerDelayMs,
   computeCaptureTiming,
   INITIAL_SESSION_STATE,
   isKioskReadyForRemote,
   isSessionChromeHidden,
+  LIVE_FACE_AF_LEAD_MS,
+  QUICK_AF_LEAD_MS,
   transitionSession,
   type CapturedShot,
   type SessionEvent,
@@ -149,6 +152,18 @@ describe('session state machine (src/domain/session.ts)', () => {
       shutterFireAtMs: 0,
       leadBeforeZeroMs: 2000,
     })
+  })
+
+  it('schedules autofocus near the end of countdown and skips manual mode', () => {
+    expect(QUICK_AF_LEAD_MS).toBe(1700)
+    expect(LIVE_FACE_AF_LEAD_MS).toBe(2700)
+
+    expect(computeAfTriggerDelayMs(4, 120, 'manual')).toBeNull()
+    expect(computeAfTriggerDelayMs(4, 120, 'quick')).toBe(2180)
+    expect(computeAfTriggerDelayMs(4, 120, 'live_face')).toBe(1180)
+    expect(computeAfTriggerDelayMs(4, 0, 'quick')).toBe(2300)
+    expect(computeAfTriggerDelayMs(1, 120, 'quick')).toBe(0)
+    expect(computeAfTriggerDelayMs(2, 120, 'live_face')).toBe(0)
   })
 
   it('surfaces sheet composition failure from summary state and recovers back to summary on dismiss', () => {
