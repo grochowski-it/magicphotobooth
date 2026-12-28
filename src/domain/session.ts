@@ -127,7 +127,7 @@ function invalidTransition(
   })
 }
 
-export const QUICK_AF_LEAD_MS = 1700
+export const QUICK_AF_LEAD_MS = 2500
 export const LIVE_FACE_AF_LEAD_MS = 2700
 
 export interface CaptureTimingSchedule {

@@ -815,10 +815,10 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private const int LiveViewFramePollStepMs = 25;
     private const int StaleFrameCacheMaxAgeMs = 2000;
     private const int LiveFaceAfWindowMs = 2400;
-    private const int QuickAfWindowMs = 1500;
+    private const int QuickAfWindowMs = 2200;
     private const int QuickAfMinSettleMs = 450;
     private const int StandaloneLiveFaceAfWindowMs = 2800;
-    private const int StandaloneQuickAfWindowMs = 1800;
+    private const int StandaloneQuickAfWindowMs = 2500;
     private const ushort PtpCanonRemoteReleaseOn = 0x9128;
     private const ushort PtpCanonRemoteReleaseOff = 0x9129;
     private const ushort PtpPropAv = 0xD101;
@@ -1321,10 +1321,10 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                             DisarmAfSafetyTimerLocked();
                         }
                     }
-                    else if (info.AfBusy == false && ReadEvfState() != EvfStateReady)
+                    else if (info.AfBusy == false && ReadEvfState() == 3u)
                     {
-                        // Synchronize EVF ready state when live EVF metadata proves AF is idle
-                        // (eliminates any 600 ms stall if the body skips emitting a redundant 0xD1B7=1 event).
+                        // Synchronize EVF ready state only from contrast-AF busy state (3),
+                        // never overwriting Quick-AF mirror-down state (0) or EVF off (2).
                         WriteEvfState(EvfStateReady);
                     }
 
@@ -1343,6 +1343,30 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 }
 
                 await _camera.DrainEventsAsync(ct);
+
+                // In Quick AF (0xD1BA=0), 0xD1B7 returns 0 -> 1 ~400 ms before the next full LV JPEG
+                // arrives; close Quick AF immediately on 0xD1B7==1 instead of wasting 400 ms waiting for a frame.
+                if (_afInProgress && _activeAfRunMode == "quick")
+                {
+                    long elapsedMs = (long)(DateTime.UtcNow - _afStartedUtc).TotalMilliseconds;
+                    int afWindowMs = GetAfWindowMsForMode(_activeAfRunMode);
+                    bool quickSettled = ReadAfSawBusy()
+                        && ReadEvfState() == EvfStateReady
+                        && elapsedMs >= QuickAfMinSettleMs;
+                    if (quickSettled || elapsedMs >= afWindowMs)
+                    {
+                        WriteLastAfOutcome(quickSettled, (int)Math.Clamp(elapsedMs, 0, int.MaxValue));
+                        var cancelErr = await CancelAfWithRetryLockedAsync(_camera, ct);
+                        if (cancelErr is not EdsError.OK)
+                        {
+                            Console.Error.WriteLine($"LiveView Quick AF cancel returned {cancelErr}");
+                        }
+                        _afInProgress = false;
+                        WriteAfSawBusy(false);
+                        DisarmAfSafetyTimerLocked();
+                    }
+                }
+
                 if (pollSw.ElapsedMilliseconds >= LiveViewFramePollBudgetMs)
                 {
                     break;

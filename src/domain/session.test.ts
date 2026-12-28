@@ -155,13 +155,13 @@ describe('session state machine (src/domain/session.ts)', () => {
   })
 
   it('schedules autofocus near the end of countdown and skips manual mode', () => {
-    expect(QUICK_AF_LEAD_MS).toBe(1700)
+    expect(QUICK_AF_LEAD_MS).toBe(2500)
     expect(LIVE_FACE_AF_LEAD_MS).toBe(2700)
 
     expect(computeAfTriggerDelayMs(4, 120, 'manual')).toBeNull()
-    expect(computeAfTriggerDelayMs(4, 120, 'quick')).toBe(2180)
+    expect(computeAfTriggerDelayMs(4, 120, 'quick')).toBe(1380)
     expect(computeAfTriggerDelayMs(4, 120, 'live_face')).toBe(1180)
-    expect(computeAfTriggerDelayMs(4, 0, 'quick')).toBe(2300)
+    expect(computeAfTriggerDelayMs(4, 0, 'quick')).toBe(1500)
     expect(computeAfTriggerDelayMs(1, 120, 'quick')).toBe(0)
     expect(computeAfTriggerDelayMs(2, 120, 'live_face')).toBe(0)
   })
