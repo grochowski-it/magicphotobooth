@@ -12,10 +12,12 @@ import {
   SHEET_LANDSCAPE_WIDTH_PX,
   SHEET_WIDTH_PX,
   STRIP_CUT_X_PX,
-  STRIP_FOOTER_HEIGHT_PX,
+  STRIP_GAP_PX,
+  STRIP_SLOT_HEIGHT_PX,
+  STRIP_SLOT_WIDTH_PX,
   VISIBLE_MARGIN_PX,
 } from './compositor'
-import { clampCopies, clampCountdownDelayMs } from './types'
+import { clampCopies, clampCountdownDelayMs, type StripVerticalAlign } from './types'
 
 describe('compositor geometry (DNP DS-RX1HS 300 DPI + asymmetric outer bleed compensation)', () => {
   it('builds full-bleed landscape 15x10 (1844x1240) portrait_4x6 plan for 1 shot without cut line', () => {
@@ -33,78 +35,119 @@ describe('compositor geometry (DNP DS-RX1HS 300 DPI + asymmetric outer bleed com
       shotIndex: 0,
       dest: { x: 0, y: 0, width: 1844, height: 1240 },
     })
+    expect(plan.freeZones).toEqual([])
+    expect(plan.footers).toEqual([])
   })
 
-  it('builds bleed-compensated strips_2x6 plan yielding identical 32 px visible margins on both cut strips', () => {
-    const res = buildSheetPlan('strips_2x6', 3)
-    expect(res.ok).toBe(true)
-    if (!res.ok) return
+  it('builds bleed-compensated strips_2x6 plans for all 3 alignments (top, center, bottom) with exact integer coordinates and zero footers', () => {
+    expect(STRIP_GAP_PX).toBe(20)
+    expect(STRIP_SLOT_WIDTH_PX).toBe(532)
+    expect(STRIP_SLOT_HEIGHT_PX).toBe(418)
 
-    const plan = res.value
-    expect(plan.cutLineX).toBe(STRIP_CUT_X_PX)
-    expect(plan.safeMargin).toBe(SAFE_MARGIN_PX)
-    expect(plan.slots).toHaveLength(6)
-    expect(plan.footers).toHaveLength(2)
-
-    const leftSlots = plan.slots.slice(0, 3)
-    const rightSlots = plan.slots.slice(3, 6)
-
-    // Physical strip bounds after DNP DS-RX1HS trims 24 px off the 4 outer edges and slices x = 620 px:
     const visibleStripWidth = STRIP_CUT_X_PX - OUTER_BLEED_X_PX // 596 px
     const visibleStripHeight = SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX * 2 // 1796 px
-
-    for (let i = 0; i < 3; i++) {
-      const left = leftSlots[i]
-      const right = rightSlots[i]
-      expect(left).toBeDefined()
-      expect(right).toBeDefined()
-      if (!left || !right) continue
-
-      expect(left.shotIndex).toBe(i)
-      expect(right.shotIndex).toBe(i)
-
-      // Strip 2 is shifted by visibleStripWidth (596 px) so both cut strips are 100% identical!
-      expect(right.dest.x).toBe(left.dest.x + visibleStripWidth)
-      expect(right.dest.y).toBe(left.dest.y)
-      expect(right.dest.width).toBe(left.dest.width)
-      expect(right.dest.height).toBe(left.dest.height)
-
-      // Exact visible margin proof AFTER DNP outer trim (24 px) and center guillotine cut (0 px):
-      const leftStripLeftBorder = left.dest.x - OUTER_BLEED_X_PX
-      const leftStripRightBorder = STRIP_CUT_X_PX - (left.dest.x + left.dest.width)
-      const rightStripLeftBorder = right.dest.x - STRIP_CUT_X_PX
-      const rightStripRightBorder =
-        SHEET_WIDTH_PX - OUTER_BLEED_X_PX - (right.dest.x + right.dest.width)
-
-      expect(leftStripLeftBorder).toBe(VISIBLE_MARGIN_PX)
-      expect(leftStripRightBorder).toBe(VISIBLE_MARGIN_PX)
-      expect(rightStripLeftBorder).toBe(VISIBLE_MARGIN_PX)
-      expect(rightStripRightBorder).toBe(VISIBLE_MARGIN_PX)
-    }
-
-    // Exact top visible margin and exact zero-remainder footer bottom margin:
-    expect(leftSlots[0]!.dest.y - OUTER_BLEED_Y_PX).toBe(VISIBLE_MARGIN_PX)
-    const bottomOfLastSlot = leftSlots[2]!.dest.y + leftSlots[2]!.dest.height
-    const remainingVisibleFooterAndBorder =
-      SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX - bottomOfLastSlot
-    expect(remainingVisibleFooterAndBorder).toBe(STRIP_FOOTER_HEIGHT_PX + VISIBLE_MARGIN_PX)
     expect(visibleStripHeight).toBe(1796)
 
-    // Both footers sit at exact horizontal visual center of their physical cut strip (298 px = 596 / 2):
-    expect(plan.footers[0]!.x - OUTER_BLEED_X_PX).toBe(visibleStripWidth / 2)
-    expect(plan.footers[1]!.x - STRIP_CUT_X_PX).toBe(visibleStripWidth / 2)
+    const expectedYs: Readonly<Record<StripVerticalAlign, readonly [number, number, number]>> = {
+      top: [56, 494, 932],
+      center: [275, 713, 1151],
+      bottom: [494, 932, 1370],
+    }
 
-    // Exact pixel geometry matching DTP mock-wedding-2x6.png (532 x 520 px):
-    expect(leftSlots.map((s) => s.dest)).toEqual([
-      { x: 56, y: 56, width: 532, height: 520 },
-      { x: 56, y: 600, width: 532, height: 520 },
-      { x: 56, y: 1144, width: 532, height: 520 },
-    ])
-    expect(rightSlots.map((s) => s.dest)).toEqual([
-      { x: 652, y: 56, width: 532, height: 520 },
-      { x: 652, y: 600, width: 532, height: 520 },
-      { x: 652, y: 1144, width: 532, height: 520 },
-    ])
+    for (const align of ['top', 'center', 'bottom'] as const) {
+      const res = buildSheetPlan('strips_2x6', 3, align)
+      expect(res.ok).toBe(true)
+      if (!res.ok) return
+
+      const plan = res.value
+      expect(plan.cutLineX).toBe(STRIP_CUT_X_PX)
+      expect(plan.safeMargin).toBe(SAFE_MARGIN_PX)
+      expect(plan.stripVerticalAlign).toBe(align)
+      expect(plan.slots).toHaveLength(6)
+      expect(plan.footers).toHaveLength(0)
+
+      const leftSlots = plan.slots.slice(0, 3)
+      const rightSlots = plan.slots.slice(3, 6)
+
+      for (let i = 0; i < 3; i++) {
+        const left = leftSlots[i]!
+        const right = rightSlots[i]!
+
+        expect(left.shotIndex).toBe(i)
+        expect(right.shotIndex).toBe(i)
+
+        // Strict integer coordinates for zero sub-pixel resampling blur
+        for (const rect of [left.dest, right.dest]) {
+          expect(Number.isInteger(rect.x)).toBe(true)
+          expect(Number.isInteger(rect.y)).toBe(true)
+          expect(Number.isInteger(rect.width)).toBe(true)
+          expect(Number.isInteger(rect.height)).toBe(true)
+        }
+
+        // Exact +596 px shift so both cut strips are 100% identical
+        expect(right.dest.x).toBe(left.dest.x + visibleStripWidth)
+        expect(right.dest.y).toBe(left.dest.y)
+        expect(left.dest.width).toBe(532)
+        expect(left.dest.height).toBe(418)
+        expect(right.dest.width).toBe(532)
+        expect(right.dest.height).toBe(418)
+        expect(left.dest.y).toBe(expectedYs[align][i])
+
+        // Exact visible margin proof AFTER DNP outer trim (24 px) and center guillotine cut (0 px):
+        expect(left.dest.x - OUTER_BLEED_X_PX).toBe(VISIBLE_MARGIN_PX)
+        expect(STRIP_CUT_X_PX - (left.dest.x + left.dest.width)).toBe(VISIBLE_MARGIN_PX)
+        expect(right.dest.x - STRIP_CUT_X_PX).toBe(VISIBLE_MARGIN_PX)
+        expect(SHEET_WIDTH_PX - OUTER_BLEED_X_PX - (right.dest.x + right.dest.width)).toBe(
+          VISIBLE_MARGIN_PX,
+        )
+      }
+
+      for (const zone of plan.freeZones) {
+        expect(Number.isInteger(zone.x)).toBe(true)
+        expect(Number.isInteger(zone.y)).toBe(true)
+        expect(Number.isInteger(zone.width)).toBe(true)
+        expect(Number.isInteger(zone.height)).toBe(true)
+      }
+    }
+
+    // Top alignment: free bottom zone 1370..1788 (height 418 px)
+    const topPlan = buildSheetPlan('strips_2x6', 3, 'top')
+    expect(topPlan.ok).toBe(true)
+    if (topPlan.ok) {
+      expect(topPlan.value.freeZones).toEqual([
+        { x: 56, y: 1370, width: 532, height: 418 },
+        { x: 652, y: 1370, width: 532, height: 418 },
+      ])
+    }
+
+    // Center alignment: exact vertical symmetry (275 + 1569 === 1844, middle center = 922)
+    const centerPlan = buildSheetPlan('strips_2x6', 3, 'center')
+    expect(centerPlan.ok).toBe(true)
+    if (centerPlan.ok) {
+      const left = centerPlan.value.slots.slice(0, 3)
+      const firstTop = left[0]!.dest.y
+      const lastBottom = left[2]!.dest.y + left[2]!.dest.height
+      expect(firstTop).toBe(275)
+      expect(lastBottom).toBe(1569)
+      expect(firstTop + lastBottom).toBe(SHEET_HEIGHT_PX)
+      expect(left[1]!.dest.y + left[1]!.dest.height / 2).toBe(SHEET_HEIGHT_PX / 2)
+      expect(centerPlan.value.freeZones).toEqual([
+        { x: 56, y: 56, width: 532, height: 219 },
+        { x: 56, y: 1569, width: 532, height: 219 },
+        { x: 652, y: 56, width: 532, height: 219 },
+        { x: 652, y: 1569, width: 532, height: 219 },
+      ])
+    }
+
+    // Bottom alignment: free top zone 56..474 (height 418 px)
+    const bottomPlan = buildSheetPlan('strips_2x6', 3, 'bottom')
+    expect(bottomPlan.ok).toBe(true)
+    if (bottomPlan.ok) {
+      expect(bottomPlan.value.freeZones).toEqual([
+        { x: 56, y: 56, width: 532, height: 418 },
+        { x: 652, y: 56, width: 532, height: 418 },
+      ])
+    }
   })
 
   it('rejects mismatched photo counts with shot_count_mismatch error', () => {

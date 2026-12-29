@@ -916,17 +916,18 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
           warnings: [
             {
               code: 'basic_zone_dial',
-              severity: 'error',
+              severity: 'warn',
               message:
-                'Pokrętło aparatu jest w trybie automatycznym (Flash Off) — blokuje ekspozycję i AF.',
-              action: 'Przekręć górne pokrętło trybów na Canon EOS 1300D na M (Manual) lub Av.',
+                'Pokrętło aparatu jest w trybie automatycznym (Flash Off) — aparat może sam wydłużyć czas migawki.',
+              action:
+                'Przekręć górne pokrętło trybów na Canon EOS 1300D na Tv (1/80 s, ISO Auto, High ISO NR: Standard) przy stałym świetle LED.',
             },
             {
               code: 'slow_shutter',
               severity: 'error',
-              message: 'Zbyt długi czas migawki (1/15 s) — zdjęcia gości będą poruszone.',
+              message: 'Zbyt długi czas migawki (1/15 s) — zdjęcia gości przy stałym świetle LED będą poruszone.',
               action:
-                'Skróć czas migawki do minimum 1/125 s (zalecane 1/160 s przy lampie studyjnej).',
+                'Skróć czas migawki do 1/80 s (min. 1/60 s) w trybie Tv z ISO Auto przy stałym świetle LED.',
             },
           ],
         })

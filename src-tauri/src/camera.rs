@@ -169,17 +169,17 @@ pub fn evaluate_camera_preflight(status: &CameraStatus) -> Vec<CameraPreflightWa
         let ae = status.ae_mode.as_deref().unwrap_or("Auto");
         warnings.push(CameraPreflightWarning {
             code: "basic_zone_dial".to_owned(),
-            severity: CameraPreflightSeverity::Error,
+            severity: CameraPreflightSeverity::Warn,
             message: format!(
-                "Pokrętło aparatu w trybie Auto/Easy ({ae}) — korpus ogranicza kontrolę ekspozycji i AF."
+                "Tryb Auto/Easy ({ae}) działa z AF, ale w ciemniejszym świetle może zwolnić migawkę do 1/15 s i rozmazać ruch."
             ),
-            action: "Przestaw pokrętło Canona na Tv (1/125 s) lub M (1/125 s, f/5.6)."
+            action: "Dla stałego światła LED ustaw pokrętło na Tv (1/80 s, min. 1/60 s) i ISO Auto (Redukcja szumów High ISO: Standard)."
                 .to_owned(),
         });
     }
 
     if let Some(us) = status.shutter_speed_us {
-        if us > 10_000 {
+        if us > 25_000 {
             let speed = status
                 .shutter_speed
                 .as_deref()
@@ -189,11 +189,12 @@ pub fn evaluate_camera_preflight(status: &CameraStatus) -> Vec<CameraPreflightWa
                 code: "slow_shutter".to_owned(),
                 severity: CameraPreflightSeverity::Error,
                 message: format!(
-                    "Czas migawki {speed} — wysokie ryzyko poruszenia pozujących gości!"
+                    "Czas migawki {speed} — wysokie ryzyko rozmazania poruszających się gości!"
                 ),
-                action: "Ustaw czas ≥ 1/125 s (tryb Tv/M) albo doświetl scenę lampą.".to_owned(),
+                action: "Ustaw w trybie Tv czas 1/80 s (min. 1/60 s), ISO Auto i doświetl twarze stałym światłem LED (lub zejdź ogniskową bliżej 24–28 mm)."
+                    .to_owned(),
             });
-        } else if us > 8_000 {
+        } else if us > 17_000 {
             let speed = status
                 .shutter_speed
                 .as_deref()
@@ -202,8 +203,9 @@ pub fn evaluate_camera_preflight(status: &CameraStatus) -> Vec<CameraPreflightWa
             warnings.push(CameraPreflightWarning {
                 code: "slow_shutter".to_owned(),
                 severity: CameraPreflightSeverity::Warn,
-                message: format!("Czas migawki {speed} — ryzyko poruszenia pozujących gości."),
-                action: "Ustaw czas ≥ 1/125 s (tryb Tv/M) albo doświetl scenę lampą.".to_owned(),
+                message: format!("Czas migawki {speed} — lekkie ryzyko poruszenia gości."),
+                action: "W trybie Tv ustaw 1/80 s (min. 1/60 s), ISO Auto lub zwiększ moc / przysuń stałe światło LED."
+                    .to_owned(),
             });
         }
     }
@@ -762,13 +764,15 @@ mod tests {
         let warnings = evaluate_camera_preflight(&problematic);
         assert_eq!(warnings.len(), 5);
         assert_eq!(warnings[0].code, "basic_zone_dial");
-        assert_eq!(warnings[0].severity, CameraPreflightSeverity::Error);
+        assert_eq!(warnings[0].severity, CameraPreflightSeverity::Warn);
         assert!(warnings[0].message.contains("Flash Off"));
+        assert!(warnings[0].action.contains("LED"));
 
         assert_eq!(warnings[1].code, "slow_shutter");
         assert_eq!(warnings[1].severity, CameraPreflightSeverity::Error);
         assert!(warnings[1].message.contains("1/15 s"));
-        assert!(warnings[1].message.contains("wysokie ryzyko poruszenia"));
+        assert!(warnings[1].message.contains("wysokie ryzyko rozmazania"));
+        assert!(warnings[1].action.contains("LED"));
 
         assert_eq!(warnings[2].code, "af_mode_rejected");
         assert_eq!(warnings[2].severity, CameraPreflightSeverity::Error);
@@ -780,21 +784,39 @@ mod tests {
         assert_eq!(warnings[4].code, "af_missed_focus");
         assert_eq!(warnings[4].severity, CameraPreflightSeverity::Warn);
 
-        // Borderline slow shutter (1/100 s = 10_000 us) produces Warn, not Error.
+        // LED-only green threshold: 1/60 s (16_667 us <= 17_000 us) produces zero warnings.
+        let mut ok_shutter = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
+        ok_shutter.shutter_speed = Some("1/60 s".to_owned());
+        ok_shutter.shutter_speed_us = Some(16_667);
+        assert!(evaluate_camera_preflight(&ok_shutter).is_empty());
+
+        // Borderline slow shutter (1/50 s = 20_000 us, between 17_000 and 25_000 us) produces Warn.
         let mut warn_shutter = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
-        warn_shutter.shutter_speed = Some("1/100 s".to_owned());
-        warn_shutter.shutter_speed_us = Some(10_000);
+        warn_shutter.shutter_speed = Some("1/50 s".to_owned());
+        warn_shutter.shutter_speed_us = Some(20_000);
         let warn_only = evaluate_camera_preflight(&warn_shutter);
         assert_eq!(warn_only.len(), 1);
         assert_eq!(warn_only[0].code, "slow_shutter");
         assert_eq!(warn_only[0].severity, CameraPreflightSeverity::Warn);
+        assert!(warn_only[0].message.contains("1/50 s"));
+        assert!(warn_only[0].action.contains("LED"));
 
-        // Clean creative-zone setup (M, 1/160 s, AF OK) yields zero warnings.
+        // Clearly slow shutter (1/30 s = 33_333 us > 25_000 us) produces Error.
+        let mut err_shutter = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
+        err_shutter.shutter_speed = Some("1/30 s".to_owned());
+        err_shutter.shutter_speed_us = Some(33_333);
+        let err_only = evaluate_camera_preflight(&err_shutter);
+        assert_eq!(err_only.len(), 1);
+        assert_eq!(err_only[0].code, "slow_shutter");
+        assert_eq!(err_only[0].severity, CameraPreflightSeverity::Error);
+        assert!(err_only[0].message.contains("1/30 s"));
+
+        // Clean creative-zone setup (Tv, 1/80 s, AF OK) yields zero warnings.
         let mut clean = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
-        clean.ae_mode = Some("M".to_owned());
+        clean.ae_mode = Some("Tv".to_owned());
         clean.is_basic_zone = Some(false);
-        clean.shutter_speed = Some("1/160 s".to_owned());
-        clean.shutter_speed_us = Some(6_250);
+        clean.shutter_speed = Some("1/80 s".to_owned());
+        clean.shutter_speed_us = Some(12_500);
         clean.af_mode = Some("quick".to_owned());
         clean.lens_manual_focus = Some(false);
         clean.last_af_in_focus = Some(true);
@@ -870,8 +892,18 @@ mod tests {
         assert_eq!(status.last_af_elapsed_ms, Some(420));
         assert_eq!(status.last_captured.as_deref(), Some("IMG_0099.JPG"));
 
-        let codes: Vec<&str> = status.warnings.iter().map(|w| w.code.as_str()).collect();
-        assert_eq!(codes, vec!["basic_zone_dial", "slow_shutter"]);
+        let codes: Vec<(&str, CameraPreflightSeverity)> = status
+            .warnings
+            .iter()
+            .map(|w| (w.code.as_str(), w.severity))
+            .collect();
+        assert_eq!(
+            codes,
+            vec![
+                ("basic_zone_dial", CameraPreflightSeverity::Warn),
+                ("slow_shutter", CameraPreflightSeverity::Error),
+            ]
+        );
     }
 
     #[test]

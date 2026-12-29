@@ -15,6 +15,7 @@ const sessionStore = useSessionStore()
 
 const {
   selectedLayout,
+  stripVerticalAlign,
   isCameraConnected,
   isPrinterReady,
   frame4x6DataUrl,
@@ -209,25 +210,32 @@ async function handleStartSession(): Promise<void> {
               v-if="!frame2x6DataUrl"
               class="grid h-full w-full grid-cols-2 gap-[clamp(0.375rem,1vmin,0.75rem)]"
             >
-              <div class="flex flex-col gap-[clamp(0.25rem,0.7vmin,0.5rem)]">
-                <div class="flex-1 rounded-[3px] bg-card" />
-                <div class="flex-1 rounded-[3px] bg-card" />
-                <div class="flex-1 rounded-[3px] bg-card" />
-                <p
-                  class="pt-0.5 text-center text-[clamp(0.6rem,1.1vmin,0.875rem)] font-medium text-background"
-                >
-                  Magiczny Moment
-                </p>
-              </div>
-              <div class="flex flex-col gap-[clamp(0.25rem,0.7vmin,0.5rem)]">
-                <div class="flex-1 rounded-[3px] bg-card" />
-                <div class="flex-1 rounded-[3px] bg-card" />
-                <div class="flex-1 rounded-[3px] bg-card" />
-                <p
-                  class="pt-0.5 text-center text-[clamp(0.6rem,1.1vmin,0.875rem)] font-medium text-background"
-                >
-                  Magiczny Moment
-                </p>
+              <div
+                v-for="stripIdx in 2"
+                :key="stripIdx"
+                class="flex h-full flex-col gap-[clamp(0.2rem,0.55vmin,0.4rem)]"
+              >
+                <div
+                  v-if="stripVerticalAlign === 'bottom'"
+                  class="flex-[418] rounded-[3px] border border-dashed border-background/25"
+                />
+                <div
+                  v-else-if="stripVerticalAlign === 'center'"
+                  class="flex-[219] rounded-[3px] border border-dashed border-background/25"
+                />
+
+                <div class="flex-[418] rounded-[3px] bg-card" />
+                <div class="flex-[418] rounded-[3px] bg-card" />
+                <div class="flex-[418] rounded-[3px] bg-card" />
+
+                <div
+                  v-if="stripVerticalAlign === 'top'"
+                  class="flex-[418] rounded-[3px] border border-dashed border-background/25"
+                />
+                <div
+                  v-else-if="stripVerticalAlign === 'center'"
+                  class="flex-[219] rounded-[3px] border border-dashed border-background/25"
+                />
               </div>
             </div>
             <img

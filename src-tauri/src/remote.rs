@@ -1,4 +1,5 @@
-use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::collections::BTreeSet;
+use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -420,100 +421,103 @@ pub async fn run_server(
                             }
                         });
 
-                        // Start mDNS responder for `fotobudka.local.` on active IPv4 interfaces.
-                        let mdns_slot_init = Arc::clone(&mdns_slot);
-                        let initial_preferred = shared.lock().await.preferred_ip;
-                        let mdns_res = tokio::task::spawn_blocking(move || {
-                            let mut ips = collect_local_ipv4s();
-                            if let Some(ip) = initial_preferred {
-                                ips.insert(ip);
-                            }
-                            let advertiser = MdnsAdvertiser::start(https_port, &ips)?;
-                            let mut guard =
-                                mdns_slot_init.lock().unwrap_or_else(|e| e.into_inner());
-                            *guard = Some(advertiser);
-                            Ok::<(), String>(())
-                        })
-                        .await;
-
-                        match mdns_res {
-                            Ok(Ok(())) => {
-                                shared.lock().await.mdns_active = true;
-                            }
-                            Ok(Err(err)) => {
-                                shared.lock().await.mdns_active = false;
-                                diagnostics
-                                    .lock()
-                                    .await
-                                    .push(DiagnosticLevel::Warn, "mdns", err);
-                            }
-                            Err(err) => {
-                                shared.lock().await.mdns_active = false;
-                                diagnostics.lock().await.push(
-                                    DiagnosticLevel::Warn,
-                                    "mdns",
-                                    format!("Błąd wątku startu mDNS: {err}"),
-                                );
-                            }
-                        }
-
-                        // Background network watcher: refreshes leaf SAN + restarts mDNS when LAN or SoftAP changes.
+                        // Background network watcher: starts mDNS without blocking HTTP :3000, refreshes leaf SAN,
+                        // and restarts mDNS whenever real OS IPv4s or SoftAP pinning change (independent of TlsManager::active_ips).
                         let watcher_mgr = Arc::clone(&mgr);
                         let watcher_shared = Arc::clone(&shared);
                         let watcher_mdns = Arc::clone(&mdns_slot);
                         let watcher_diag = Arc::clone(&diagnostics);
                         tokio::spawn(async move {
+                            let mut watcher_state = NetworkWatcherState::default();
+                            let mut last_mdns_error: Option<String> = None;
+                            let mut first_pass = true;
+
                             loop {
-                                let triggered_explicitly = tokio::select! {
-                                    () = tokio::time::sleep(Duration::from_secs(8)) => false,
-                                    () = network_refresh.notified() => true,
+                                let triggered_explicitly = if first_pass {
+                                    first_pass = false;
+                                    true
+                                } else {
+                                    tokio::select! {
+                                        () = tokio::time::sleep(Duration::from_secs(8)) => false,
+                                        () = network_refresh.notified() => true,
+                                    }
                                 };
 
-                                let extra_ips: Vec<Ipv4Addr> = watcher_shared
-                                    .lock()
-                                    .await
-                                    .preferred_ip
-                                    .into_iter()
-                                    .collect();
-
+                                let preferred_ip = watcher_shared.lock().await.preferred_ip;
+                                let prev_state = watcher_state.clone();
                                 let mgr_step = Arc::clone(&watcher_mgr);
                                 let mdns_step = Arc::clone(&watcher_mdns);
+
                                 let step_res = tokio::task::spawn_blocking(move || {
-                                    let (changed, ips) =
-                                        mgr_step.refresh_if_ips_changed(&extra_ips)?;
-                                    let mut mdns_ok: Option<Result<(), String>> = None;
-                                    if changed || triggered_explicitly {
+                                    let os_ips = collect_local_ipv4s();
+                                    let extra_ips: Vec<Ipv4Addr> =
+                                        preferred_ip.into_iter().collect();
+                                    let _ = mgr_step.refresh_if_ips_changed(&extra_ips)?;
+
+                                    let decision = evaluate_mdns_refresh(
+                                        &prev_state,
+                                        &os_ips,
+                                        preferred_ip,
+                                        triggered_explicitly,
+                                    );
+                                    let mdns_outcome = if decision.should_restart_mdns {
                                         let mut guard =
                                             mdns_step.lock().unwrap_or_else(|e| e.into_inner());
-                                        if let Some(adv) = guard.as_mut() {
-                                            mdns_ok = Some(adv.restart_with_ips(&ips));
+                                        let res = if let Some(adv) = guard.as_mut() {
+                                            adv.restart_with_mode(&os_ips, decision.mdns_pinned)
                                         } else {
-                                            match MdnsAdvertiser::start(https_port, &ips) {
+                                            match MdnsAdvertiser::start_with_mode(
+                                                https_port,
+                                                &os_ips,
+                                                decision.mdns_pinned,
+                                            ) {
                                                 Ok(adv) => {
                                                     *guard = Some(adv);
-                                                    mdns_ok = Some(Ok(()));
+                                                    Ok(())
                                                 }
-                                                Err(err) => {
-                                                    mdns_ok = Some(Err(err));
-                                                }
+                                                Err(err) => Err(err),
                                             }
-                                        }
-                                    }
-                                    Ok::<Option<Result<(), String>>, crate::tls::TlsError>(mdns_ok)
+                                        };
+                                        Some(res)
+                                    } else {
+                                        None
+                                    };
+
+                                    let next_state = NetworkWatcherState {
+                                        last_os_ips: os_ips,
+                                        last_mdns_pinned: decision.mdns_pinned,
+                                        mdns_initialized: true,
+                                    };
+
+                                    Ok::<
+                                        (NetworkWatcherState, Option<Result<(), String>>),
+                                        crate::tls::TlsError,
+                                    >((next_state, mdns_outcome))
                                 })
                                 .await;
 
                                 match step_res {
-                                    Ok(Ok(Some(Ok(())))) => {
-                                        watcher_shared.lock().await.mdns_active = true;
-                                    }
-                                    Ok(Ok(Some(Err(err)))) => {
-                                        watcher_shared.lock().await.mdns_active = false;
-                                        watcher_diag.lock().await.push(
-                                            DiagnosticLevel::Warn,
-                                            "mdns",
-                                            err,
-                                        );
+                                    Ok(Ok((next_state, mdns_outcome))) => {
+                                        watcher_state = next_state;
+                                        match mdns_outcome {
+                                            Some(Ok(())) => {
+                                                watcher_shared.lock().await.mdns_active = true;
+                                                last_mdns_error = None;
+                                            }
+                                            Some(Err(err)) => {
+                                                watcher_shared.lock().await.mdns_active = false;
+                                                if last_mdns_error.as_deref() != Some(err.as_str())
+                                                {
+                                                    last_mdns_error = Some(err.clone());
+                                                    watcher_diag.lock().await.push(
+                                                        DiagnosticLevel::Warn,
+                                                        "mdns",
+                                                        err,
+                                                    );
+                                                }
+                                            }
+                                            None => {}
+                                        }
                                     }
                                     Ok(Err(err)) => {
                                         watcher_diag.lock().await.push(
@@ -524,7 +528,14 @@ pub async fn run_server(
                                             ),
                                         );
                                     }
-                                    _ => {}
+                                    Err(err) => {
+                                        watcher_shared.lock().await.mdns_active = false;
+                                        watcher_diag.lock().await.push(
+                                            DiagnosticLevel::Warn,
+                                            "mdns",
+                                            format!("Błąd wątku watchera sieci/mDNS: {err}"),
+                                        );
+                                    }
                                 }
                             }
                         });
@@ -583,37 +594,57 @@ pub async fn run_server(
     }
 }
 
-/// Detects a usable LAN IPv4 address even in an offline Wi-Fi network without an internet gateway.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct NetworkWatcherState {
+    last_os_ips: BTreeSet<Ipv4Addr>,
+    last_mdns_pinned: Option<Ipv4Addr>,
+    mdns_initialized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct MdnsRefreshDecision {
+    should_restart_mdns: bool,
+    mdns_pinned: Option<Ipv4Addr>,
+}
+
+/// Decides whether `MdnsAdvertiser` must restart and whether it should pin exclusively to SoftAP IPv4.
+/// Operates solely on real OS interface IPs (`os_ips`) so synthetic TLS `extra_ips` never mask adapter changes.
+fn evaluate_mdns_refresh(
+    prev: &NetworkWatcherState,
+    os_ips: &BTreeSet<Ipv4Addr>,
+    preferred_ip: Option<Ipv4Addr>,
+    triggered_explicitly: bool,
+) -> MdnsRefreshDecision {
+    let mdns_pinned = preferred_ip.filter(|ip| os_ips.contains(ip));
+    let should_restart_mdns = !prev.mdns_initialized
+        || *os_ips != prev.last_os_ips
+        || mdns_pinned != prev.last_mdns_pinned
+        || triggered_explicitly;
+
+    MdnsRefreshDecision {
+        should_restart_mdns,
+        mdns_pinned,
+    }
+}
+
+/// Detects a usable LAN IPv4 address from the virtual-adapter-filtered list (`tls::collect_local_ipv4s`),
+/// ensuring dead hypervisor/WSL switches (e.g. `172.27.96.1` on `vEthernet Default Switch`) are never selected.
 pub fn detect_local_ipv4() -> Ipv4Addr {
-    if let Some(ip) = detect_ipv4_from_hostname() {
+    let safe_ips = collect_local_ipv4s();
+    if let Some(ip) = detect_ipv4_from_hostname(&safe_ips) {
         return ip;
     }
-
-    const PROBE_TARGETS: [&str; 5] = [
-        "192.168.1.1:80",
-        "192.168.0.1:80",
-        "10.0.0.1:80",
-        "172.16.0.1:80",
-        "192.0.2.1:80",
-    ];
-
-    if let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
-        for target in PROBE_TARGETS {
-            if socket.connect(target).is_ok()
-                && let Ok(SocketAddr::V4(v4)) = socket.local_addr()
-            {
-                let ip = *v4.ip();
-                if is_usable_lan_ipv4(ip) {
-                    return ip;
-                }
-            }
-        }
+    if let Some(ip) = select_best_lan_ipv4(&safe_ips) {
+        return ip;
     }
-
     Ipv4Addr::LOCALHOST
 }
 
-fn detect_ipv4_from_hostname() -> Option<Ipv4Addr> {
+fn detect_ipv4_from_hostname(safe_ips: &BTreeSet<Ipv4Addr>) -> Option<Ipv4Addr> {
+    if safe_ips.is_empty() {
+        return None;
+    }
+
     let host = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
         .ok()?;
@@ -623,38 +654,49 @@ fn detect_ipv4_from_hostname() -> Option<Ipv4Addr> {
     }
 
     let addrs = (trimmed, 0_u16).to_socket_addrs().ok()?;
-    let mut best_private: Option<Ipv4Addr> = None;
+    let matching: BTreeSet<Ipv4Addr> = addrs
+        .filter_map(|addr| match addr {
+            SocketAddr::V4(v4) if safe_ips.contains(v4.ip()) => Some(*v4.ip()),
+            _ => None,
+        })
+        .collect();
+
+    select_best_lan_ipv4(&matching)
+}
+
+fn select_best_lan_ipv4(safe_ips: &BTreeSet<Ipv4Addr>) -> Option<Ipv4Addr> {
+    let mut best_192_168: Option<Ipv4Addr> = None;
+    let mut best_10: Option<Ipv4Addr> = None;
+    let mut best_172: Option<Ipv4Addr> = None;
     let mut best_other: Option<Ipv4Addr> = None;
 
-    for addr in addrs {
-        if let SocketAddr::V4(v4) = addr {
-            let ip = *v4.ip();
-            if !is_usable_lan_ipv4(ip) {
-                continue;
+    for &ip in safe_ips {
+        if !is_usable_lan_ipv4(ip) {
+            continue;
+        }
+        let [a, b, _, _] = ip.octets();
+        if a == 192 && b == 168 {
+            if best_192_168.is_none() {
+                best_192_168 = Some(ip);
             }
-            if is_preferred_rfc1918(ip) {
-                if ip.octets()[0] == 192 && ip.octets()[1] == 168 {
-                    return Some(ip);
-                }
-                if best_private.is_none() {
-                    best_private = Some(ip);
-                }
-            } else if best_other.is_none() {
-                best_other = Some(ip);
+        } else if a == 10 {
+            if best_10.is_none() {
+                best_10 = Some(ip);
             }
+        } else if a == 172 && (16..=31).contains(&b) {
+            if best_172.is_none() {
+                best_172 = Some(ip);
+            }
+        } else if best_other.is_none() {
+            best_other = Some(ip);
         }
     }
 
-    best_private.or(best_other)
+    best_192_168.or(best_10).or(best_172).or(best_other)
 }
 
 fn is_usable_lan_ipv4(ip: Ipv4Addr) -> bool {
     !ip.is_unspecified() && !ip.is_loopback() && !ip.is_link_local() && !ip.is_multicast()
-}
-
-fn is_preferred_rfc1918(ip: Ipv4Addr) -> bool {
-    let [a, b, _, _] = ip.octets();
-    (a == 192 && b == 168) || a == 10 || (a == 172 && (16..=31).contains(&b))
 }
 
 fn extract_query_token(raw_query: Option<&str>) -> Option<&str> {
@@ -2426,5 +2468,76 @@ mod tests {
         assert!(setup_body.contains("/ca.crt"));
         assert!(setup_body.contains("Certyfikat CA"));
         assert!(setup_body.contains("Ustawienia zaufania certyfikatów"));
+    }
+
+    #[test]
+    fn watcher_restarts_mdns_when_os_ips_gain_softap_even_after_synthetic_extra_ip() {
+        let lan_ip = Ipv4Addr::new(192, 168, 1, 50);
+        let softap_ip = Ipv4Addr::new(192, 168, 137, 1);
+
+        let mut os_lan_only = BTreeSet::new();
+        os_lan_only.insert(lan_ip);
+
+        // 1. Initial boot on LAN only.
+        let mut state = NetworkWatcherState::default();
+        let boot = evaluate_mdns_refresh(&state, &os_lan_only, None, true);
+        assert!(boot.should_restart_mdns);
+        assert_eq!(boot.mdns_pinned, None);
+        state = NetworkWatcherState {
+            last_os_ips: os_lan_only.clone(),
+            last_mdns_pinned: boot.mdns_pinned,
+            mdns_initialized: true,
+        };
+
+        // 2. SoftAP starts (`preferred_ip = Some(192.168.137.1)`), TLS already inserts 192.168.137.1
+        //    via `extra_ips`, but OS adapter hasn't brought up 192.168.137.1 yet.
+        let softap_boot = evaluate_mdns_refresh(&state, &os_lan_only, Some(softap_ip), true);
+        assert!(softap_boot.should_restart_mdns);
+        assert_eq!(softap_boot.mdns_pinned, None);
+        state = NetworkWatcherState {
+            last_os_ips: os_lan_only.clone(),
+            last_mdns_pinned: softap_boot.mdns_pinned,
+            mdns_initialized: true,
+        };
+
+        // 3. Steady tick without OS adapter change -> no needless restart.
+        let steady = evaluate_mdns_refresh(&state, &os_lan_only, Some(softap_ip), false);
+        assert!(!steady.should_restart_mdns);
+        assert_eq!(steady.mdns_pinned, None);
+
+        // 4. 1st phone connects: OS brings up 192.168.137.1 on virtual adapter.
+        //    Even on a background tick (`triggered_explicitly = false`) and despite TLS `extra_ips`
+        //    already containing 192.168.137.1, watcher MUST restart mDNS and pin to SoftAP IP!
+        let mut os_with_softap = os_lan_only.clone();
+        os_with_softap.insert(softap_ip);
+        let softap_ready = evaluate_mdns_refresh(&state, &os_with_softap, Some(softap_ip), false);
+        assert!(softap_ready.should_restart_mdns);
+        assert_eq!(softap_ready.mdns_pinned, Some(softap_ip));
+        state = NetworkWatcherState {
+            last_os_ips: os_with_softap,
+            last_mdns_pinned: softap_ready.mdns_pinned,
+            mdns_initialized: true,
+        };
+
+        // 5. SoftAP stops (`preferred_ip = None`) -> watcher unpins and restarts mDNS for LAN.
+        let softap_stopped = evaluate_mdns_refresh(&state, &os_lan_only, None, false);
+        assert!(softap_stopped.should_restart_mdns);
+        assert_eq!(softap_stopped.mdns_pinned, None);
+    }
+
+    #[test]
+    fn select_best_lan_ipv4_prefers_192_168_over_other_subnets() {
+        let mut ips = BTreeSet::new();
+        ips.insert(Ipv4Addr::new(172, 20, 10, 2));
+        ips.insert(Ipv4Addr::new(10, 0, 0, 8));
+        ips.insert(Ipv4Addr::new(192, 168, 50, 12));
+
+        assert_eq!(select_best_lan_ipv4(&ips), Some(Ipv4Addr::new(192, 168, 50, 12)));
+
+        ips.remove(&Ipv4Addr::new(192, 168, 50, 12));
+        assert_eq!(select_best_lan_ipv4(&ips), Some(Ipv4Addr::new(10, 0, 0, 8)));
+
+        ips.clear();
+        assert_eq!(select_best_lan_ipv4(&ips), None);
     }
 }

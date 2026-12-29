@@ -24,7 +24,7 @@ description: Tauri 2.0 backend safety, async Rust rules, and frozen hardware/LAN
      - *(Legacy `digiCamControl` integration is archived on backup branch `feature-backup-working-copy`.)*
    - **Printer (Direct Win32 `DS-RX1` via `CreateDCW` + `PTConvertPrintTicketToDevMode` + `TFSM+0x78`, ZERO `HotFolderPrint.exe`)**:
      - Scenario 1 (`photo_4x6`): full landscape `15×10 cm` (`1844 × 1240 px` @ 300 DPI, `PC`, `TFSM+0x78 = 0`, no cut).
-     - Scenario 2 (`strips_2x6`): dual identical strips `5×15 cm` (`1240 × 1844 px` @ 300 DPI, `PR_4x6`, `OUTER_BLEED = 24 px`, `VISIBLE_MARGIN = 32 px`, `SAFE_MARGIN = 56 px`, `STRIP_FOOTER_HEIGHT_PX = 124`, slots `532×520`, `+596 px` right shift, `TFSM+0x78 = 1`, automatic guillotine cut).
+     - Scenario 2 (`strips_2x6`): dual identical strips `5×15 cm` (`1240 × 1844 px` @ 300 DPI, `PR_4x6`, `OUTER_BLEED = 24 px`, `VISIBLE_MARGIN = 32 px`, `SAFE_MARGIN = 56 px`, `STRIP_GAP = 20 px`, slots `532×418`, 3 vertical alignments `top`/`center`/`bottom`, `+596 px` right shift, `TFSM+0x78 = 1`, automatic guillotine cut).
      - Emergency Plan B fallback: HFP folders (`C:\DNP\HotFolderPrint\Prints\s4x6` and `s6x2_2`).
    - **LAN Remote Trigger (`axum :3000` + HTTPS `:3443` + mDNS + SoftAP — `ADR-0006` & `ADR-0007`)**:
      - Pure-Rust `ring`-only local Root CA (`rcgen` ECDSA P-256, zero OpenSSL/CMake/NASM) + dynamic 366-day leaf TLS on `:3443` + `mdns-sd` `fotobudka.local.` (IPv4-only) + public `/ca.crt` & `/setup` + WinRT `WiFiDirectAdvertisementPublisher` SoftAP with `WiFiDirectConnectionListener` + idempotent WiX Firewall rules for TCP `3000`, TCP `3443`, UDP `5353` (`profile=any`).

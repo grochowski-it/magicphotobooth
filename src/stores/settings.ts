@@ -5,9 +5,11 @@ import {
   clampCountdownDelayMs,
   DEFAULT_AF_MODE,
   DEFAULT_CALIBRATION_SETTINGS,
+  DEFAULT_STRIP_VERTICAL_ALIGN,
   getLayoutSpec,
   type CameraAfMode,
   type PrintLayout,
+  type StripVerticalAlign,
 } from '@/domain/types'
 import {
   checkCameraStatus,
@@ -56,7 +58,12 @@ import {
   regenerateRemoteToken,
   type RemoteServerInfo,
 } from '@/services/remote'
-import { bytesToBase64, renderPrintSheet } from '@/services/sheetRenderer'
+import {
+  buildFrameVeilOverlay,
+  bytesToBase64,
+  extractStripSlotOverlays,
+  renderPrintSheet,
+} from '@/services/sheetRenderer'
 
 const STORAGE_KEY = 'magicphotobooth.settings.v5'
 const LEGACY_STORAGE_KEY_V4 = 'magicphotobooth.settings.v4'
@@ -64,16 +71,22 @@ const LEGACY_STORAGE_KEY_V4 = 'magicphotobooth.settings.v4'
 interface PersistedSettings {
   readonly countdownDelayMs?: number
   readonly selectedLayout?: PrintLayout
+  readonly stripVerticalAlign?: StripVerticalAlign
   readonly eventName?: string
   readonly autoPowerOffConfirmed?: boolean
   readonly afMode?: CameraAfMode
   readonly useAutofocus?: boolean
   readonly frame4x6DataUrl?: string | null
   readonly frame2x6DataUrl?: string | null
+  readonly frame2x6IsBuiltInMock?: boolean
 }
 
 function parsePersistedAfMode(value: unknown): CameraAfMode | undefined {
   return value === 'quick' || value === 'live_face' || value === 'manual' ? value : undefined
+}
+
+function parsePersistedStripVerticalAlign(value: unknown): StripVerticalAlign | undefined {
+  return value === 'top' || value === 'center' || value === 'bottom' ? value : undefined
 }
 
 function parsePersistedRecord(raw: string, includeDelay: boolean): PersistedSettings {
@@ -87,6 +100,7 @@ function parsePersistedRecord(raw: string, includeDelay: boolean): PersistedSett
       rec.selectedLayout === 'portrait_4x6' || rec.selectedLayout === 'strips_2x6'
         ? rec.selectedLayout
         : undefined,
+    stripVerticalAlign: parsePersistedStripVerticalAlign(rec.stripVerticalAlign),
     eventName: typeof rec.eventName === 'string' ? rec.eventName : undefined,
     autoPowerOffConfirmed:
       typeof rec.autoPowerOffConfirmed === 'boolean' ? rec.autoPowerOffConfirmed : undefined,
@@ -94,6 +108,8 @@ function parsePersistedRecord(raw: string, includeDelay: boolean): PersistedSett
     useAutofocus: typeof rec.useAutofocus === 'boolean' ? rec.useAutofocus : undefined,
     frame4x6DataUrl: typeof rec.frame4x6DataUrl === 'string' ? rec.frame4x6DataUrl : null,
     frame2x6DataUrl: typeof rec.frame2x6DataUrl === 'string' ? rec.frame2x6DataUrl : null,
+    frame2x6IsBuiltInMock:
+      typeof rec.frame2x6IsBuiltInMock === 'boolean' ? rec.frame2x6IsBuiltInMock : undefined,
   }
 }
 
@@ -166,6 +182,9 @@ export const useSettingsStore = defineStore('settings', () => {
   const selectedLayout = shallowRef<PrintLayout>(
     initial.selectedLayout ?? DEFAULT_CALIBRATION_SETTINGS.selectedLayout,
   )
+  const stripVerticalAlign = shallowRef<StripVerticalAlign>(
+    initial.stripVerticalAlign ?? DEFAULT_STRIP_VERTICAL_ALIGN,
+  )
   const eventName = shallowRef<string>(initial.eventName ?? '')
   const autoPowerOffConfirmed = shallowRef<boolean>(initial.autoPowerOffConfirmed ?? false)
   const afMode = shallowRef<CameraAfMode>(
@@ -174,6 +193,12 @@ export const useSettingsStore = defineStore('settings', () => {
   const useAutofocus = computed<boolean>(() => afMode.value !== 'manual')
   const frame4x6DataUrl = shallowRef<string | null>(initial.frame4x6DataUrl ?? null)
   const frame2x6DataUrl = shallowRef<string | null>(initial.frame2x6DataUrl ?? null)
+  const frame2x6IsBuiltInMock = shallowRef<boolean>(initial.frame2x6IsBuiltInMock ?? false)
+  const frame4x6VeilUrl = shallowRef<string | null>(null)
+  const stripSlotColorUrls = shallowRef<readonly [string, string, string] | null>(null)
+  const stripSlotVeilUrls = shallowRef<
+    readonly [string | null, string | null, string | null] | null
+  >(null)
 
   const cameraStatus = shallowRef<CameraStatus | null>(null)
   const printerStatus = shallowRef<DirectPrinterStatus | null>(null)
@@ -199,6 +224,46 @@ export const useSettingsStore = defineStore('settings', () => {
 
   let autoSaveTimer: number | null = null
   let lastSyncedAfMode: CameraAfMode | null = null
+  let frame4x6OverlayGen = 0
+  let frame2x6OverlayGen = 0
+
+  async function recomputeFrame4x6Overlays(): Promise<void> {
+    const gen = ++frame4x6OverlayGen
+    const url = frame4x6DataUrl.value
+    if (!url) {
+      frame4x6VeilUrl.value = null
+      return
+    }
+    const veil = await buildFrameVeilOverlay(url, 922, 620)
+    if (gen !== frame4x6OverlayGen) return
+    frame4x6VeilUrl.value = veil
+  }
+
+  async function recomputeFrame2x6Overlays(): Promise<void> {
+    const gen = ++frame2x6OverlayGen
+    const url = frame2x6DataUrl.value
+    if (!url) {
+      stripSlotColorUrls.value = null
+      stripSlotVeilUrls.value = null
+      return
+    }
+    const overlays = await extractStripSlotOverlays(url, stripVerticalAlign.value)
+    if (gen !== frame2x6OverlayGen) return
+    if (!overlays) {
+      stripSlotColorUrls.value = null
+      stripSlotVeilUrls.value = null
+      return
+    }
+    stripSlotColorUrls.value = overlays.colorUrls
+    stripSlotVeilUrls.value = overlays.veilUrls
+  }
+
+  if (frame4x6DataUrl.value) {
+    void recomputeFrame4x6Overlays()
+  }
+  if (frame2x6DataUrl.value) {
+    void recomputeFrame2x6Overlays()
+  }
 
   const activeLayoutSpec = computed(() => getLayoutSpec(selectedLayout.value))
   const isCameraConnected = computed(() => cameraStatus.value?.connected ?? false)
@@ -226,12 +291,14 @@ export const useSettingsStore = defineStore('settings', () => {
     writePersistedSettings({
       countdownDelayMs: countdownDelayMs.value,
       selectedLayout: selectedLayout.value,
+      stripVerticalAlign: stripVerticalAlign.value,
       eventName: eventName.value,
       autoPowerOffConfirmed: autoPowerOffConfirmed.value,
       afMode: afMode.value,
       useAutofocus: useAutofocus.value,
       frame4x6DataUrl: frame4x6DataUrl.value,
       frame2x6DataUrl: frame2x6DataUrl.value,
+      frame2x6IsBuiltInMock: frame2x6IsBuiltInMock.value,
     })
     if (showNotice) {
       flashAutoSaved()
@@ -262,6 +329,17 @@ export const useSettingsStore = defineStore('settings', () => {
   function setSelectedLayout(layout: PrintLayout): void {
     selectedLayout.value = layout
     persist()
+  }
+
+  function setStripVerticalAlign(align: StripVerticalAlign): void {
+    if (stripVerticalAlign.value === align) return
+    stripVerticalAlign.value = align
+    persist(true)
+    if (frame2x6IsBuiltInMock.value && frame2x6DataUrl.value) {
+      void loadMockFrameForLayout('strips_2x6')
+    } else {
+      void recomputeFrame2x6Overlays()
+    }
   }
 
   async function setAfMode(mode: CameraAfMode): Promise<void> {
@@ -306,14 +384,25 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   async function loadMockFrameForLayout(layout: PrintLayout): Promise<boolean> {
-    const assetPath =
+    const cacheBust = Date.now()
+    const candidatePaths =
       layout === 'portrait_4x6'
-        ? `/frames/mock-wedding-4x6.png?v=${Date.now()}`
-        : `/frames/mock-wedding-2x6.png?v=${Date.now()}`
+        ? [`/frames/mock-wedding-4x6.png?v=${cacheBust}`]
+        : [
+            `/frames/mock-wedding-2x6-${stripVerticalAlign.value}.png?v=${cacheBust}`,
+            `/frames/mock-wedding-2x6.png?v=${cacheBust}`,
+          ]
     try {
-      const response = await fetch(assetPath)
-      if (!response.ok) {
-        lastSettingsError.value = `Nie udało się załadować ramki mock (${response.status})`
+      let response: Response | null = null
+      for (const candidate of candidatePaths) {
+        const res = await fetch(candidate)
+        if (res.ok) {
+          response = res
+          break
+        }
+      }
+      if (!response) {
+        lastSettingsError.value = 'Nie udało się załadować ramki mock (404)'
         return false
       }
       const blob = await response.blob()
@@ -326,7 +415,7 @@ export const useSettingsStore = defineStore('settings', () => {
         reader.onerror = () => reject(new Error('Błąd odczytu ramki mock'))
         reader.readAsDataURL(blob)
       })
-      setFrameForLayout(layout, dataUrl)
+      setFrameForLayout(layout, dataUrl, true)
       return true
     } catch (err) {
       lastSettingsError.value =
@@ -340,11 +429,18 @@ export const useSettingsStore = defineStore('settings', () => {
     persist(true)
   }
 
-  function setFrameForLayout(layout: PrintLayout, dataUrl: string | null): void {
+  function setFrameForLayout(
+    layout: PrintLayout,
+    dataUrl: string | null,
+    isBuiltInMock = false,
+  ): void {
     if (layout === 'portrait_4x6') {
       frame4x6DataUrl.value = dataUrl
+      void recomputeFrame4x6Overlays()
     } else {
       frame2x6DataUrl.value = dataUrl
+      frame2x6IsBuiltInMock.value = dataUrl !== null && isBuiltInMock
+      void recomputeFrame2x6Overlays()
     }
     persist(true)
   }
@@ -378,6 +474,8 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function hydrateBackendConfig(): Promise<void> {
     const targetAfMode = afMode.value
+    void recomputeFrame4x6Overlays()
+    void recomputeFrame2x6Overlays()
     const [archRes, autoRes, hfpRes, afRes] = await Promise.all([
       setArchiveEventName(eventName.value),
       getAutostartEnabled(),
@@ -399,11 +497,18 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   async function refreshHardwareStatus(): Promise<void> {
-    const [camRes, prnRes, remoteRes, hotspotRes, archRes] = await Promise.all([
+    // Fetch hotspot status strictly BEFORE remote server info so backend synchronizes
+    // preferred SoftAP adapter IP before computing pilot URLs / QR codes.
+    const hotspotThenRemote = (async () => {
+      const hotspotRes = await getHotspotStatus()
+      const remoteRes = await getRemoteServerInfo()
+      return [hotspotRes, remoteRes] as const
+    })()
+
+    const [camRes, prnRes, [hotspotRes, remoteRes], archRes] = await Promise.all([
       checkCameraStatus(),
       getDirectPrinterStatus(),
-      getRemoteServerInfo(),
-      getHotspotStatus(),
+      hotspotThenRemote,
       archivePaths.value ? Promise.resolve(null) : getArchivePaths(),
     ])
 
@@ -753,7 +858,12 @@ export const useSettingsStore = defineStore('settings', () => {
       const layout = selectedLayout.value
       const needed = getLayoutSpec(layout).shotCount
       const urls = Array.from({ length: needed }, () => testShotPreviewUrl.value as string)
-      const composed = await renderPrintSheet(layout, urls, getFrameForLayout(layout))
+      const composed = await renderPrintSheet(
+        layout,
+        urls,
+        getFrameForLayout(layout),
+        stripVerticalAlign.value,
+      )
       if (!composed.ok) {
         lastSettingsError.value = composed.error
         void pushDiagnosticLog('error', 'test-print', composed.error)
@@ -785,12 +895,16 @@ export const useSettingsStore = defineStore('settings', () => {
     countdownSeconds,
     copies,
     selectedLayout,
+    stripVerticalAlign,
     eventName,
     autoPowerOffConfirmed,
     afMode,
     useAutofocus,
     frame4x6DataUrl,
     frame2x6DataUrl,
+    frame4x6VeilUrl,
+    stripSlotColorUrls,
+    stripSlotVeilUrls,
     cameraStatus,
     printerStatus,
     hfpStatus,
@@ -823,6 +937,7 @@ export const useSettingsStore = defineStore('settings', () => {
     incrementCopies,
     decrementCopies,
     setSelectedLayout,
+    setStripVerticalAlign,
     setAutoPowerOffConfirmed,
     setAfMode,
     setUseAutofocus,

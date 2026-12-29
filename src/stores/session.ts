@@ -76,6 +76,7 @@ export const useSessionStore = defineStore('session', () => {
   const composedSheet = shallowRef<ComposedSheet | null>(null)
   const isComposing = shallowRef<boolean>(false)
   const inactivitySecondsRemaining = shallowRef<number | null>(null)
+  const remoteDrawerDismissTick = shallowRef<number>(0)
 
   let runToken = 0
   let liveViewToken = 0
@@ -86,6 +87,7 @@ export const useSessionStore = defineStore('session', () => {
   let inactivityIntervalId: number | null = null
   let liveViewBusy = false
   let liveViewInFlightPromise: Promise<boolean> | null = null
+  let pendingStopLvPromise: Promise<void> | null = null
   let lastCapturedFingerprint: string | null = null
   let pendingCapturePromise: Promise<ResultCaptureOutcome> | null = null
   let unlistenRemoteTrigger: (() => void) | null = null
@@ -236,6 +238,26 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
+  function requestCameraLiveViewStop(): void {
+    const prev = pendingStopLvPromise
+    const next = (async (): Promise<void> => {
+      if (prev) {
+        await prev
+      }
+      try {
+        await stopCameraLiveView()
+      } catch {
+        // Ignore transient stop errors when camera is already idle or disconnected.
+      }
+    })()
+    pendingStopLvPromise = next
+    void next.finally(() => {
+      if (pendingStopLvPromise === next) {
+        pendingStopLvPromise = null
+      }
+    })
+  }
+
   function revokeComposedSheet(): void {
     if (composedSheet.value) {
       URL.revokeObjectURL(composedSheet.value.previewUrl)
@@ -264,6 +286,10 @@ export const useSessionStore = defineStore('session', () => {
   async function startLiveViewLoop(token: number): Promise<void> {
     clearLiveViewFrame()
     const lvToken = liveViewToken
+    if (pendingStopLvPromise) {
+      await pendingStopLvPromise
+      if (token !== runToken || lvToken !== liveViewToken) return
+    }
     await startCameraLiveView()
     if (token !== runToken || lvToken !== liveViewToken) return
 
@@ -427,6 +453,7 @@ export const useSessionStore = defineStore('session', () => {
     }
 
     clearLiveViewFrame()
+    requestCameraLiveViewStop()
     if (outcome.ok) {
       applyEvent({ type: 'capture_succeeded', shot: outcome.shot })
     } else {
@@ -509,14 +536,19 @@ export const useSessionStore = defineStore('session', () => {
 
   async function composeCurrentSummary(): Promise<void> {
     if (state.value.kind !== 'summary') return
-    void stopCameraLiveView()
+    requestCameraLiveViewStop()
     const token = runToken
     revokeComposedSheet()
     isComposing.value = true
 
     const photoUrls = state.value.capturedShots.map((shot) => shot.previewUrl)
     const frameOverlay = settings.getFrameForLayout(state.value.layout)
-    const res = await renderPrintSheet(state.value.layout, photoUrls, frameOverlay)
+    const res = await renderPrintSheet(
+      state.value.layout,
+      photoUrls,
+      frameOverlay,
+      settings.stripVerticalAlign,
+    )
     if (token !== runToken || state.value.kind !== 'summary') {
       isComposing.value = false
       if (res.ok) {
@@ -641,7 +673,7 @@ export const useSessionStore = defineStore('session', () => {
     clearInactivityTimer()
     pendingCapturePromise = null
     clearLiveViewFrame()
-    void stopCameraLiveView()
+    requestCameraLiveViewStop()
     revokeStateAssets(state.value)
     settings.setCopies(DEFAULT_COPIES)
     applyEvent({ type: 'cancel_session' })
@@ -655,6 +687,7 @@ export const useSessionStore = defineStore('session', () => {
   ): Promise<void> {
     switch (action) {
       case 'start_session':
+        remoteDrawerDismissTick.value += 1
         startSession(layout ?? undefined)
         break
       case 'set_layout':
@@ -667,9 +700,11 @@ export const useSessionStore = defineStore('session', () => {
         await acceptCurrentShot()
         break
       case 'retake_shot':
+        remoteDrawerDismissTick.value += 1
         retakeCurrentShot()
         break
       case 'restart_series':
+        remoteDrawerDismissTick.value += 1
         restartSeries()
         break
       case 'print_sheet':
@@ -685,9 +720,11 @@ export const useSessionStore = defineStore('session', () => {
         if (deltaMs !== null) settings.setCountdownDelayMs(deltaMs)
         break
       case 'test_shot':
+        remoteDrawerDismissTick.value += 1
         await settings.runStudioTestShot()
         break
       case 'test_print':
+        remoteDrawerDismissTick.value += 1
         await settings.runStudioTestPrint()
         break
       case 'soft_restart_camera':
@@ -702,6 +739,7 @@ export const useSessionStore = defineStore('session', () => {
     if (!unlistenRemoteTrigger) {
       try {
         unlistenRemoteTrigger = await listenRemoteTrigger((payload) => {
+          remoteDrawerDismissTick.value += 1
           if (state.value.kind === 'idle') {
             startSession(payload.layout)
           }
@@ -748,6 +786,7 @@ export const useSessionStore = defineStore('session', () => {
     composedSheet,
     isComposing,
     inactivitySecondsRemaining,
+    remoteDrawerDismissTick,
     isChromeHidden,
     isRemoteReady,
     startSession,

@@ -249,7 +249,33 @@ fn ring_crypto_provider() -> rustls::crypto::CryptoProvider {
     ring::default_provider()
 }
 
-/// Collects all usable non-loopback, non-link-local, non-multicast local IPv4 addresses.
+/// Virtual/tunnel/loopback interface keywords excluded from LAN/mDNS/TLS discovery
+/// (prevents leaking dead `vEthernet (Default Switch)` / WSL / VPN IPs like `172.27.96.1`).
+const VIRTUAL_INTERFACE_PATTERNS: [&str; 11] = [
+    "vethernet",
+    "wsl",
+    "docker",
+    "hyper-v",
+    "virtualbox",
+    "vmware",
+    "vboxnet",
+    "tailscale",
+    "zerotier",
+    "nordlynx",
+    "loopback",
+];
+
+/// Returns `true` if `name` belongs to a virtual hypervisor/container/VPN/loopback adapter
+/// that should never be advertised as a photobooth LAN/SoftAP endpoint.
+pub fn is_virtual_interface_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    VIRTUAL_INTERFACE_PATTERNS
+        .iter()
+        .any(|pattern| lower.contains(pattern))
+}
+
+/// Collects all usable non-loopback, non-link-local, non-multicast local IPv4 addresses,
+/// excluding virtual hypervisor/WSL/Docker/VPN adapters.
 pub fn collect_local_ipv4s() -> BTreeSet<Ipv4Addr> {
     let Ok(interfaces) = if_addrs::get_if_addrs() else {
         return BTreeSet::new();
@@ -257,6 +283,7 @@ pub fn collect_local_ipv4s() -> BTreeSet<Ipv4Addr> {
 
     interfaces
         .into_iter()
+        .filter(|iface| !is_virtual_interface_name(&iface.name))
         .filter_map(|iface| match iface.addr {
             if_addrs::IfAddr::V4(v4) if is_usable_lan_ipv4(v4.ip) => Some(v4.ip),
             _ => None,
@@ -497,5 +524,42 @@ mod tests {
 
         let _as_trait: Arc<dyn ResolvesServerCert> = manager.resolver();
         Ok(())
+    }
+
+    #[test]
+    fn filters_virtual_and_vpn_interface_names() {
+        for blocked in [
+            "vEthernet (Default Switch)",
+            "vEthernet (WSL (Hyper-V firewall))",
+            "Hyper-V Virtual Ethernet Adapter",
+            "DockerNAT",
+            "docker0",
+            "VMware Network Adapter VMnet8",
+            "VirtualBox Host-Only Ethernet Adapter",
+            "vboxnet0",
+            "Tailscale",
+            "ZeroTier One [abcdef]",
+            "NordLynx",
+            "Loopback Pseudo-Interface 1",
+        ] {
+            assert!(
+                is_virtual_interface_name(blocked),
+                "expected virtual interface '{blocked}' to be filtered out"
+            );
+        }
+
+        for allowed in [
+            "Wi-Fi",
+            "Ethernet",
+            "Ethernet 2",
+            "Local Area Connection* 11",
+            "Połączenie lokalne* 12",
+            "Microsoft Wi-Fi Direct Virtual Adapter",
+        ] {
+            assert!(
+                !is_virtual_interface_name(allowed),
+                "expected real/SoftAP interface '{allowed}' to remain allowed"
+            );
+        }
     }
 }

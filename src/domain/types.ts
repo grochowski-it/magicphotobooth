@@ -1,5 +1,8 @@
 export type PrintLayout = 'portrait_4x6' | 'strips_2x6'
 
+export type StripVerticalAlign = 'top' | 'center' | 'bottom'
+export const DEFAULT_STRIP_VERTICAL_ALIGN: StripVerticalAlign = 'top'
+
 export type CameraAfMode = 'quick' | 'live_face' | 'manual'
 export const DEFAULT_AF_MODE: CameraAfMode = 'quick'
 

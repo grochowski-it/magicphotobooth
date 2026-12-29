@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
 use uuid::Uuid;
 
 use crate::error::CommandError;
@@ -207,6 +207,8 @@ fn lock_unpoisoned<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
 pub struct HotspotController {
     config_path: PathBuf,
     shared: Arc<StdMutex<SharedRuntimeState>>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    network_refresh: Arc<Notify>,
     /// Serializes async lifecycle mutations (`start` / `stop` / `update_config`).
     op_lock: AsyncMutex<()>,
     #[cfg(windows)]
@@ -215,7 +217,7 @@ pub struct HotspotController {
 
 impl HotspotController {
     /// Creates a new controller, loading or initializing persisted hotspot credentials from `config_path`.
-    pub fn new(config_path: PathBuf) -> Self {
+    pub fn new(config_path: PathBuf, network_refresh: Arc<Notify>) -> Self {
         let config = load_or_init_config(&config_path);
         let initial_state = if cfg!(windows) {
             HotspotStateKind::Stopped
@@ -232,6 +234,7 @@ impl HotspotController {
                 connected_clients: 0,
                 error: None,
             })),
+            network_refresh,
             op_lock: AsyncMutex::new(()),
             #[cfg(windows)]
             worker: StdMutex::new(None),
@@ -260,8 +263,23 @@ impl HotspotController {
         }
     }
 
-    /// Returns the detected IPv4 address of the active SoftAP virtual adapter, if running.
+    /// Returns the active SoftAP IPv4 address when running, falling back to `DEFAULT_HOTSPOT_IPV4`
+    /// (`192.168.137.1`) before the first client causes Windows ICS to assign the adapter address.
     pub fn active_ipv4(&self) -> Option<Ipv4Addr> {
+        self.refresh_adapter_ip_if_running();
+
+        let guard = lock_unpoisoned(&self.shared);
+        if guard.state == HotspotStateKind::Running {
+            guard.adapter_ip.or(Some(DEFAULT_HOTSPOT_IPV4))
+        } else {
+            None
+        }
+    }
+
+    /// Returns only the real OS-detected IPv4 address assigned to the SoftAP virtual adapter,
+    /// without falling back to `DEFAULT_HOTSPOT_IPV4`.
+    #[allow(dead_code)]
+    pub fn detected_ipv4(&self) -> Option<Ipv4Addr> {
         self.refresh_adapter_ip_if_running();
 
         let guard = lock_unpoisoned(&self.shared);
@@ -379,9 +397,18 @@ impl HotspotController {
                 guard.state == HotspotStateKind::Running && guard.adapter_ip.is_none()
             };
             if needs_probe && let Some(ip) = winrt_impl::detect_wifi_direct_ipv4() {
-                let mut guard = lock_unpoisoned(&self.shared);
-                if guard.state == HotspotStateKind::Running && guard.adapter_ip.is_none() {
-                    guard.adapter_ip = Some(ip);
+                let updated = {
+                    let mut guard = lock_unpoisoned(&self.shared);
+                    if guard.state == HotspotStateKind::Running && guard.adapter_ip.is_none() {
+                        guard.adapter_ip = Some(ip);
+                        guard.error = None;
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if updated {
+                    self.network_refresh.notify_one();
                 }
             }
         }
@@ -506,8 +533,11 @@ impl HotspotController {
         if let Some(existing) = guard.as_ref() {
             return Ok(existing.sender());
         }
-        let spawned = winrt_impl::WorkerHandle::spawn(Arc::clone(&self.shared))
-            .map_err(CommandError::HotspotFailed)?;
+        let spawned = winrt_impl::WorkerHandle::spawn(
+            Arc::clone(&self.shared),
+            Arc::clone(&self.network_refresh),
+        )
+        .map_err(CommandError::HotspotFailed)?;
         let tx = spawned.sender();
         *guard = Some(spawned);
         Ok(tx)
@@ -528,7 +558,7 @@ mod winrt_impl {
     use std::thread::{self, JoinHandle};
     use std::time::Duration;
 
-    use tokio::sync::oneshot;
+    use tokio::sync::{Notify, oneshot};
     use windows::Devices::WiFiDirect::{
         WiFiDirectAdvertisementListenStateDiscoverability, WiFiDirectAdvertisementPublisher,
         WiFiDirectAdvertisementPublisherStatus,
@@ -553,8 +583,15 @@ mod winrt_impl {
 
     const STARTUP_WAIT_TIMEOUT: Duration = Duration::from_secs(8);
     const SHUTDOWN_ACK_TIMEOUT: Duration = Duration::from_secs(2);
-    const IP_PROBE_ATTEMPTS: usize = 6;
-    const IP_PROBE_INTERVAL: Duration = Duration::from_millis(150);
+    const IP_PROBE_ATTEMPTS: usize = 12;
+    const IP_PROBE_INTERVAL: Duration = Duration::from_millis(200);
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum AdapterIpProbe {
+        Usable(Ipv4Addr),
+        ApipaOnly(Ipv4Addr),
+        None,
+    }
 
     pub(super) enum WorkerCommand {
         Start {
@@ -576,14 +613,17 @@ mod winrt_impl {
     }
 
     impl WorkerHandle {
-        pub(super) fn spawn(shared: Arc<StdMutex<SharedRuntimeState>>) -> Result<Self, String> {
+        pub(super) fn spawn(
+            shared: Arc<StdMutex<SharedRuntimeState>>,
+            network_refresh: Arc<Notify>,
+        ) -> Result<Self, String> {
             let (tx, rx) = mpsc::channel::<WorkerCommand>();
             let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), String>>(1);
 
             let join = thread::Builder::new()
                 .name("hotspot-winrt".to_owned())
                 .spawn(move || {
-                    worker_thread_main(rx, shared, init_tx);
+                    worker_thread_main(rx, shared, network_refresh, init_tx);
                 })
                 .map_err(|err| format!("Nie udało się uruchomić wątku hotspot-winrt: {err}"))?;
 
@@ -681,6 +721,7 @@ mod winrt_impl {
     fn worker_thread_main(
         rx: mpsc::Receiver<WorkerCommand>,
         shared: Arc<StdMutex<SharedRuntimeState>>,
+        network_refresh: Arc<Notify>,
         init_tx: mpsc::SyncSender<Result<(), String>>,
     ) {
         let _apartment = match WinRtApartmentGuard::init_mta() {
@@ -707,7 +748,12 @@ mod winrt_impl {
                         prev.stop_and_cleanup();
                     }
 
-                    match start_softap(&ssid, &passphrase, Arc::clone(&shared)) {
+                    match start_softap(
+                        &ssid,
+                        &passphrase,
+                        Arc::clone(&shared),
+                        Arc::clone(&network_refresh),
+                    ) {
                         Ok(session) => {
                             active = Some(session);
                             let _ = reply.send(Ok(()));
@@ -742,6 +788,7 @@ mod winrt_impl {
         ssid: &str,
         passphrase: &str,
         shared: Arc<StdMutex<SharedRuntimeState>>,
+        network_refresh: Arc<Notify>,
     ) -> Result<ActiveSoftAp, String> {
         let session_alive = Arc::new(AtomicBool::new(true));
         let connected_devices: Arc<StdMutex<Vec<WiFiDirectDevice>>> =
@@ -756,6 +803,7 @@ mod winrt_impl {
         let devices_for_conn = Arc::clone(&connected_devices);
         let shared_for_conn = Arc::clone(&shared);
         let alive_for_conn = Arc::clone(&session_alive);
+        let refresh_for_conn = Arc::clone(&network_refresh);
 
         let connection_handler = TypedEventHandler::<
             WiFiDirectConnectionListener,
@@ -789,6 +837,7 @@ mod winrt_impl {
                 let devices_when = Arc::clone(&devices_for_conn);
                 let shared_when = Arc::clone(&shared_for_conn);
                 let alive_when = Arc::clone(&alive_for_conn);
+                let refresh_when = Arc::clone(&refresh_for_conn);
 
                 // Non-blocking WinRT async completion via `windows-future` `IAsyncOperation::when`.
                 if let Err(err) = async_op.when(move |device_res| {
@@ -865,11 +914,16 @@ mod winrt_impl {
                     }
 
                     if alive_when.load(Ordering::SeqCst) {
-                        let mut rt = lock_unpoisoned(&shared_when);
-                        rt.connected_clients = count;
-                        if let Some(ip) = detected_ip {
-                            rt.adapter_ip = Some(ip);
+                        {
+                            let mut rt = lock_unpoisoned(&shared_when);
+                            rt.connected_clients = count;
+                            if let Some(ip) = detected_ip {
+                                rt.adapter_ip = Some(ip);
+                                rt.error = None;
+                            }
                         }
+                        // Immediately wake the mDNS/TLS watcher when the 1st phone brings up 192.168.137.1.
+                        refresh_when.notify_one();
                     }
                 }) {
                     log::warn!("Nie udało się podpiąć FromIdAsync::when dla klienta SoftAP: {err}");
@@ -1051,19 +1105,41 @@ mod winrt_impl {
             return Err(err);
         }
 
-        // Briefly probe for the newly brought-up virtual adapter IPv4 (`192.168.137.1`).
+        // Probe for the newly brought-up virtual adapter IPv4 (`192.168.137.1`, up to 12 × 200 ms).
+        let mut found_usable = false;
+        let mut last_apipa: Option<Ipv4Addr> = None;
         for attempt in 0..IP_PROBE_ATTEMPTS {
-            if let Some(ip) = detect_wifi_direct_ipv4() {
-                let mut rt = lock_unpoisoned(&shared);
-                if rt.state == HotspotStateKind::Running {
-                    rt.adapter_ip = Some(ip);
+            match probe_wifi_direct_ipv4() {
+                AdapterIpProbe::Usable(ip) => {
+                    let mut rt = lock_unpoisoned(&shared);
+                    if rt.state == HotspotStateKind::Running {
+                        rt.adapter_ip = Some(ip);
+                        rt.error = None;
+                    }
+                    found_usable = true;
+                    break;
                 }
-                break;
+                AdapterIpProbe::ApipaOnly(apipa) => {
+                    last_apipa = Some(apipa);
+                }
+                AdapterIpProbe::None => {}
             }
             if attempt + 1 < IP_PROBE_ATTEMPTS {
                 thread::sleep(IP_PROBE_INTERVAL);
             }
         }
+
+        if !found_usable && let Some(apipa) = last_apipa {
+            let mut rt = lock_unpoisoned(&shared);
+            if rt.state == HotspotStateKind::Running && rt.adapter_ip.is_none() {
+                rt.error = Some(format!(
+                    "Adapter Wi-Fi Direct ma tylko adres APIPA ({apipa}) zamiast {DEFAULT_HOTSPOT_IPV4} — brak DHCP/ICS w Windows (połącz telefon lub sprawdź usługę Udostępnianie połączenia internetowego)."
+                ));
+            }
+        }
+
+        // Wake mDNS/TLS watcher right after SoftAP startup & IP probe.
+        network_refresh.notify_one();
 
         Ok(active)
     }
@@ -1178,9 +1254,17 @@ mod winrt_impl {
             || friendly_lower.contains("połączenie lokalne*")
     }
 
-    /// Detects the active IPv4 address of `Microsoft Wi-Fi Direct Virtual Adapter`
-    /// via Win32 `GetAdaptersAddresses`, preferring `192.168.137.x` (`DEFAULT_HOTSPOT_IPV4`).
+    /// Detects the active usable IPv4 address of `Microsoft Wi-Fi Direct Virtual Adapter`.
     pub(super) fn detect_wifi_direct_ipv4() -> Option<Ipv4Addr> {
+        match probe_wifi_direct_ipv4() {
+            AdapterIpProbe::Usable(ip) => Some(ip),
+            AdapterIpProbe::ApipaOnly(_) | AdapterIpProbe::None => None,
+        }
+    }
+
+    /// Probes `Microsoft Wi-Fi Direct Virtual Adapter` via Win32 `GetAdaptersAddresses`,
+    /// preferring `192.168.137.x` (`DEFAULT_HOTSPOT_IPV4`) and distinguishing APIPA-only (`169.254.x.x`).
+    fn probe_wifi_direct_ipv4() -> AdapterIpProbe {
         let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
         let family = u32::from(AF_INET.0);
 
@@ -1213,16 +1297,17 @@ mod winrt_impl {
                 buf_len = size_in_out;
                 continue;
             }
-            return None;
+            return AdapterIpProbe::None;
         }
 
         if !succeeded || buf_len == 0 || aligned_buf.is_empty() {
-            return None;
+            return AdapterIpProbe::None;
         }
 
         let mut tier1_wfd_ics: Option<Ipv4Addr> = None;
         let mut tier2_wfd_any: Option<Ipv4Addr> = None;
         let mut tier3_any_ics: Option<Ipv4Addr> = None;
+        let mut wfd_apipa: Option<Ipv4Addr> = None;
 
         let mut current: *const IP_ADAPTER_ADDRESSES_LH =
             aligned_buf.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
@@ -1277,12 +1362,18 @@ mod winrt_impl {
                 let b = unsafe { sin.sin_addr.S_un.S_un_b };
                 let ip = Ipv4Addr::new(b.s_b1, b.s_b2, b.s_b3, b.s_b4);
 
-                if ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() {
+                if ip.is_loopback() || ip.is_unspecified() {
+                    continue;
+                }
+                if ip.is_link_local() {
+                    if is_wfd && wfd_apipa.is_none() {
+                        wfd_apipa = Some(ip);
+                    }
                     continue;
                 }
 
                 if is_wfd && ip == DEFAULT_HOTSPOT_IPV4 {
-                    return Some(ip);
+                    return AdapterIpProbe::Usable(ip);
                 }
                 if is_wfd && is_windows_ics_subnet(ip) && tier1_wfd_ics.is_none() {
                     tier1_wfd_ics = Some(ip);
@@ -1294,7 +1385,13 @@ mod winrt_impl {
             }
         }
 
-        tier1_wfd_ics.or(tier2_wfd_any).or(tier3_any_ics)
+        if let Some(ip) = tier1_wfd_ics.or(tier2_wfd_any).or(tier3_any_ics) {
+            AdapterIpProbe::Usable(ip)
+        } else if let Some(apipa) = wfd_apipa {
+            AdapterIpProbe::ApipaOnly(apipa)
+        } else {
+            AdapterIpProbe::None
+        }
     }
 }
 
@@ -1415,6 +1512,42 @@ mod tests {
 
         let reloaded_custom = load_or_init_config(&cfg_path);
         assert_eq!(reloaded_custom, custom);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn controller_with_notify_distinguishes_active_fallback_vs_detected_ipv4() {
+        let dir = std::env::temp_dir().join(format!("magicphotobooth-hotspot-{}", Uuid::new_v4()));
+        let cfg_path = dir.join("hotspot.json");
+        let notify = Arc::new(Notify::new());
+        let controller = HotspotController::new(cfg_path, notify);
+
+        // Stopped/Unsupported initially => both IP getters return None.
+        assert_eq!(controller.active_ipv4(), None);
+        assert_eq!(controller.detected_ipv4(), None);
+
+        // Simulate Running before first client triggers ICS IP assignment (adapter_ip = None).
+        {
+            let mut guard = lock_unpoisoned(&controller.shared);
+            guard.state = HotspotStateKind::Running;
+            guard.adapter_ip = None;
+        }
+        assert_eq!(controller.active_ipv4(), Some(DEFAULT_HOTSPOT_IPV4));
+        // If host actually has a live Wi-Fi Direct adapter it might populate; otherwise None.
+        let detected_before_custom = controller.detected_ipv4();
+        if let Some(ip) = detected_before_custom {
+            assert_eq!(controller.active_ipv4(), Some(ip));
+        }
+
+        // Simulate detected custom SoftAP IP => both return exact detected IP.
+        let custom_ip = Ipv4Addr::new(192, 168, 137, 42);
+        {
+            let mut guard = lock_unpoisoned(&controller.shared);
+            guard.adapter_ip = Some(custom_ip);
+        }
+        assert_eq!(controller.active_ipv4(), Some(custom_ip));
+        assert_eq!(controller.detected_ipv4(), Some(custom_ip));
 
         let _ = fs::remove_dir_all(&dir);
     }

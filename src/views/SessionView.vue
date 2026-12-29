@@ -13,7 +13,13 @@ const settingsStore = useSettingsStore()
 
 const { state, liveViewUrl, isChromeHidden } = storeToRefs(sessionStore)
 const { acceptCurrentShot, retakeCurrentShot, cancelSession } = sessionStore
-const { countdownSeconds } = storeToRefs(settingsStore)
+const {
+  countdownSeconds,
+  frame4x6DataUrl,
+  frame4x6VeilUrl,
+  stripSlotColorUrls,
+  stripSlotVeilUrls,
+} = storeToRefs(settingsStore)
 
 const currentShotNumber = computed(() => {
   if (
@@ -48,10 +54,42 @@ const ringDashOffset = computed(() => {
 })
 
 // Exact WYSIWYG container-query frame matching compositor.ts:
-// 15x10 cm landscape = 1844x1240 (1.487), 2x 5x15 strip slot = 532x520 (1.023).
+// 15x10 cm landscape = 1844x1240 (1.487), 2x 5x15 strip slot = 532x418 (1.273).
 const activeWysiwygFrameClass = computed(() => {
   if (state.value.kind === 'idle') return 'wysiwyg-2x6-slot'
   return state.value.layout === 'portrait_4x6' ? 'wysiwyg-4x6' : 'wysiwyg-2x6-slot'
+})
+
+const activeLiveViewVeilUrl = computed<string | null>(() => {
+  const cur = state.value
+  if (cur.kind === 'idle') return null
+  if (cur.layout === 'portrait_4x6') {
+    return frame4x6VeilUrl.value
+  }
+  if (
+    cur.kind === 'countdown' ||
+    cur.kind === 'shutter_iris' ||
+    cur.kind === 'capturing'
+  ) {
+    return stripSlotVeilUrls.value?.[cur.shotIndex] ?? null
+  }
+  return null
+})
+
+const showSafeMarginGuide4x6 = computed<boolean>(
+  () =>
+    state.value.kind !== 'idle' &&
+    state.value.layout === 'portrait_4x6' &&
+    !frame4x6DataUrl.value,
+)
+
+const activeReviewFrameUrl = computed<string | null>(() => {
+  const cur = state.value
+  if (cur.kind !== 'review') return null
+  if (cur.layout === 'portrait_4x6') {
+    return frame4x6DataUrl.value
+  }
+  return stripSlotColorUrls.value?.[cur.shotIndex] ?? null
 })
 </script>
 
@@ -118,16 +156,28 @@ const activeWysiwygFrameClass = computed(() => {
           class="flex flex-col items-center gap-4 px-8 text-center text-muted-foreground"
         >
           <ApertureIcon class="size-[clamp(2.5rem,6vmin,4rem)] text-primary/45" />
-          <span class="text-[length:var(--text-lead)]">Uruchamiam podgląd na żywo…</span>
+          <span class="text-[length:var(--text-lead)]">Ustawcie się przed obiektywem…</span>
         </div>
+
+        <img
+          v-if="activeLiveViewVeilUrl"
+          :src="activeLiveViewVeilUrl"
+          alt=""
+          class="pointer-events-none absolute inset-0 z-10 h-full w-full scale-x-[-1] object-fill"
+        />
+        <div
+          v-else-if="showSafeMarginGuide4x6"
+          aria-hidden="true"
+          class="pointer-events-none absolute inset-x-[3.04%] inset-y-[4.52%] z-10 rounded-[4px] border border-dashed border-primary/35"
+        />
       </div>
 
       <div
-        v-if="state.kind === 'countdown'"
-        class="pointer-events-none absolute inset-0 flex items-center justify-center"
+        v-if="state.kind === 'countdown' && liveViewUrl"
+        class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
       >
         <div class="relative flex items-center justify-center">
-          <svg class="size-[clamp(10rem,28vmin,18rem)] -rotate-90" viewBox="0 0 240 240">
+          <svg class="size-[clamp(8.5rem,22vmin,15rem)] -rotate-90" viewBox="0 0 240 240">
             <circle
               cx="120"
               cy="120"
@@ -150,7 +200,7 @@ const activeWysiwygFrameClass = computed(() => {
             />
           </svg>
           <span
-            class="absolute text-[clamp(4.75rem,15vmin,10rem)] font-semibold leading-none text-foreground drop-shadow-lg tabular-nums"
+            class="absolute text-[clamp(4.25rem,13vmin,8.5rem)] font-semibold leading-none text-foreground drop-shadow-[0_4px_20px_rgba(11,18,32,0.9)] tabular-nums"
           >
             {{ state.secondsRemaining }}
           </span>
@@ -204,6 +254,12 @@ const activeWysiwygFrameClass = computed(() => {
             :src="state.previewShot.previewUrl"
             :alt="`Podgląd zdjęcia ${state.shotIndex + 1}`"
             class="h-full w-full object-cover"
+          />
+          <img
+            v-if="activeReviewFrameUrl"
+            :src="activeReviewFrameUrl"
+            alt=""
+            class="pointer-events-none absolute inset-0 z-10 h-full w-full object-fill"
           />
         </div>
       </div>

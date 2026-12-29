@@ -814,6 +814,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private const int LiveViewFramePollBudgetMs = 250;
     private const int LiveViewFramePollStepMs = 25;
     private const int StaleFrameCacheMaxAgeMs = 2000;
+    private const int LiveViewIdleOffSeconds = 18;
     private const int LiveFaceAfWindowMs = 2400;
     private const int QuickAfWindowMs = 2200;
     private const int QuickAfMinSettleMs = 450;
@@ -852,6 +853,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private CancellationTokenSource? _afSafetyCts;
     private DateTime _afStartedUtc = DateTime.MinValue;
     private DateTime _lastKeepAliveUtc = DateTime.MinValue;
+    private DateTime _lastLvActivityUtc = DateTime.MinValue;
 
     // Deterministic PTP state mirrored from persistent session event subscriptions.
     private uint _evfState = EvfStateOff;
@@ -1199,6 +1201,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 }
 
                 _liveViewActive = true;
+                _lastLvActivityUtc = DateTime.UtcNow;
             }
 
             var (gotFrame, frameErr) = await WaitForFirstFreshLiveViewFrameLockedAsync(ct);
@@ -1213,6 +1216,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             }
 
             _lastKeepAliveUtc = DateTime.UtcNow;
+            _lastLvActivityUtc = DateTime.UtcNow;
             return (true, null);
         }
         catch (Exception ex) when (IsTransportFailure(ex))
@@ -1259,6 +1263,8 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     await ApplyEvfAfSystemLockedAsync(_camera, _afMode, ct);
                 }
             }
+
+            _lastLvActivityUtc = DateTime.UtcNow;
 
             var pollSw = Stopwatch.StartNew();
             while (true)
@@ -1332,6 +1338,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     _lastValidLvMadeAt = madeAtMs;
                     _lastValidLvBytes = bytes;
                     _lastValidLvUtc = DateTime.UtcNow;
+                    _lastLvActivityUtc = _lastValidLvUtc;
                     return (true, bytes, null);
                 }
 
@@ -1403,8 +1410,10 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             {
                 _liveViewActive = false;
                 WriteEvfState(EvfStateOff);
+                _lastCaptureMadeAt = null;
                 _lastValidLvBytes = null;
                 _lastValidLvUtc = DateTime.MinValue;
+                _lastLvActivityUtc = DateTime.MinValue;
                 return (true, null);
             }
 
@@ -1588,8 +1597,10 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             await _camera.StopLiveViewAsync(ct);
             _liveViewActive = false;
             WriteEvfState(EvfStateOff);
+            _lastCaptureMadeAt = null;
             _lastValidLvBytes = null;
             _lastValidLvUtc = DateTime.MinValue;
+            _lastLvActivityUtc = DateTime.MinValue;
 
             if (standaloneAfErr is not EdsError.OK)
             {
@@ -1766,6 +1777,10 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 string fileName = $"CAPTURE_{seq:D4}.JPG";
                 CacheImageLocked(fileName, bytes);
                 _lastKeepAliveUtc = DateTime.UtcNow;
+                if (_liveViewActive)
+                {
+                    _lastLvActivityUtc = _lastKeepAliveUtc;
+                }
 
                 Console.WriteLine(
                     $"Capture OK: {fileName} evfWait={evfWaitMs}ms cmd={cmdMs}ms accept={acceptMs}ms obj={objMs}ms dl={dlMs}ms total={totalSw.ElapsedMilliseconds}ms ({bytes.Length:N0} B)");
@@ -1915,6 +1930,14 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 {
                     await EnsureConnectedLockedAsync(ct);
                 }
+                else if (_liveViewActive
+                    && !_afInProgress
+                    && _lastLvActivityUtc != DateTime.MinValue
+                    && (DateTime.UtcNow - _lastLvActivityUtc) >= TimeSpan.FromSeconds(LiveViewIdleOffSeconds))
+                {
+                    await CancelAfAndStopLiveViewLockedAsync(ct);
+                    Console.WriteLine($"Watchdog: stopped idle Live View after {LiveViewIdleOffSeconds}s inactivity");
+                }
                 else if (!_liveViewActive && (DateTime.UtcNow - _lastKeepAliveUtc) >= TimeSpan.FromSeconds(25))
                 {
                     await _camera.KeepDeviceOnAsync(ct);
@@ -2034,6 +2057,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             _lastCaptureMadeAt = null;
             _lastValidLvBytes = null;
             _lastValidLvUtc = DateTime.MinValue;
+            _lastLvActivityUtc = DateTime.MinValue;
             _lastError = null;
             _lastKeepAliveUtc = DateTime.UtcNow;
             Console.WriteLine(
@@ -2406,8 +2430,10 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         await _camera.StopLiveViewAsync(ct);
         _liveViewActive = false;
         WriteEvfState(EvfStateOff);
+        _lastCaptureMadeAt = null;
         _lastValidLvBytes = null;
         _lastValidLvUtc = DateTime.MinValue;
+        _lastLvActivityUtc = DateTime.MinValue;
     }
 
     private void CacheImageLocked(string fileName, byte[] bytes)
@@ -2437,6 +2463,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         _lastCaptureMadeAt = null;
         _lastValidLvBytes = null;
         _lastValidLvUtc = DateTime.MinValue;
+        _lastLvActivityUtc = DateTime.MinValue;
         lock (_stateLock)
         {
             _evfState = EvfStateOff;

@@ -1,5 +1,10 @@
 import { err, ok, type Result } from './result'
-import { getLayoutSpec, type PrintLayout } from './types'
+import {
+  DEFAULT_STRIP_VERTICAL_ALIGN,
+  getLayoutSpec,
+  type PrintLayout,
+  type StripVerticalAlign,
+} from './types'
 
 /** Frozen DNP DS-RX1HS full-bleed 4x6 sheet geometry @ 300 DPI (Snapshot v8). */
 export const SHEET_WIDTH_PX = 1240
@@ -26,14 +31,16 @@ export const SAFE_MARGIN_PX = OUTER_BLEED_X_PX + VISIBLE_MARGIN_PX
 /** Exact center guillotine line for 2x6 Default (DriverCut). */
 export const STRIP_CUT_X_PX = 620
 
-/** Vertical spacing between 3 shots inside each 5x15 strip. */
-export const STRIP_GAP_PX = 24
+/** Vertical spacing between 3 shots inside each 5x15 strip (4*418 + 3*20 = 1732 px exact). */
+export const STRIP_GAP_PX = 20
 
-/** Bottom signature space on cotton paper (#F7F5EF) inside visible margin (exact 0 px vertical remainder). */
-export const STRIP_FOOTER_HEIGHT_PX = 124
+/** Exact photo slot width inside each 5x15 strip (`620 - 24 - 2*32 = 532 px`). */
+export const STRIP_SLOT_WIDTH_PX = 532
+
+/** Exact photo slot height inside each 5x15 strip (`4*418 + 3*20 = 1732 px`, 0 px remainder). */
+export const STRIP_SLOT_HEIGHT_PX = 418
 
 export const SHEET_PAPER_COLOR = '#F7F5EF'
-export const SHEET_BRAND_LABEL = 'Magiczny Moment'
 
 export interface Rect {
   readonly x: number
@@ -61,7 +68,9 @@ export interface SheetPlan {
   readonly backgroundColor: string
   readonly safeMargin: number
   readonly cutLineX: number | null
+  readonly stripVerticalAlign: StripVerticalAlign
   readonly slots: readonly SheetPhotoSlot[]
+  readonly freeZones: readonly Rect[]
   readonly footers: readonly SheetTextAnchor[]
 }
 
@@ -125,13 +134,14 @@ export function computeCoverCrop(
  * Builds an immutable placement plan for a 300 DPI DNP DS-RX1HS print sheet.
  * - `portrait_4x6`: 1 full-bleed landscape shot covering 1844 × 1240 px (no cut).
  * - `strips_2x6`: 3 shots arranged in left strip [56..588] and duplicated onto right strip
- *   [652..1184] (532 × 520 px slots). Compensates asymmetric DNP outer overbleed (24 px on
- *   outer sheet edges vs 0 px at center guillotine x = 620 px) so both cut strips finish with
- *   identical 32 px visible borders on all 4 sides and centered footers at x = 322 / 918 px.
+ *   [652..1184] (532 × 418 px slots, 20 px gap, 0 px vertical remainder inside [56..1788]).
+ *   Supports `top` (y=56,494,932; free bottom 1370..1788), `center` (y=275,713,1151;
+ *   free top 56..275 & bottom 1569..1788), and `bottom` (y=494,932,1370; free top 56..474).
  */
 export function buildSheetPlan(
   layout: PrintLayout,
   photoCount: number,
+  stripVerticalAlign: StripVerticalAlign = DEFAULT_STRIP_VERTICAL_ALIGN,
 ): Result<SheetPlan, CompositorError> {
   const spec = getLayoutSpec(layout)
   if (photoCount !== spec.shotCount) {
@@ -151,6 +161,7 @@ export function buildSheetPlan(
       backgroundColor: SHEET_PAPER_COLOR,
       safeMargin: SAFE_MARGIN_PX,
       cutLineX: null,
+      stripVerticalAlign,
       slots: [
         {
           shotIndex: 0,
@@ -162,6 +173,7 @@ export function buildSheetPlan(
           },
         },
       ],
+      freeZones: [],
       footers: [],
     })
   }
@@ -171,17 +183,27 @@ export function buildSheetPlan(
   const topOriginY = OUTER_BLEED_Y_PX + VISIBLE_MARGIN_PX // 56 px
   const bottomLimitY = SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX - VISIBLE_MARGIN_PX // 1788 px
 
-  // Left strip visible paper is [24..620] (596 px); right strip visible paper is [620..1216] (596 px).
-  const slotWidth = STRIP_CUT_X_PX - OUTER_BLEED_X_PX - VISIBLE_MARGIN_PX * 2 // 532 px
-  const availablePhotoHeight =
-    bottomLimitY - topOriginY - STRIP_FOOTER_HEIGHT_PX - STRIP_GAP_PX * 2 // 1560 px
-  const slotHeight = Math.floor(availablePhotoHeight / 3) // 520 px exact (0 px remainder)
+  const slotWidth = STRIP_SLOT_WIDTH_PX // 532 px
+  const slotHeight = STRIP_SLOT_HEIGHT_PX // 418 px
+  const stepY = slotHeight + STRIP_GAP_PX // 438 px
+  const shotsBlockHeight = slotHeight * 3 + STRIP_GAP_PX * 2 // 1294 px
+  const safeHeight = bottomLimitY - topOriginY // 1732 px
+  const freeTotalHeight = safeHeight - shotsBlockHeight // 438 px (418 + 20)
+
+  let firstSlotY: number
+  if (stripVerticalAlign === 'center') {
+    firstSlotY = topOriginY + freeTotalHeight / 2 // 275 px
+  } else if (stripVerticalAlign === 'bottom') {
+    firstSlotY = topOriginY + freeTotalHeight // 494 px
+  } else {
+    firstSlotY = topOriginY // 56 px
+  }
 
   const leftSlots: SheetPhotoSlot[] = [0, 1, 2].map((shotIndex) => ({
     shotIndex,
     dest: {
       x: leftOriginX,
-      y: topOriginY + shotIndex * (slotHeight + STRIP_GAP_PX),
+      y: firstSlotY + shotIndex * stepY,
       width: slotWidth,
       height: slotHeight,
     },
@@ -191,21 +213,51 @@ export function buildSheetPlan(
     shotIndex,
     dest: {
       x: rightOriginX,
-      y: topOriginY + shotIndex * (slotHeight + STRIP_GAP_PX),
+      y: firstSlotY + shotIndex * stepY,
       width: slotWidth,
       height: slotHeight,
     },
   }))
 
-  // Visual centers of the two physical cut strips after DNP trims 24 px outer bleed:
-  // Strip 1: (24 + 620) / 2 = 322 px; Strip 2: (620 + 1216) / 2 = 918 px.
-  const leftCenterX = leftOriginX + slotWidth / 2
-  const rightCenterX = rightOriginX + slotWidth / 2
-  const footerY = bottomLimitY - Math.round(STRIP_FOOTER_HEIGHT_PX * 0.42)
-  const footers: SheetTextAnchor[] = [
-    { text: SHEET_BRAND_LABEL, x: leftCenterX, y: footerY },
-    { text: SHEET_BRAND_LABEL, x: rightCenterX, y: footerY },
-  ]
+  const stripOrigins = [leftOriginX, rightOriginX] as const
+  const freeZones: Rect[] = []
+  if (stripVerticalAlign === 'top') {
+    const freeY = firstSlotY + shotsBlockHeight + STRIP_GAP_PX // 1370 px
+    for (const originX of stripOrigins) {
+      freeZones.push({
+        x: originX,
+        y: freeY,
+        width: slotWidth,
+        height: bottomLimitY - freeY, // 418 px
+      })
+    }
+  } else if (stripVerticalAlign === 'center') {
+    const halfFreeHeight = freeTotalHeight / 2 // 219 px
+    const bottomFreeY = firstSlotY + shotsBlockHeight // 1569 px
+    for (const originX of stripOrigins) {
+      freeZones.push({
+        x: originX,
+        y: topOriginY, // 56 px
+        width: slotWidth,
+        height: halfFreeHeight, // 219 px
+      })
+      freeZones.push({
+        x: originX,
+        y: bottomFreeY, // 1569 px
+        width: slotWidth,
+        height: bottomLimitY - bottomFreeY, // 219 px
+      })
+    }
+  } else {
+    for (const originX of stripOrigins) {
+      freeZones.push({
+        x: originX,
+        y: topOriginY, // 56 px
+        width: slotWidth,
+        height: firstSlotY - STRIP_GAP_PX - topOriginY, // 418 px (56..474)
+      })
+    }
+  }
 
   return ok({
     layout,
@@ -215,8 +267,10 @@ export function buildSheetPlan(
     backgroundColor: SHEET_PAPER_COLOR,
     safeMargin: SAFE_MARGIN_PX,
     cutLineX: STRIP_CUT_X_PX,
+    stripVerticalAlign,
     slots: [...leftSlots, ...rightSlots],
-    footers,
+    freeZones,
+    footers: [],
   })
 }
 

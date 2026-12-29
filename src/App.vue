@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { SlidersHorizontalIcon } from '@lucide/vue'
 import { cn } from 'cn'
@@ -17,7 +17,7 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 22
 const sessionStore = useSessionStore()
 const settingsStore = useSettingsStore()
 
-const { state } = storeToRefs(sessionStore)
+const { state, remoteDrawerDismissTick } = storeToRefs(sessionStore)
 const { diagnosticLogs } = storeToRefs(settingsStore)
 const { initRemoteTriggerListener, disposeRemoteTriggerListener } = sessionStore
 const { hydrateBackendConfig, refreshHardwareStatus, refreshDiagnostics } = settingsStore
@@ -26,6 +26,15 @@ const isOperatorOpen = shallowRef(false)
 const isHoldingOperator = shallowRef(false)
 const holdProgress = shallowRef(0)
 const tapHintVisible = shallowRef(false)
+
+watch(
+  [() => state.value.kind, remoteDrawerDismissTick],
+  ([nextKind, nextTick], [, prevTick]) => {
+    if (nextKind === 'countdown' || nextTick !== prevTick) {
+      isOperatorOpen.value = false
+    }
+  },
+)
 
 let statusPollId: number | null = null
 let holdRafId: number | null = null

@@ -41,11 +41,26 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import {
+  buildSheetPlan,
+  OUTER_BLEED_X_PX,
+  SAFE_MARGIN_PX,
+  SHEET_HEIGHT_PX,
+  SHEET_LANDSCAPE_HEIGHT_PX,
+  SHEET_LANDSCAPE_WIDTH_PX,
+  SHEET_WIDTH_PX,
+  STRIP_CUT_X_PX,
+  STRIP_GAP_PX,
+  STRIP_SLOT_HEIGHT_PX,
+  STRIP_SLOT_WIDTH_PX,
+  VISIBLE_MARGIN_PX,
+} from '@/domain/compositor'
+import {
   COUNTDOWN_DELAY_STEP_MS,
   MAX_COUNTDOWN_DELAY_MS,
   MIN_COUNTDOWN_DELAY_MS,
   type CameraAfMode,
   type PrintLayout,
+  type StripVerticalAlign,
 } from '@/domain/types'
 import { isMockHardwareEnabled } from '@/services/factories'
 import { useSessionStore } from '@/stores/session'
@@ -60,6 +75,7 @@ const isMockMode = isMockHardwareEnabled()
 
 const {
   selectedLayout,
+  stripVerticalAlign,
   countdownDelayMs,
   eventName,
   autoPowerOffConfirmed,
@@ -87,6 +103,7 @@ const {
 } = storeToRefs(settingsStore)
 const {
   setSelectedLayout,
+  setStripVerticalAlign,
   setCountdownDelayMs,
   adjustCountdownDelay,
   setAutoPowerOffConfirmed,
@@ -123,6 +140,7 @@ const wifiQrDataUrl = shallowRef<string>('')
 const pilotQrMode = shallowRef<PilotQrMode>('https_mdns')
 const showCaInstallCard = shallowRef<boolean>(false)
 const showHotspotDetails = shallowRef<boolean>(false)
+const showPngSpecs = shallowRef<boolean>(false)
 const frameNotice = shallowRef<string | null>(null)
 const frameWarning = shallowRef<string | null>(null)
 const exitArmed = shallowRef(false)
@@ -169,13 +187,60 @@ const hotspotStateLabel = computed<string>(() => {
   const st = hotspotStatus.value
   if (!st) return 'Sprawdzanie…'
   if (st.active) {
-    const ip = st.adapterIp ?? st.expectedIp
-    return `Aktywny · ${ip} · Połączone telefony: ${st.connectedClients}`
+    const ipPart = st.adapterIp
+      ? st.adapterIp
+      : `oczekiwanie na IP adaptera (${st.expectedIp})`
+    return `Aktywny · ${ipPart} · Połączone telefony: ${st.connectedClients}`
   }
   if (st.state === 'starting') return 'Uruchamianie sieci Wi-Fi…'
   if (st.state === 'unsupported') return 'Karta Wi-Fi nie obsługuje SoftAP'
   if (st.state === 'error') return 'Błąd uruchamiania hotspota'
   return 'Wyłączony'
+})
+
+const STRIP_ALIGN_OPTIONS: readonly {
+  readonly id: StripVerticalAlign
+  readonly label: string
+  readonly hint: string
+}[] = [
+  { id: 'top', label: 'Zdjęcia góra', hint: 'miejsce na dole' },
+  { id: 'center', label: 'Środek', hint: 'góra + dół' },
+  { id: 'bottom', label: 'Zdjęcia dół', hint: 'miejsce u góry' },
+]
+
+const stripPreviewPlan = computed(() => {
+  const res = buildSheetPlan('strips_2x6', 3, stripVerticalAlign.value)
+  return res.ok ? res.value : null
+})
+
+function pxToMm(px: number): string {
+  return ((px / 300) * 25.4).toFixed(1)
+}
+
+const activeStripAlignCoordsSummary = computed(() => {
+  const alignLabel =
+    STRIP_ALIGN_OPTIONS.find((option) => option.id === stripVerticalAlign.value)?.label ??
+    'Zdjęcia góra'
+  if (stripVerticalAlign.value === 'center') {
+    return {
+      alignLabel,
+      slotsY: '275, 713, 1151 px',
+      freeLabel:
+        'Bezpieczne pole na napisy (z odstępem 20 px od zdjęć) — góra: y = 56–255 px (199 px / 16,8 mm) · dół: y = 1589–1788 px (199 px / 16,8 mm)',
+    }
+  }
+  if (stripVerticalAlign.value === 'bottom') {
+    return {
+      alignLabel,
+      slotsY: '494, 932, 1370 px',
+      freeLabel: 'Wolna góra: y = 56–474 px (418 px / 35,4 mm + 20 px odstęp)',
+    }
+  }
+  return {
+    alignLabel,
+    slotsY: '56, 494, 932 px',
+    freeLabel: 'Wolny dół: y = 1370–1788 px (418 px / 35,4 mm + 20 px odstęp)',
+  }
 })
 
 const isSessionIdle = computed(() => sessionState.value.kind === 'idle')
@@ -266,17 +331,17 @@ const cameraTelemetryPills = computed<readonly CameraTelemetryPill[]>(() => {
     pills.push({
       key: 'aeMode',
       label: `Tryb: ${status.aeMode}`,
-      tone: status.isBasicZone ? 'error' : 'neutral',
+      tone: status.isBasicZone ? 'warn' : 'neutral',
     })
   }
   if (status.shutterSpeed) {
     const shutterTone: TelemetryPillTone =
       typeof status.shutterSpeedUs === 'number'
-        ? status.shutterSpeedUs > 10000
+        ? status.shutterSpeedUs > 25000
           ? 'error'
-          : status.shutterSpeedUs > 8000
+          : status.shutterSpeedUs > 17000
             ? 'warn'
-            : 'neutral'
+            : 'ok'
         : 'neutral'
     pills.push({
       key: 'shutter',
@@ -699,12 +764,49 @@ async function handleExitToDesktop(): Promise<void> {
                   {{ frame2x6DataUrl ? 'Wgrana' : 'Brak' }}
                 </Badge>
               </div>
-              <img
-                v-if="frame2x6DataUrl"
-                :src="frame2x6DataUrl"
-                alt="Ramka 5x15"
-                class="h-24 w-full rounded border border-border bg-card object-contain"
-              />
+
+              <!-- Żywy mini-podgląd 3 slotów pod aktywną ramką 2×6 PNG -->
+              <div
+                v-if="stripPreviewPlan"
+                data-testid="strip-frame-live-preview"
+                class="relative mx-auto aspect-[1240/1844] h-40 overflow-hidden rounded border border-border bg-[#F7F5EF]"
+              >
+                <div
+                  v-for="(slot, idx) in stripPreviewPlan.slots"
+                  :key="`slot-${idx}`"
+                  class="absolute flex items-center justify-center rounded-[2px] border border-primary/50 bg-card/85 text-[9px] font-semibold text-display-gold tabular-nums"
+                  :style="{
+                    left: `${(slot.dest.x / SHEET_WIDTH_PX) * 100}%`,
+                    top: `${(slot.dest.y / SHEET_HEIGHT_PX) * 100}%`,
+                    width: `${(slot.dest.width / SHEET_WIDTH_PX) * 100}%`,
+                    height: `${(slot.dest.height / SHEET_HEIGHT_PX) * 100}%`,
+                  }"
+                >
+                  {{ slot.shotIndex + 1 }}
+                </div>
+                <div
+                  v-for="(zone, zIdx) in stripPreviewPlan.freeZones"
+                  :key="`zone-${zIdx}`"
+                  class="absolute rounded-[2px] border border-dashed border-background/35"
+                  :style="{
+                    left: `${(zone.x / SHEET_WIDTH_PX) * 100}%`,
+                    top: `${(zone.y / SHEET_HEIGHT_PX) * 100}%`,
+                    width: `${(zone.width / SHEET_WIDTH_PX) * 100}%`,
+                    height: `${(zone.height / SHEET_HEIGHT_PX) * 100}%`,
+                  }"
+                />
+                <img
+                  v-if="frame2x6DataUrl"
+                  :src="frame2x6DataUrl"
+                  alt="Ramka 5x15"
+                  class="pointer-events-none absolute inset-0 z-10 h-full w-full object-fill"
+                />
+                <div
+                  aria-hidden="true"
+                  class="pointer-events-none absolute inset-y-0 left-1/2 z-20 -translate-x-1/2 border-l border-dashed border-primary/70"
+                />
+              </div>
+
               <div class="flex flex-wrap items-center gap-4">
                 <Button
                   type="button"
@@ -739,6 +841,153 @@ async function handleExitToDesktop(): Promise<void> {
                   Usuń
                 </Button>
               </div>
+            </div>
+          </div>
+
+          <!-- Położenie 3 zdjęć na paskach 5×15 cm (góra / środek / dół) -->
+          <div class="flex flex-col gap-2.5 rounded-xl border border-border bg-surface-deep p-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-medium text-foreground">
+                Układ 3 zdjęć na paskach 5×15 cm
+              </span>
+              <span class="text-[11px] text-text-meta">
+                Okna 532×418 px · bez napisu domyślnego
+              </span>
+            </div>
+
+            <div
+              class="grid grid-cols-3 gap-2"
+              role="radiogroup"
+              aria-label="Położenie pionowe 3 zdjęć na paskach 5×15 cm"
+            >
+              <button
+                v-for="opt in STRIP_ALIGN_OPTIONS"
+                :key="opt.id"
+                type="button"
+                role="radio"
+                :aria-checked="stripVerticalAlign === opt.id"
+                :class="[
+                  'touch-target flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors',
+                  stripVerticalAlign === opt.id
+                    ? 'border-primary bg-primary/15 text-foreground'
+                    : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                ]"
+                @click="setStripVerticalAlign(opt.id)"
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 18 30"
+                  class="h-7 w-4 shrink-0"
+                  fill="none"
+                >
+                  <rect x="1" y="1" width="16" height="28" rx="2" stroke="currentColor" stroke-opacity="0.45" stroke-width="1" />
+                  <template v-if="opt.id === 'top'">
+                    <rect x="3" y="3" width="12" height="5" rx="0.8" fill="currentColor" />
+                    <rect x="3" y="9.5" width="12" height="5" rx="0.8" fill="currentColor" />
+                    <rect x="3" y="16" width="12" height="5" rx="0.8" fill="currentColor" />
+                    <rect x="3" y="22.5" width="12" height="4.5" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
+                  </template>
+                  <template v-else-if="opt.id === 'center'">
+                    <rect x="3" y="3" width="12" height="2.8" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
+                    <rect x="3" y="7" width="12" height="4.8" rx="0.8" fill="currentColor" />
+                    <rect x="3" y="12.8" width="12" height="4.8" rx="0.8" fill="currentColor" />
+                    <rect x="3" y="18.6" width="12" height="4.8" rx="0.8" fill="currentColor" />
+                    <rect x="3" y="24.4" width="12" height="2.6" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
+                  </template>
+                  <template v-else>
+                    <rect x="3" y="3" width="12" height="4.5" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
+                    <rect x="3" y="9" width="12" height="5" rx="0.8" fill="currentColor" />
+                    <rect x="3" y="15.5" width="12" height="5" rx="0.8" fill="currentColor" />
+                    <rect x="3" y="22" width="12" height="5" rx="0.8" fill="currentColor" />
+                  </template>
+                </svg>
+                <div class="flex min-w-0 flex-col">
+                  <span class="truncate text-xs font-semibold leading-tight">{{ opt.label }}</span>
+                  <span class="truncate text-[10px] leading-tight opacity-75">{{ opt.hint }}</span>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Zwijana specyfikacja wymiarów i stref bezpiecznych PNG dla grafika -->
+          <div class="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-surface-deep/75 p-3">
+            <button
+              type="button"
+              class="touch-target flex min-h-12 w-full cursor-pointer items-center justify-between gap-2 text-left text-xs font-medium text-display-gold"
+              :aria-expanded="showPngSpecs"
+              @click="showPngSpecs = !showPngSpecs"
+            >
+              <span>Wymiary i strefy bezpieczne PNG (300 DPI dla grafika)</span>
+              <ChevronUpIcon v-if="showPngSpecs" class="size-4 shrink-0 text-muted-foreground" />
+              <ChevronDownIcon v-else class="size-4 shrink-0 text-muted-foreground" />
+            </button>
+
+            <div
+              v-if="showPngSpecs"
+              data-testid="png-safe-zone-specs"
+              class="flex flex-col gap-2.5 border-t border-border/60 pt-3 text-xs text-muted-foreground"
+            >
+              <p class="rounded-lg border border-primary/35 bg-primary/10 px-3 py-2 text-xs text-foreground">
+                Okna na zdjęcia muszą być w 100% przezroczyste (<code class="font-mono text-display-gold">alpha = 0</code>). Miękkie cienie o kryciu &lt;50% nie zaciemniają podglądu Live View.
+              </p>
+
+              <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-left text-[11px] tabular-nums">
+                  <thead>
+                    <tr class="border-b border-border text-text-meta">
+                      <th class="py-1.5 pr-2 font-medium">Parametr</th>
+                      <th class="py-1.5 pr-2 font-medium">Piksele (300 DPI)</th>
+                      <th class="py-1.5 font-medium">Milimetry</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-border/50">
+                    <tr>
+                      <td class="py-1.5 pr-2 text-foreground">Arkusz 2× 5×15 (pion)</td>
+                      <td class="py-1.5 pr-2 font-mono">{{ SHEET_WIDTH_PX }} × {{ SHEET_HEIGHT_PX }} px</td>
+                      <td class="py-1.5">{{ pxToMm(SHEET_WIDTH_PX) }} × {{ pxToMm(SHEET_HEIGHT_PX) }} mm</td>
+                    </tr>
+                    <tr>
+                      <td class="py-1.5 pr-2 text-foreground">Linia cięcia gilotyny</td>
+                      <td class="py-1.5 pr-2 font-mono">x = {{ STRIP_CUT_X_PX }} px (przesunięcie +596 px)</td>
+                      <td class="py-1.5">{{ pxToMm(STRIP_CUT_X_PX) }} mm</td>
+                    </tr>
+                    <tr>
+                      <td class="py-1.5 pr-2 text-foreground">Spad zewnętrzny / margines</td>
+                      <td class="py-1.5 pr-2 font-mono">{{ OUTER_BLEED_X_PX }} px / {{ VISIBLE_MARGIN_PX }} px (razem {{ SAFE_MARGIN_PX }} px)</td>
+                      <td class="py-1.5">{{ pxToMm(OUTER_BLEED_X_PX) }} / {{ pxToMm(VISIBLE_MARGIN_PX) }} mm</td>
+                    </tr>
+                    <tr>
+                      <td class="py-1.5 pr-2 text-foreground">Okno zdjęcia 2×6 (×3)</td>
+                      <td class="py-1.5 pr-2 font-mono">{{ STRIP_SLOT_WIDTH_PX }} × {{ STRIP_SLOT_HEIGHT_PX }} px (odstęp {{ STRIP_GAP_PX }} px)</td>
+                      <td class="py-1.5">{{ pxToMm(STRIP_SLOT_WIDTH_PX) }} × {{ pxToMm(STRIP_SLOT_HEIGHT_PX) }} mm</td>
+                    </tr>
+                    <tr>
+                      <td class="py-1.5 pr-2 text-foreground">Pozycje X (lewy / prawy)</td>
+                      <td class="py-1.5 pr-2 font-mono">x = 56 px / x = 652 px</td>
+                      <td class="py-1.5">4.7 / 55.2 mm</td>
+                    </tr>
+                    <tr>
+                      <td class="py-1.5 pr-2 text-foreground">Pozycje Y ({{ activeStripAlignCoordsSummary.alignLabel }})</td>
+                      <td class="py-1.5 pr-2 font-mono">{{ activeStripAlignCoordsSummary.slotsY }}</td>
+                      <td class="py-1.5">0 px reszty</td>
+                    </tr>
+                    <tr>
+                      <td class="py-1.5 pr-2 text-foreground">Arkusz 15×10 (poziom)</td>
+                      <td class="py-1.5 pr-2 font-mono">{{ SHEET_LANDSCAPE_WIDTH_PX }} × {{ SHEET_LANDSCAPE_HEIGHT_PX }} px</td>
+                      <td class="py-1.5">{{ pxToMm(SHEET_LANDSCAPE_WIDTH_PX) }} × {{ pxToMm(SHEET_LANDSCAPE_HEIGHT_PX) }} mm</td>
+                    </tr>
+                    <tr>
+                      <td class="py-1.5 pr-2 text-foreground">Strefa bezpieczna 15×10</td>
+                      <td class="py-1.5 pr-2 font-mono">{{ SAFE_MARGIN_PX }} px od każdej krawędzi</td>
+                      <td class="py-1.5">{{ pxToMm(SAFE_MARGIN_PX) }} mm</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p class="text-[11px] leading-relaxed text-text-meta tabular-nums">
+                {{ activeStripAlignCoordsSummary.freeLabel }}
+              </p>
             </div>
           </div>
         </section>
@@ -950,6 +1199,13 @@ async function handleExitToDesktop(): Promise<void> {
           </p>
 
           <p
+            v-if="hotspotStatus?.active"
+            class="rounded-lg border border-primary/35 bg-primary/10 px-3 py-2 text-xs leading-relaxed text-foreground/90"
+          >
+            Gdy telefon zapyta o brak internetu w tej sieci Wi-Fi, wybierz „Pozostań połączony” (lub wyłącz dane komórkowe). Jeśli <span class="font-mono text-display-gold">fotobudka.local</span> nie odpowiada, przełącz QR na Adres IP (HTTPS) lub HTTP :3000.
+          </p>
+
+          <p
             v-if="hotspotStatus?.error"
             class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs font-medium text-[var(--destructive-text)]"
           >
@@ -1152,6 +1408,9 @@ async function handleExitToDesktop(): Promise<void> {
                 {{ pill.label }}
               </span>
             </div>
+            <p class="text-[11px] leading-relaxed text-text-meta">
+              Stałe światło LED (bez lampy błyskowej): zalecane <strong class="text-foreground">Tv 1/80 s</strong> (min. 1/60 s), <strong class="text-foreground">ISO Auto</strong>, <strong class="text-foreground">High ISO NR: Standard</strong>.
+            </p>
           </div>
 
           <!-- Strażnik ostrości i ekspozycji (Preflight Guard) -->

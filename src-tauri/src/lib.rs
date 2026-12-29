@@ -739,6 +739,7 @@ pub fn run() {
     let network_refresh = Arc::new(Notify::new());
     let network_refresh_for_server = Arc::clone(&network_refresh);
     let network_refresh_for_hotspot = Arc::clone(&network_refresh);
+    let network_refresh_for_controller = Arc::clone(&network_refresh);
     let mdns_slot: Arc<StdMutex<Option<MdnsAdvertiser>>> = Arc::new(StdMutex::new(None));
     let mdns_slot_for_server = Arc::clone(&mdns_slot);
     let preflight_alerts = CameraPreflightAlertState(Mutex::new(HashSet::new()));
@@ -767,8 +768,10 @@ pub fn run() {
                 .app_local_data_dir()
                 .unwrap_or_else(|_| fallback_app_data_dir());
             let tls_dir = app_data_dir.join("tls");
-            let hotspot_controller =
-                Arc::new(HotspotController::new(app_data_dir.join("hotspot.json")));
+            let hotspot_controller = Arc::new(HotspotController::new(
+                app_data_dir.join("hotspot.json"),
+                network_refresh_for_controller,
+            ));
             let hotspot_for_autostart = Arc::clone(&hotspot_controller);
             app.manage(hotspot_controller);
 

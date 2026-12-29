@@ -1,36 +1,150 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
+    <!-- Bind standard Windows Installer System64Folder property for CustomAction Directory attribute -->
+    <DirectoryRef Id="TARGETDIR">
+      <Directory Id="System64Folder" />
+    </DirectoryRef>
+
+    <!-- Marker component referenced by tauri.conf.json componentGroupRefs so light.exe always links this Fragment -->
+    <ComponentGroup Id="InstallerHooksGroup">
+      <Component
+        Id="InstallerHooksMarker"
+        Directory="INSTALLDIR"
+        Guid="8E51B7F2-4D9C-4A2E-9F1A-6B7D3E8C2A11">
+        <RegistryValue
+          Root="HKMU"
+          Key="Software\Magiczny Moment Event\MagicPhotobooth"
+          Name="FirewallHooksInstalled"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
     <!-- Close hidden headless camera sidecar & kiosk before InstallValidate so upgrades/uninstalls never hit Files-in-Use -->
     <CustomAction
-      Id="StopMagicPhotoboothProcesses"
+      Id="StopCameraSidecar"
       Directory="System64Folder"
-      ExeCommand='[System64Folder]cmd.exe /c "taskkill /IM magicphotobooth-camera.exe /F &amp; taskkill /IM MagicPhotobooth.exe /F"'
+      ExeCommand='[System64Folder]taskkill.exe /IM magicphotobooth-camera.exe /F'
       Execute="immediate"
       Return="ignore" />
 
-    <!-- Idempotently open Windows Defender Firewall TCP 3000, TCP 3443 (HTTPS), and UDP 5353 (mDNS) across all profiles -->
     <CustomAction
-      Id="AddMagicPhotoboothFirewallRule"
+      Id="StopMainApp"
       Directory="System64Folder"
-      ExeCommand='[System64Folder]cmd.exe /s /c "[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot (TCP 3000)" &amp; [System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth LAN Pilot (TCP 3000)" dir=in action=allow protocol=TCP localport=3000 profile=any &amp; [System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot HTTPS (TCP 3443)" &amp; [System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth LAN Pilot HTTPS (TCP 3443)" dir=in action=allow protocol=TCP localport=3443 profile=any &amp; [System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth mDNS (UDP 5353)" &amp; [System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 profile=any"'
+      ExeCommand='[System64Folder]taskkill.exe /IM MagicPhotobooth.exe /F'
+      Execute="immediate"
+      Return="ignore" />
+
+    <!-- Idempotently open Windows Defender Firewall TCP 3000, TCP 3443 (HTTPS), UDP 5353 (mDNS), and app binary across all profiles -->
+    <CustomAction
+      Id="DelFwRuleHttp3000"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot (TCP 3000)"'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+    <CustomAction
+      Id="AddFwRuleHttp3000"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth LAN Pilot (TCP 3000)" dir=in action=allow protocol=TCP localport=3000 profile=any'
       Execute="deferred"
       Impersonate="no"
       Return="ignore" />
 
-    <!-- Remove all firewall rules on full uninstall (keep on upgrade) -->
     <CustomAction
-      Id="RemoveMagicPhotoboothFirewallRule"
+      Id="DelFwRuleHttps3443"
       Directory="System64Folder"
-      ExeCommand='[System64Folder]cmd.exe /s /c "[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot (TCP 3000)" &amp; [System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot HTTPS (TCP 3443)" &amp; [System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth mDNS (UDP 5353)""'
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot HTTPS (TCP 3443)"'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+    <CustomAction
+      Id="AddFwRuleHttps3443"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth LAN Pilot HTTPS (TCP 3443)" dir=in action=allow protocol=TCP localport=3443 profile=any'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <CustomAction
+      Id="DelFwRuleMdns5353"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth mDNS (UDP 5353)"'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+    <CustomAction
+      Id="AddFwRuleMdns5353"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth mDNS (UDP 5353)" dir=in action=allow protocol=UDP localport=5353 profile=any'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <CustomAction
+      Id="DelFwRuleApp"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth App"'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+    <CustomAction
+      Id="AddFwRuleApp"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall add rule name="MagicPhotobooth App" dir=in action=allow program="[INSTALLDIR]MagicPhotobooth.exe" profile=any'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+
+    <!-- Remove all firewall rules on full uninstall (keep during in-place upgrade) -->
+    <CustomAction
+      Id="RemoveFwRuleHttp3000"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot (TCP 3000)"'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+    <CustomAction
+      Id="RemoveFwRuleHttps3443"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth LAN Pilot HTTPS (TCP 3443)"'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+    <CustomAction
+      Id="RemoveFwRuleMdns5353"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth mDNS (UDP 5353)"'
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+    <CustomAction
+      Id="RemoveFwRuleApp"
+      Directory="System64Folder"
+      ExeCommand='[System64Folder]netsh.exe advfirewall firewall delete rule name="MagicPhotobooth App"'
       Execute="deferred"
       Impersonate="no"
       Return="ignore" />
 
     <InstallExecuteSequence>
-      <Custom Action="StopMagicPhotoboothProcesses" Before="InstallValidate" />
-      <Custom Action="AddMagicPhotoboothFirewallRule" After="InstallFiles">NOT REMOVE</Custom>
-      <Custom Action="RemoveMagicPhotoboothFirewallRule" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="StopCameraSidecar" Before="InstallValidate" />
+      <Custom Action="StopMainApp" After="StopCameraSidecar" />
+
+      <Custom Action="DelFwRuleHttp3000" After="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="AddFwRuleHttp3000" After="DelFwRuleHttp3000">NOT REMOVE</Custom>
+      <Custom Action="DelFwRuleHttps3443" After="AddFwRuleHttp3000">NOT REMOVE</Custom>
+      <Custom Action="AddFwRuleHttps3443" After="DelFwRuleHttps3443">NOT REMOVE</Custom>
+      <Custom Action="DelFwRuleMdns5353" After="AddFwRuleHttps3443">NOT REMOVE</Custom>
+      <Custom Action="AddFwRuleMdns5353" After="DelFwRuleMdns5353">NOT REMOVE</Custom>
+      <Custom Action="DelFwRuleApp" After="AddFwRuleMdns5353">NOT REMOVE</Custom>
+      <Custom Action="AddFwRuleApp" After="DelFwRuleApp">NOT REMOVE</Custom>
+
+      <Custom Action="RemoveFwRuleHttp3000" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="RemoveFwRuleHttps3443" After="RemoveFwRuleHttp3000">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="RemoveFwRuleMdns5353" After="RemoveFwRuleHttps3443">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="RemoveFwRuleApp" After="RemoveFwRuleMdns5353">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
     </InstallExecuteSequence>
   </Fragment>
 </Wix>

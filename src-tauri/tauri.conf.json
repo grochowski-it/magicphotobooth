@@ -48,7 +48,8 @@
       "wix": {
         "upgradeCode": "5b18c10b-df0e-5bba-a7da-ef82b1c75119",
         "language": "pl-PL",
-        "fragmentPaths": ["wix/installer-hooks.wxs"]
+        "fragmentPaths": ["wix/installer-hooks.wxs"],
+        "componentGroupRefs": ["InstallerHooksGroup"]
       }
     }
   }
