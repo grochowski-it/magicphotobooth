@@ -1,11 +1,7 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -14,31 +10,34 @@ use uuid::Uuid;
 
 use crate::error::CommandError;
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 /// Default Windows spooler queue name for DNP DS-RX1HS direct ZERO-GUI printing (`ADR-0004`).
 pub const DEFAULT_PRINTER_QUEUE_NAME: &str = "DS-RX1";
 
 /// Maximum number of copies allowed in a single print submission.
 pub const MAX_COPIES: u8 = 6;
 
-/// Default Windows DNP Hot Folder Print v3.4.60 path for Scenario 1 (`10x15` portrait, no cut).
+/// Default Windows DNP Hot Folder Print v3.4.60 path for Scenario 1 (`15x10` landscape, no cut).
 pub const DEFAULT_HFP_4X6_DIR: &str = r"C:\DNP\HotFolderPrint\Prints\s4x6";
 
 /// Default Windows DNP Hot Folder Print v3.4.60 path for Scenario 2 (`5x15` dual strips, auto-cut `CutterMode: 120`).
 pub const DEFAULT_HFP_2X6_DIR: &str = r"C:\DNP\HotFolderPrint\Prints\s6x2_2";
 
 const JPEG_MAGIC_PREFIX: [u8; 3] = [0xFF, 0xD8, 0xFF];
+const INSPECT_TIMEOUT: Duration = Duration::from_secs(5);
+const DIRECT_PRINT_TIMEOUT: Duration = Duration::from_secs(30);
+const TFSM_MAGIC: [u8; 8] = [0x7C, 0x00, 0x00, 0x00, b'T', b'F', b'S', b'M'];
+const TFSM_STRUCT_LEN: usize = 0x7C;
+const TFSM_CUTTER_OFFSET: usize = 0x78;
+const DEVMODEW_DMSIZE_OFFSET: usize = 68;
 
-/// Print layout frozen in Snapshot v8 (`1240 x 1844 px` @ 300 DPI).
+/// Print layout (`1844 x 1240 px` landscape for `portrait_4x6`, `1240 x 1844 px` for `strips_2x6` @ 300 DPI).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum PrintLayout {
-    /// Scenario 1: single `10x15` portrait routed to `4x6 Default` (no cut).
+    /// Scenario 1: full `15x10 cm` landscape (`1844 x 1240 px` @ 300 DPI, `PC`, no cut).
     #[default]
     #[serde(rename = "portrait_4x6")]
     Portrait4x6,
-    /// Scenario 2: two identical `5x15` strips routed to `2x6 Default (DriverCut)` (auto-cut).
+    /// Scenario 2: two identical `5x15 cm` strips (`1240 x 1844 px` @ 300 DPI, `PR_4x6`, auto-cut).
     #[serde(rename = "strips_2x6")]
     Strips2x6,
 }
@@ -53,7 +52,7 @@ impl PrintLayout {
     }
 }
 
-/// Configured DNP Hot Folder Print destination directories.
+/// Configured DNP Hot Folder Print destination directories (Plan B emergency fallback).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HfpFolders {
@@ -135,105 +134,199 @@ pub fn decode_sheet_jpeg(encoded: &str) -> Result<Vec<u8>, CommandError> {
     })
 }
 
-/// Inspects live readiness of the Windows printer queue (`DS-RX1`) without GUI or WMI hangs.
+/// Extracts the OEM XML namespace `(prefix, uri)` from a Windows PrintCapabilities document.
+/// Prefers `xmlns:ns0000` when present, and falls back to any non-standard `xmlns:<prefix>`
+/// namespace declaring `DocumentCUTTERCONTROL` or `DocumentPrintMargin` so driver updates never break.
+pub fn extract_oem_namespace(caps_xml: &str) -> Option<(String, String)> {
+    const PSF_URI: &str =
+        "http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework";
+    const PSK_URI: &str =
+        "http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords";
+    const XSI_URI: &str = "http://www.w3.org/2001/XMLSchema-instance";
+    const XSD_URI: &str = "http://www.w3.org/2001/XMLSchema";
+
+    let mut fallback: Option<(String, String)> = None;
+    let mut rest = caps_xml;
+    while let Some(idx) = rest.find("xmlns:") {
+        let after = &rest[idx + 6..];
+        let Some(eq_idx) = after.find('=') else {
+            break;
+        };
+        let prefix = after[..eq_idx].trim();
+        let after_eq = after[eq_idx + 1..].trim_start();
+        let Some(quote) = after_eq.chars().next().filter(|&c| c == '"' || c == '\'') else {
+            rest = after;
+            continue;
+        };
+        let val_start = &after_eq[1..];
+        let Some(end_q) = val_start.find(quote) else {
+            break;
+        };
+        let uri = val_start[..end_q].trim();
+        rest = &val_start[end_q + 1..];
+
+        if prefix.is_empty()
+            || uri.is_empty()
+            || matches!(uri, PSF_URI | PSK_URI | XSI_URI | XSD_URI)
+            || !prefix
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            continue;
+        }
+
+        let cutter_needle = format!("{prefix}:DocumentCUTTERCONTROL");
+        let margin_needle = format!("{prefix}:DocumentPrintMargin");
+        if caps_xml.contains(&cutter_needle) || caps_xml.contains(&margin_needle) {
+            return Some((prefix.to_owned(), uri.to_owned()));
+        }
+
+        if prefix == "ns0000" || fallback.is_none() {
+            fallback = Some((prefix.to_owned(), uri.to_owned()));
+        }
+    }
+
+    fallback
+}
+
+/// Builds the DNP `DS-RX1` PrintTicket XML using the discovered OEM namespace prefix & URI.
+fn build_dnp_print_ticket_xml(
+    oem_prefix: &str,
+    oem_uri: &str,
+    media_size: &str,
+    cutter_option: &str,
+) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><psf:PrintTicket xmlns:psf="http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework" xmlns:psk="http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords" xmlns:{oem_prefix}="{oem_uri}" version="1"><psf:Feature name="psk:PageMediaSize"><psf:Option name="{oem_prefix}:{media_size}" /></psf:Feature><psf:Feature name="psk:PageOrientation"><psf:Option name="psk:Portrait" /></psf:Feature><psf:Feature name="{oem_prefix}:DocumentPrintMargin"><psf:Option name="{oem_prefix}:MarginOff" /></psf:Feature><psf:Feature name="{oem_prefix}:DocumentCUTTERCONTROL"><psf:Option name="{oem_prefix}:{cutter_option}" /></psf:Feature></psf:PrintTicket>"#
+    )
+}
+
+/// Patches DNP's private `TFSM+0x78` guillotine cutter flag inside a `DEVMODEW` buffer.
+/// Scans starting from `DEVMODEW.dmSize` (offset 68) so public header bytes are never misidentified.
+/// Fails loudly when `cutter_flag == 1` (`strips_2x6`) and the `'TFSM'` signature is absent so
+/// uncut strip media is never silently wasted.
+pub fn patch_tfsm_cutter_flag(devmode: &mut [u8], cutter_flag: u8) -> Result<bool, CommandError> {
+    let start_offset = devmode
+        .get(DEVMODEW_DMSIZE_OFFSET..DEVMODEW_DMSIZE_OFFSET + 2)
+        .map(|b| usize::from(u16::from_le_bytes([b[0], b[1]])))
+        .filter(|&dm_size| dm_size > 0 && dm_size < devmode.len())
+        .unwrap_or(0);
+
+    let tfsm_base = devmode
+        .get(start_offset..)
+        .and_then(|private_area| {
+            private_area
+                .windows(TFSM_MAGIC.len())
+                .position(|w| w == TFSM_MAGIC)
+                .map(|rel| start_offset + rel)
+        })
+        .filter(|&base| base + TFSM_STRUCT_LEN <= devmode.len());
+
+    match tfsm_base {
+        Some(base) => {
+            devmode[base + TFSM_CUTTER_OFFSET] = cutter_flag;
+            devmode[base + TFSM_CUTTER_OFFSET + 1] = 0;
+            devmode[base + TFSM_CUTTER_OFFSET + 2] = 0;
+            devmode[base + TFSM_CUTTER_OFFSET + 3] = 0;
+            Ok(true)
+        }
+        None if cutter_flag != 0 => Err(CommandError::PrinterIo(
+            "Sterownik drukarki nie zawiera bloku OEMDEV 'TFSM' — przerwano druk pasków 2×6, aby nie zmarnować niepociętego papieru."
+                .to_owned(),
+        )),
+        None => {
+            log::warn!(
+                "DNP TFSM OEMDEV block not found in DEVMODE (len={}); continuing for uncut 4x6 print",
+                devmode.len()
+            );
+            Ok(false)
+        }
+    }
+}
+
+/// Decodes Win32 `PRINTER_INFO_2W` `Status` & `Attributes` bitmasks into `DirectPrinterStatus`.
+pub fn build_printer_status_from_flags(
+    queue_name: String,
+    status_flags: u32,
+    attributes: u32,
+    jobs: u32,
+) -> DirectPrinterStatus {
+    const STATUS_ERROR: u32 = 0x0000_0002;
+    const STATUS_PAPER_JAM: u32 = 0x0000_0008;
+    const STATUS_PAPER_OUT: u32 = 0x0000_0010;
+    const STATUS_OFFLINE: u32 = 0x0000_0080;
+    const STATUS_DOOR_OPEN: u32 = 0x0040_0000;
+    const ATTRIBUTE_WORK_OFFLINE: u32 = 0x0000_0400;
+
+    let is_offline =
+        (status_flags & STATUS_OFFLINE) != 0 || (attributes & ATTRIBUTE_WORK_OFFLINE) != 0;
+    let is_in_error = (status_flags & STATUS_ERROR) != 0;
+    let is_out_of_paper = (status_flags & STATUS_PAPER_OUT) != 0;
+    let is_paper_jammed = (status_flags & STATUS_PAPER_JAM) != 0;
+    let is_door_opened = (status_flags & STATUS_DOOR_OPEN) != 0;
+    let ready =
+        !is_offline && !is_in_error && !is_out_of_paper && !is_paper_jammed && !is_door_opened;
+
+    let detail = if ready {
+        "Drukarka gotowa (natywny Win32 ZERO-GUI)".to_owned()
+    } else if is_out_of_paper {
+        "Brak papieru w drukarce DNP".to_owned()
+    } else if is_paper_jammed {
+        "Zacięcie papieru w drukarce DNP".to_owned()
+    } else if is_door_opened {
+        "Otwarta pokrywa drukarki DNP".to_owned()
+    } else if is_offline {
+        "Drukarka jest offline (sprawdź kabel USB i zasilanie)".to_owned()
+    } else {
+        "Drukarka zgłasza błąd (sprawdź stan papieru/pokrywy/USB)".to_owned()
+    };
+
+    DirectPrinterStatus {
+        queue_name,
+        found: true,
+        ready,
+        is_offline,
+        is_in_error,
+        is_out_of_paper,
+        is_paper_jammed,
+        is_door_opened,
+        jobs,
+        detail,
+    }
+}
+
+/// Inspects live readiness of the Windows printer queue (`DS-RX1`) via native Win32 `OpenPrinterW` +
+/// `GetPrinterW` (zero `powershell.exe`, zero `.NET`, bounded by a 5-second timeout).
 pub async fn inspect_direct_printer(
     queue_name: String,
 ) -> Result<DirectPrinterStatus, CommandError> {
-    tokio::task::spawn_blocking(move || {
-        let safe_name = sanitize_ps_single_quoted(&queue_name);
-        let script = format!(
-            "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; \
-             Add-Type -AssemblyName System.Printing; \
-             $srv = New-Object System.Printing.LocalPrintServer; \
-             $q = $srv.GetPrintQueue('{safe_name}'); \
-             $q.Refresh(); \
-             $ready = (-not $q.IsOffline) -and (-not $q.IsInError) -and (-not $q.IsOutOfPaper) -and (-not $q.IsPaperJammed) -and (-not $q.IsDoorOpened); \
-             $obj = @{{ \
-               queueName = $q.Name; \
-               found = $true; \
-               ready = $ready; \
-               isOffline = [bool]$q.IsOffline; \
-               isInError = [bool]$q.IsInError; \
-               isOutOfPaper = [bool]$q.IsOutOfPaper; \
-               isPaperJammed = [bool]$q.IsPaperJammed; \
-               isDoorOpened = [bool]$q.IsDoorOpened; \
-               jobs = [int]$q.NumberOfJobs; \
-               detail = if ($ready) {{ 'Drukarka gotowa (ZERO-GUI)' }} else {{ 'Sprawdź stan drukarki (papier/pokrywa/USB)' }} \
-             }}; \
-             $obj | ConvertTo-Json -Compress"
-        );
+    let queue_for_timeout = queue_name.clone();
+    let task = tokio::task::spawn_blocking(move || inspect_direct_printer_sync(queue_name));
 
-        let encoded = encode_ps_utf16le_base64(&script);
-        let mut cmd = Command::new("powershell.exe");
-        cmd.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-EncodedCommand",
-            &encoded,
-        ]);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-
-        let output = match cmd.output() {
-            Ok(out) => out,
-            Err(err) => {
-                return Ok(DirectPrinterStatus {
-                    queue_name,
-                    found: false,
-                    ready: false,
-                    is_offline: true,
-                    is_in_error: true,
-                    is_out_of_paper: false,
-                    is_paper_jammed: false,
-                    is_door_opened: false,
-                    jobs: 0,
-                    detail: format!("Nie można uruchomić odczytu kolejki: {err}"),
-                });
-            }
-        };
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Ok(DirectPrinterStatus {
-                queue_name,
-                found: false,
-                ready: false,
-                is_offline: true,
-                is_in_error: true,
-                is_out_of_paper: false,
-                is_paper_jammed: false,
-                is_door_opened: false,
-                jobs: 0,
-                detail: format!("Kolejka drukarki niedostępna: {}", stderr.trim()),
-            });
-        }
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        match serde_json::from_str::<DirectPrinterStatus>(stdout.trim()) {
-            Ok(status) => Ok(status),
-            Err(err) => Ok(DirectPrinterStatus {
-                queue_name,
-                found: false,
-                ready: false,
-                is_offline: true,
-                is_in_error: true,
-                is_out_of_paper: false,
-                is_paper_jammed: false,
-                is_door_opened: false,
-                jobs: 0,
-                detail: format!("Niepoprawna odpowiedź statusu drukarki: {err}"),
-            }),
-        }
-    })
-    .await
-    .map_err(|err| CommandError::Internal(format!("direct printer inspect task failed: {err}")))?
+    match tokio::time::timeout(INSPECT_TIMEOUT, task).await {
+        Ok(Ok(status)) => Ok(status),
+        Ok(Err(err)) => Err(CommandError::Internal(format!(
+            "direct printer inspect task failed: {err}"
+        ))),
+        Err(_) => Ok(DirectPrinterStatus {
+            queue_name: queue_for_timeout,
+            found: false,
+            ready: false,
+            is_offline: true,
+            is_in_error: true,
+            is_out_of_paper: false,
+            is_paper_jammed: false,
+            is_door_opened: false,
+            jobs: 0,
+            detail: "Przekroczono czas odpowiedzi bufora wydruku Windows (5 s)".to_owned(),
+        }),
+    }
 }
 
-/// Prints `copies` full-bleed `1240 x 1844 px` (300 DPI) JPEG sheets directly to the Windows
-/// `DS-RX1` print queue via native `PrintTicket` (`PR_4x6` + `MarginOff` + `CUT_STANDARD`/`CUT_2INCH`)
-/// with zero external GUI windows (`ADR-0004`).
+/// Prints `copies` full-bleed 300 DPI JPEG sheets directly to the Windows `DS-RX1` print queue
+/// via native Win32 `PTOpenProvider` + `PTConvertPrintTicketToDevMode` + `TFSM+0x78` + WIC +
+/// GDI `CreateDCW`/`StartDocW`/`StretchDIBits` with zero `powershell.exe`, zero `csc.exe`, and
+/// zero temp files on disk (`ADR-0004`).
 pub async fn print_direct_to_queue(
     queue_name: String,
     layout: PrintLayout,
@@ -242,202 +335,673 @@ pub async fn print_direct_to_queue(
 ) -> Result<PrintJobResult, CommandError> {
     validate_print_input(&jpeg_bytes, copies)?;
 
-    tokio::task::spawn_blocking(move || {
-        let batch_id = Uuid::new_v4().simple().to_string();
-        let short_id = &batch_id[..8];
-        let temp_jpg = std::env::temp_dir().join(format!(
-            "mpb_direct_{}_{short_id}.jpg",
-            layout.file_slug()
-        ));
+    let queue_for_timeout = queue_name.clone();
+    let task = tokio::task::spawn_blocking(move || {
+        print_direct_to_queue_sync(queue_name, layout, jpeg_bytes, copies)
+    });
 
-        {
-            let mut f = File::create(&temp_jpg).map_err(|err| {
-                CommandError::PrinterIo(format!(
-                    "failed creating temp print file {}: {err}",
-                    temp_jpg.display()
-                ))
-            })?;
-            f.write_all(&jpeg_bytes).map_err(|err| {
-                CommandError::PrinterIo(format!("failed writing temp print JPEG: {err}"))
-            })?;
-            f.sync_all().map_err(|err| {
-                CommandError::PrinterIo(format!("failed syncing temp print JPEG: {err}"))
-            })?;
+    match tokio::time::timeout(DIRECT_PRINT_TIMEOUT, task).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(err)) => Err(CommandError::Internal(format!(
+            "direct print task failed: {err}"
+        ))),
+        Err(_) => Err(CommandError::PrinterIo(format!(
+            "Przekroczono limit czasu wysyłki druku na '{queue_for_timeout}' (30 s) — sprawdź bufor wydruku i kabel USB."
+        ))),
+    }
+}
+
+#[cfg(not(windows))]
+fn inspect_direct_printer_sync(queue_name: String) -> DirectPrinterStatus {
+    DirectPrinterStatus {
+        queue_name,
+        found: false,
+        ready: false,
+        is_offline: true,
+        is_in_error: true,
+        is_out_of_paper: false,
+        is_paper_jammed: false,
+        is_door_opened: false,
+        jobs: 0,
+        detail: "Natywny druk Win32 jest obsługiwany wyłącznie na Windows".to_owned(),
+    }
+}
+
+#[cfg(not(windows))]
+fn print_direct_to_queue_sync(
+    _queue_name: String,
+    _layout: PrintLayout,
+    _jpeg_bytes: Vec<u8>,
+    _copies: u8,
+) -> Result<PrintJobResult, CommandError> {
+    Err(CommandError::PrinterIo(
+        "Natywny druk Win32 jest obsługiwany wyłącznie na Windows".to_owned(),
+    ))
+}
+
+#[cfg(windows)]
+mod win32_print {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    use windows::Win32::Foundation::{
+        ERROR_INSUFFICIENT_BUFFER, GlobalFree, HGLOBAL, RPC_E_CHANGED_MODE,
+    };
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDCW, DEVMODEW, DIB_RGB_COLORS, DeleteDC,
+        GDI_ERROR, GetDeviceCaps, HALFTONE, HDC, HORZRES, SRCCOPY, SetBrushOrgEx,
+        SetStretchBltMode, StretchDIBits, VERTRES,
+    };
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory,
+        WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+    };
+    use windows::Win32::Graphics::Printing::PrintTicket::{
+        HPTPROVIDER, PTCloseProvider, PTConvertPrintTicketToDevMode, PTGetPrintCapabilities,
+        PTOpenProvider, PTReleaseMemory, kPTJobScope, kPrinterDefaultDevmode,
+    };
+    use windows::Win32::Graphics::Printing::{
+        ClosePrinter, GetPrinterW, OpenPrinterW, PRINTER_HANDLE, PRINTER_INFO_2W,
+    };
+    use windows::Win32::Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, StartDocW, StartPage};
+    use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize, IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET,
+    };
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    use windows::core::{BSTR, PCWSTR};
+
+    use super::*;
+
+    struct ComGuard {
+        should_uninit: bool,
+    }
+
+    impl ComGuard {
+        fn init_sta() -> Result<Self, CommandError> {
+            let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            if hr.is_ok() {
+                Ok(Self {
+                    should_uninit: true,
+                })
+            } else if hr == RPC_E_CHANGED_MODE {
+                Ok(Self {
+                    should_uninit: false,
+                })
+            } else {
+                Err(CommandError::PrinterIo(format!(
+                    "CoInitializeEx failed: {hr:?}"
+                )))
+            }
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.should_uninit {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    struct PrinterHandleGuard(PRINTER_HANDLE);
+
+    impl Drop for PrinterHandleGuard {
+        fn drop(&mut self) {
+            if !self.0.Value.is_null() {
+                let _ = unsafe { ClosePrinter(self.0) };
+            }
+        }
+    }
+
+    struct PtProviderGuard(HPTPROVIDER);
+
+    impl Drop for PtProviderGuard {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                let _ = unsafe { PTCloseProvider(self.0) };
+            }
+        }
+    }
+
+    struct PtMemoryGuard(*mut c_void);
+
+    impl Drop for PtMemoryGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                let _ = unsafe { PTReleaseMemory(self.0) };
+            }
+        }
+    }
+
+    struct DeviceContextGuard(HDC);
+
+    impl Drop for DeviceContextGuard {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                let _ = unsafe { DeleteDC(self.0) };
+            }
+        }
+    }
+
+    fn to_wide_null(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn create_istream_from_bytes(bytes: &[u8]) -> Result<IStream, CommandError> {
+        if bytes.is_empty() {
+            return unsafe { CreateStreamOnHGlobal(HGLOBAL::default(), true) }.map_err(|err| {
+                CommandError::PrinterIo(format!("CreateStreamOnHGlobal(empty) failed: {err}"))
+            });
         }
 
-        let (media_size, cutter_option, cutter_flag) = match layout {
-            // 15x10 cm landscape (1844x1240 @ 300 DPI) -> matches Canon 3:2 horizontal sensor without cropping faces
-            PrintLayout::Portrait4x6 => ("PC", "CUT_STANDARD", 0u8),
-            // 2x 5x15 cm dual strips (1240x1844 @ 300 DPI) -> guillotine 2-inch cut enabled via TFSM+0x78=1
-            PrintLayout::Strips2x6 => ("PR_4x6", "CUT_2INCH", 1u8),
-        };
-        let safe_queue = sanitize_ps_single_quoted(&queue_name);
-        let safe_path = sanitize_ps_single_quoted(&temp_jpg.to_string_lossy());
+        let hmem = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) }
+            .map_err(|err| CommandError::PrinterIo(format!("GlobalAlloc failed: {err}")))?;
 
-        // Native Win32 GDI print with PTConvertPrintTicketToDevMode + DNP TFSM OEMDEV cutter flag
-        // (offset +0x78 inside the 0x7C-byte 'TFSM' OEMDEV struct). Setting TFSM+0x78=1 instructs
-        // DSRX1RN.DLL to set bit 4 (0x10) of the 12-byte job header so CSJCYLM.DLL sends
-        // `ESC P CNTRL CUTTER 00000120` (2-inch guillotine cut) on DS-RX1 with zero GUI.
-        let script = format!(
-            "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $OutputEncoding=[System.Text.Encoding]::UTF8; \
-             Add-Type -AssemblyName System.Printing, System.Drawing; \
-             $srv = New-Object System.Printing.LocalPrintServer; \
-             $q = $srv.GetPrintQueue('{safe_queue}'); \
-             $q.Refresh(); \
-             if ($q.IsOffline) {{ throw 'Drukarka jest offline (sprawdź USB i zasilanie)'; }}; \
-             if ($q.IsOutOfPaper) {{ throw 'Brak papieru w drukarce DNP'; }}; \
-             if ($q.IsPaperJammed) {{ throw 'Zacięcie papieru w drukarce DNP'; }}; \
-             if ($q.IsDoorOpened) {{ throw 'Otwarta pokrywa drukarki DNP'; }}; \
-             $capsXml = (New-Object System.IO.StreamReader ($q.GetPrintCapabilitiesAsXml())).ReadToEnd(); \
-             $oemMatch = [regex]::Match($capsXml, 'xmlns:ns0000=\"([^\"]+)\"'); \
-             if (-not $oemMatch.Success) {{ throw 'Sterownik drukarki nie zwrócił przestrzeni nazw OEM (DS-RX1)'; }}; \
-             $oemNs = $oemMatch.Groups[1].Value; \
-             $ticketXml = '<?xml version=\"1.0\" encoding=\"UTF-8\"?><psf:PrintTicket xmlns:psf=\"http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework\" xmlns:psk=\"http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords\" xmlns:ns0000=\"' + $oemNs + '\" version=\"1\"><psf:Feature name=\"psk:PageMediaSize\"><psf:Option name=\"ns0000:{media_size}\" /></psf:Feature><psf:Feature name=\"psk:PageOrientation\"><psf:Option name=\"psk:Portrait\" /></psf:Feature><psf:Feature name=\"ns0000:DocumentPrintMargin\"><psf:Option name=\"ns0000:MarginOff\" /></psf:Feature><psf:Feature name=\"ns0000:DocumentCUTTERCONTROL\"><psf:Option name=\"ns0000:{cutter_option}\" /></psf:Feature></psf:PrintTicket>'; \
-             $cs = @'\n\
-using System;\n\
-using System.Drawing;\n\
-using System.Drawing.Drawing2D;\n\
-using System.Runtime.InteropServices;\n\
-using System.Text;\n\
-public static class DnpDirectGdi {{\n\
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]\n\
-    struct DOCINFOW {{\n\
-        public int cbSize;\n\
-        public string lpszDocName;\n\
-        public string lpszOutput;\n\
-        public string lpszDatatype;\n\
-        public uint fwType;\n\
-    }}\n\
-    [DllImport(\"prntvpt.dll\", CharSet = CharSet.Unicode)]\n\
-    static extern int PTOpenProvider(string pszPrinterName, uint dwVersion, out IntPtr phProvider);\n\
-    [DllImport(\"prntvpt.dll\")]\n\
-    static extern int PTCloseProvider(IntPtr hProvider);\n\
-    [DllImport(\"prntvpt.dll\", CharSet = CharSet.Unicode)]\n\
-    static extern int PTConvertPrintTicketToDevMode(IntPtr hProvider, System.Runtime.InteropServices.ComTypes.IStream pPrintTicket, uint baseDevmodeType, uint scope, out uint pcbDevmode, out IntPtr ppDevmode, out string pbstrErrorMessage);\n\
-    [DllImport(\"prntvpt.dll\")]\n\
-    static extern int PTReleaseMemory(IntPtr pBuffer);\n\
-    [DllImport(\"ole32.dll\")]\n\
-    static extern int CreateStreamOnHGlobal(IntPtr hGlobal, bool fDeleteOnRelease, out System.Runtime.InteropServices.ComTypes.IStream ppstm);\n\
-    [DllImport(\"gdi32.dll\", CharSet = CharSet.Unicode)]\n\
-    static extern IntPtr CreateDCW(string pwszDriver, string pwszDevice, string pszPort, IntPtr pdm);\n\
-    [DllImport(\"gdi32.dll\")]\n\
-    static extern bool DeleteDC(IntPtr hdc);\n\
-    [DllImport(\"gdi32.dll\", CharSet = CharSet.Unicode)]\n\
-    static extern int StartDocW(IntPtr hdc, ref DOCINFOW lpdi);\n\
-    [DllImport(\"gdi32.dll\")]\n\
-    static extern int EndDoc(IntPtr hdc);\n\
-    [DllImport(\"gdi32.dll\")]\n\
-    static extern int StartPage(IntPtr hdc);\n\
-    [DllImport(\"gdi32.dll\")]\n\
-    static extern int EndPage(IntPtr hdc);\n\
-    [DllImport(\"gdi32.dll\")]\n\
-    static extern int GetDeviceCaps(IntPtr hdc, int nIndex);\n\
-    public static void PrintCopies(string printer, string xml, string imagePath, byte cutterFlag, int copies) {{\n\
-        IntPtr prov;\n\
-        int hr = PTOpenProvider(printer, 1, out prov);\n\
-        if (hr != 0) throw new Exception(\"PTOpenProvider failed: \" + hr);\n\
-        try {{\n\
-            byte[] xmlBytes = Encoding.UTF8.GetBytes(xml);\n\
-            IntPtr hMem = Marshal.AllocHGlobal(xmlBytes.Length);\n\
-            Marshal.Copy(xmlBytes, 0, hMem, xmlBytes.Length);\n\
-            System.Runtime.InteropServices.ComTypes.IStream stm;\n\
-            CreateStreamOnHGlobal(hMem, true, out stm);\n\
-            uint cb; IntPtr pDm; string err;\n\
-            hr = PTConvertPrintTicketToDevMode(prov, stm, 1, 2, out cb, out pDm, out err);\n\
-            if (hr != 0) throw new Exception(\"PTConvertPrintTicketToDevMode failed: \" + hr + \" \" + err);\n\
-            byte[] dm = new byte[cb];\n\
-            Marshal.Copy(pDm, dm, 0, (int)cb);\n\
-            PTReleaseMemory(pDm);\n\
-            int tfsmBase = -1;\n\
-            for (int i = 0; i <= dm.Length - 124; i++) {{\n\
-                if (dm[i] == 0x7C && dm[i+1] == 0x00 && dm[i+2] == 0x00 && dm[i+3] == 0x00 &&\n\
-                    dm[i+4] == 0x54 && dm[i+5] == 0x46 && dm[i+6] == 0x53 && dm[i+7] == 0x4D) {{\n\
-                    tfsmBase = i; break;\n\
-                }}\n\
-            }}\n\
-            if (tfsmBase >= 0) {{\n\
-                dm[tfsmBase + 0x78] = cutterFlag;\n\
-                dm[tfsmBase + 0x79] = 0;\n\
-                dm[tfsmBase + 0x7A] = 0;\n\
-                dm[tfsmBase + 0x7B] = 0;\n\
-            }}\n\
-            IntPtr pMod = Marshal.AllocHGlobal(dm.Length);\n\
-            try {{\n\
-                Marshal.Copy(dm, 0, pMod, dm.Length);\n\
-                using (Image img = Image.FromFile(imagePath)) {{\n\
-                    for (int c = 1; c <= copies; c++) {{\n\
-                        IntPtr hdc = CreateDCW(\"WINSPOOL\", printer, null, pMod);\n\
-                        if (hdc == IntPtr.Zero) throw new Exception(\"CreateDCW failed for \" + printer);\n\
-                        try {{\n\
-                            int w = GetDeviceCaps(hdc, 8);\n\
-                            int h = GetDeviceCaps(hdc, 10);\n\
-                            var di = new DOCINFOW {{ cbSize = Marshal.SizeOf(typeof(DOCINFOW)), lpszDocName = \"MagicPhotobooth_\" + c }};\n\
-                            if (StartDocW(hdc, ref di) <= 0) throw new Exception(\"StartDocW failed\");\n\
-                            try {{\n\
-                                if (StartPage(hdc) <= 0) throw new Exception(\"StartPage failed\");\n\
-                                using (Graphics g = Graphics.FromHdc(hdc)) {{\n\
-                                    g.PageUnit = GraphicsUnit.Pixel;\n\
-                                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;\n\
-                                    g.SmoothingMode = SmoothingMode.HighQuality;\n\
-                                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;\n\
-                                    g.DrawImage(img, new Rectangle(0, 0, w, h), new Rectangle(0, 0, img.Width, img.Height), GraphicsUnit.Pixel);\n\
-                                }}\n\
-                                EndPage(hdc);\n\
-                            }} finally {{\n\
-                                EndDoc(hdc);\n\
-                            }}\n\
-                        }} finally {{\n\
-                            DeleteDC(hdc);\n\
-                        }}\n\
-                    }}\n\
-                }}\n\
-            }} finally {{\n\
-                Marshal.FreeHGlobal(pMod);\n\
-            }}\n\
-        }} finally {{\n\
-            PTCloseProvider(prov);\n\
-        }}\n\
-    }}\n\
-}}\n\
-'@; \
-             Add-Type -TypeDefinition $cs -ReferencedAssemblies System.Drawing, System.Printing; \
-             [DnpDirectGdi]::PrintCopies('{safe_queue}', $ticketXml, '{safe_path}', {cutter_flag}, {copies}); \
-             Write-Output 'DIRECT_PRINT_OK'"
-        );
+        let ptr = unsafe { GlobalLock(hmem) };
+        if ptr.is_null() {
+            let _ = unsafe { GlobalFree(Some(hmem)) };
+            return Err(CommandError::PrinterIo(
+                "GlobalLock returned null".to_owned(),
+            ));
+        }
 
-        let encoded = encode_ps_utf16le_base64(&script);
-        let mut cmd = Command::new("powershell.exe");
-        cmd.args([
-            "-STA",
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-EncodedCommand",
-            &encoded,
-        ]);
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        unsafe {
+            ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast::<u8>(), bytes.len());
+            let _ = GlobalUnlock(hmem);
+        }
 
-        let result = cmd.output();
-        let _ = fs::remove_file(&temp_jpg);
+        match unsafe { CreateStreamOnHGlobal(hmem, true) } {
+            Ok(stm) => Ok(stm),
+            Err(err) => {
+                let _ = unsafe { GlobalFree(Some(hmem)) };
+                Err(CommandError::PrinterIo(format!(
+                    "CreateStreamOnHGlobal failed: {err}"
+                )))
+            }
+        }
+    }
 
-        let output = result.map_err(|err| {
-            CommandError::PrinterIo(format!("failed launching Windows print spooler helper: {err}"))
+    fn read_istream_to_vec(stream: &IStream) -> Result<Vec<u8>, CommandError> {
+        let mut stat = STATSTG::default();
+        unsafe { stream.Stat(&mut stat, STATFLAG_NONAME) }
+            .map_err(|err| CommandError::PrinterIo(format!("IStream::Stat failed: {err}")))?;
+        let size = usize::try_from(stat.cbSize).map_err(|_| {
+            CommandError::PrinterIo("PrintCapabilities stream size overflow".to_owned())
         })?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let stdout = String::from_utf8_lossy(&output.stdout);
+        if size > 16 * 1024 * 1024 {
             return Err(CommandError::PrinterIo(format!(
-                "direct print to '{queue_name}' failed: {} {}",
-                stderr.trim(),
-                stdout.trim()
+                "PrintCapabilities stream unexpectedly large ({size} bytes)"
             )));
         }
 
+        let mut new_pos = 0u64;
+        unsafe { stream.Seek(0, STREAM_SEEK_SET, Some(&mut new_pos)) }
+            .map_err(|err| CommandError::PrinterIo(format!("IStream::Seek failed: {err}")))?;
+
+        let mut out = vec![0u8; size];
+        let mut offset = 0usize;
+        while offset < size {
+            let remaining = u32::try_from(size - offset).unwrap_or(u32::MAX);
+            let mut read = 0u32;
+            let hr = unsafe {
+                stream.Read(
+                    out[offset..].as_mut_ptr().cast::<c_void>(),
+                    remaining,
+                    Some(&mut read),
+                )
+            };
+            if hr.is_err() {
+                return Err(CommandError::PrinterIo(format!(
+                    "IStream::Read failed: {hr:?}"
+                )));
+            }
+            if read == 0 {
+                break;
+            }
+            offset += read as usize;
+        }
+        out.truncate(offset);
+        Ok(out)
+    }
+
+    pub(super) struct DecodedBgra {
+        pub width: u32,
+        pub height: u32,
+        pub pixels: Vec<u8>,
+    }
+
+    pub(super) fn decode_jpeg_to_bgra_wic(jpeg_bytes: &[u8]) -> Result<DecodedBgra, CommandError> {
+        const MAX_DECODED_RGBA_BYTES: usize = 256 * 1024 * 1024;
+        if jpeg_bytes.len() > MAX_DECODED_RGBA_BYTES || u32::try_from(jpeg_bytes.len()).is_err() {
+            return Err(CommandError::PrinterInvalidInput(format!(
+                "JPEG payload exceeds maximum supported print size ({} bytes)",
+                jpeg_bytes.len()
+            )));
+        }
+
+        let factory: IWICImagingFactory =
+            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
+                .map_err(|err| {
+                    CommandError::PrinterIo(format!("WIC CoCreateInstance failed: {err}"))
+                })?;
+
+        let wic_stream = unsafe { factory.CreateStream() }
+            .map_err(|err| CommandError::PrinterIo(format!("WIC CreateStream failed: {err}")))?;
+
+        unsafe { wic_stream.InitializeFromMemory(jpeg_bytes) }.map_err(|err| {
+            CommandError::PrinterIo(format!("WIC InitializeFromMemory failed: {err}"))
+        })?;
+
+        let decoder = unsafe {
+            factory.CreateDecoderFromStream(
+                &wic_stream,
+                ptr::null(),
+                WICDecodeMetadataCacheOnDemand,
+            )
+        }
+        .map_err(|err| {
+            CommandError::PrinterInvalidInput(format!("WIC JPEG decode failed: {err}"))
+        })?;
+
+        let frame = unsafe { decoder.GetFrame(0) }.map_err(|err| {
+            CommandError::PrinterInvalidInput(format!("WIC GetFrame failed: {err}"))
+        })?;
+
+        let mut width = 0u32;
+        let mut height = 0u32;
+        unsafe { frame.GetSize(&mut width, &mut height) }
+            .map_err(|err| CommandError::PrinterIo(format!("WIC GetSize failed: {err}")))?;
+
+        if width == 0 || height == 0 {
+            return Err(CommandError::PrinterInvalidInput(
+                "JPEG has zero dimensions".to_owned(),
+            ));
+        }
+
+        let converter = unsafe { factory.CreateFormatConverter() }.map_err(|err| {
+            CommandError::PrinterIo(format!("WIC CreateFormatConverter failed: {err}"))
+        })?;
+
+        unsafe {
+            converter.Initialize(
+                &frame,
+                &GUID_WICPixelFormat32bppBGRA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeCustom,
+            )
+        }
+        .map_err(|err| {
+            CommandError::PrinterIo(format!("WIC FormatConverter::Initialize failed: {err}"))
+        })?;
+
+        let stride = width
+            .checked_mul(4)
+            .ok_or_else(|| CommandError::PrinterIo("WIC stride overflow".to_owned()))?;
+        let buf_len_u32 = stride
+            .checked_mul(height)
+            .ok_or_else(|| CommandError::PrinterIo("WIC pixel buffer u32 overflow".to_owned()))?;
+        let buf_len = buf_len_u32 as usize;
+        if buf_len > MAX_DECODED_RGBA_BYTES {
+            return Err(CommandError::PrinterInvalidInput(format!(
+                "decoded JPEG bitmap too large ({width}x{height} = {buf_len} bytes)"
+            )));
+        }
+        let mut pixels = vec![0u8; buf_len];
+
+        unsafe { converter.CopyPixels(ptr::null(), stride, &mut pixels) }
+            .map_err(|err| CommandError::PrinterIo(format!("WIC CopyPixels failed: {err}")))?;
+
+        Ok(DecodedBgra {
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    pub(super) fn inspect_direct_printer_sync(queue_name: String) -> DirectPrinterStatus {
+        let wide_name = to_wide_null(&queue_name);
+        let mut handle = PRINTER_HANDLE::default();
+
+        if let Err(err) = unsafe { OpenPrinterW(PCWSTR(wide_name.as_ptr()), &mut handle, None) } {
+            return DirectPrinterStatus {
+                queue_name,
+                found: false,
+                ready: false,
+                is_offline: true,
+                is_in_error: true,
+                is_out_of_paper: false,
+                is_paper_jammed: false,
+                is_door_opened: false,
+                jobs: 0,
+                detail: format!("Kolejka drukarki niedostępna: {err}"),
+            };
+        }
+        let _guard = PrinterHandleGuard(handle);
+
+        let mut needed = 0u32;
+        let first_res = unsafe { GetPrinterW(handle, 2, None, &mut needed) };
+        if let Err(err) = first_res
+            && err.code() != ERROR_INSUFFICIENT_BUFFER.to_hresult()
+        {
+            return DirectPrinterStatus {
+                queue_name,
+                found: false,
+                ready: false,
+                is_offline: true,
+                is_in_error: true,
+                is_out_of_paper: false,
+                is_paper_jammed: false,
+                is_door_opened: false,
+                jobs: 0,
+                detail: format!("Nie można odczytać rozmiaru statusu drukarki: {err}"),
+            };
+        }
+
+        if (needed as usize) < std::mem::size_of::<PRINTER_INFO_2W>() {
+            return DirectPrinterStatus {
+                queue_name,
+                found: false,
+                ready: false,
+                is_offline: true,
+                is_in_error: true,
+                is_out_of_paper: false,
+                is_paper_jammed: false,
+                is_door_opened: false,
+                jobs: 0,
+                detail: "Sterownik zwrócił niekompletny rekord PRINTER_INFO_2W".to_owned(),
+            };
+        }
+
+        // Allocate aligned u64 words so casting to `*const PRINTER_INFO_2W` satisfies alignment.
+        let words = (needed as usize).div_ceil(std::mem::size_of::<u64>());
+        let mut aligned_buf = vec![0u64; words];
+        let byte_slice = unsafe {
+            std::slice::from_raw_parts_mut(aligned_buf.as_mut_ptr().cast::<u8>(), needed as usize)
+        };
+
+        let mut written = 0u32;
+        if let Err(err) = unsafe { GetPrinterW(handle, 2, Some(byte_slice), &mut written) } {
+            return DirectPrinterStatus {
+                queue_name,
+                found: false,
+                ready: false,
+                is_offline: true,
+                is_in_error: true,
+                is_out_of_paper: false,
+                is_paper_jammed: false,
+                is_door_opened: false,
+                jobs: 0,
+                detail: format!("Nie można odczytać statusu kolejki Windows: {err}"),
+            };
+        }
+
+        let info = unsafe { &*aligned_buf.as_ptr().cast::<PRINTER_INFO_2W>() };
+        build_printer_status_from_flags(queue_name, info.Status, info.Attributes, info.cJobs)
+    }
+
+    pub(super) fn print_direct_to_queue_sync(
+        queue_name: String,
+        layout: PrintLayout,
+        jpeg_bytes: Vec<u8>,
+        copies: u8,
+    ) -> Result<PrintJobResult, CommandError> {
+        let _com = ComGuard::init_sta()?;
+
+        let status = inspect_direct_printer_sync(queue_name.clone());
+        if !status.found {
+            return Err(CommandError::PrinterIo(status.detail));
+        }
+        if status.is_offline {
+            return Err(CommandError::PrinterIo(
+                "Drukarka jest offline (sprawdź USB i zasilanie)".to_owned(),
+            ));
+        }
+        if status.is_in_error {
+            return Err(CommandError::PrinterIo(
+                "Drukarka DNP jest w stanie błędu (sprawdź panel i bufor wydruku)".to_owned(),
+            ));
+        }
+        if status.is_out_of_paper {
+            return Err(CommandError::PrinterIo(
+                "Brak papieru w drukarce DNP".to_owned(),
+            ));
+        }
+        if status.is_paper_jammed {
+            return Err(CommandError::PrinterIo(
+                "Zacięcie papieru w drukarce DNP".to_owned(),
+            ));
+        }
+        if status.is_door_opened {
+            return Err(CommandError::PrinterIo(
+                "Otwarta pokrywa drukarki DNP".to_owned(),
+            ));
+        }
+
+        let decoded = decode_jpeg_to_bgra_wic(&jpeg_bytes)?;
+        let (media_size, cutter_option, cutter_flag) = match layout {
+            PrintLayout::Portrait4x6 => ("PC", "CUT_STANDARD", 0u8),
+            PrintLayout::Strips2x6 => ("PR_4x6", "CUT_2INCH", 1u8),
+        };
+
+        let wide_queue = to_wide_null(&queue_name);
+        let provider =
+            unsafe { PTOpenProvider(PCWSTR(wide_queue.as_ptr()), 1) }.map_err(|err| {
+                CommandError::PrinterIo(format!("PTOpenProvider('{queue_name}') failed: {err}"))
+            })?;
+        let _provider_guard = PtProviderGuard(provider);
+
+        let caps_stream = create_istream_from_bytes(&[])?;
+        let mut caps_err = BSTR::new();
+        unsafe { PTGetPrintCapabilities(provider, None, &caps_stream, Some(&mut caps_err)) }
+            .map_err(|err| {
+                CommandError::PrinterIo(format!(
+                    "PTGetPrintCapabilities failed: {err} ({caps_err})"
+                ))
+            })?;
+
+        let caps_bytes = read_istream_to_vec(&caps_stream)?;
+        let caps_xml = String::from_utf8_lossy(&caps_bytes);
+        let (oem_prefix, oem_uri) = extract_oem_namespace(&caps_xml).ok_or_else(|| {
+            CommandError::PrinterIo(
+                "Sterownik drukarki nie zwrócił przestrzeni nazw OEM (DS-RX1)".to_owned(),
+            )
+        })?;
+
+        let ticket_xml =
+            build_dnp_print_ticket_xml(&oem_prefix, &oem_uri, media_size, cutter_option);
+        let ticket_stream = create_istream_from_bytes(ticket_xml.as_bytes())?;
+
+        let mut cb_devmode = 0u32;
+        let mut raw_devmode_ptr = ptr::null_mut();
+        let mut conv_err = BSTR::new();
+        unsafe {
+            PTConvertPrintTicketToDevMode(
+                provider,
+                &ticket_stream,
+                kPrinterDefaultDevmode,
+                kPTJobScope,
+                &mut cb_devmode,
+                &mut raw_devmode_ptr,
+                Some(&mut conv_err),
+            )
+        }
+        .map_err(|err| {
+            CommandError::PrinterIo(format!(
+                "PTConvertPrintTicketToDevMode failed: {err} ({conv_err})"
+            ))
+        })?;
+        let _dm_guard = PtMemoryGuard(raw_devmode_ptr.cast::<c_void>());
+
+        if raw_devmode_ptr.is_null() || (cb_devmode as usize) < std::mem::size_of::<DEVMODEW>() {
+            return Err(CommandError::PrinterIo(format!(
+                "PTConvertPrintTicketToDevMode returned invalid DEVMODE buffer ({cb_devmode} B)"
+            )));
+        }
+
+        // Copy DEVMODEW into an 8-byte aligned buffer so patching and `*const DEVMODEW` are safe.
+        let dm_len = cb_devmode as usize;
+        let mut aligned_dm = vec![0u64; dm_len.div_ceil(std::mem::size_of::<u64>())];
+        let dm_bytes = unsafe {
+            let slice =
+                std::slice::from_raw_parts_mut(aligned_dm.as_mut_ptr().cast::<u8>(), dm_len);
+            ptr::copy_nonoverlapping(raw_devmode_ptr.cast::<u8>(), slice.as_mut_ptr(), dm_len);
+            slice
+        };
+
+        let _tfsm_patched = patch_tfsm_cutter_flag(dm_bytes, cutter_flag)?;
+
+        let wide_driver = to_wide_null("WINSPOOL");
+        let batch_id = Uuid::new_v4().simple().to_string();
+        let short_id = &batch_id[..8];
+
+        let src_w = i32::try_from(decoded.width)
+            .map_err(|_| CommandError::PrinterInvalidInput("JPEG width overflow".to_owned()))?;
+        let src_h = i32::try_from(decoded.height)
+            .map_err(|_| CommandError::PrinterInvalidInput("JPEG height overflow".to_owned()))?;
+
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: u32::try_from(std::mem::size_of::<BITMAPINFOHEADER>()).unwrap_or(40),
+                biWidth: src_w,
+                biHeight: -src_h, // Top-down DIB matching WIC CopyPixels layout
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                biSizeImage: 0,
+                biXPelsPerMeter: 11811, // 300 DPI
+                biYPelsPerMeter: 11811, // 300 DPI
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [Default::default()],
+        };
+
+        for copy_idx in 1..=copies {
+            let hdc = unsafe {
+                CreateDCW(
+                    PCWSTR(wide_driver.as_ptr()),
+                    PCWSTR(wide_queue.as_ptr()),
+                    PCWSTR::null(),
+                    Some(aligned_dm.as_ptr().cast::<DEVMODEW>()),
+                )
+            };
+            if hdc.is_invalid() {
+                return Err(CommandError::PrinterIo(format!(
+                    "CreateDCW failed for '{queue_name}' (copy {copy_idx}/{copies})"
+                )));
+            }
+            let _dc_guard = DeviceContextGuard(hdc);
+
+            let dst_w = unsafe { GetDeviceCaps(Some(hdc), HORZRES) };
+            let dst_h = unsafe { GetDeviceCaps(Some(hdc), VERTRES) };
+            if dst_w <= 0 || dst_h <= 0 {
+                return Err(CommandError::PrinterIo(format!(
+                    "GetDeviceCaps returned invalid dimensions {dst_w}x{dst_h} for '{queue_name}'"
+                )));
+            }
+
+            if copy_idx == 1 {
+                log::info!(
+                    "direct print DS-RX1 ({:?}): src={}x{} dst={}x{} cutter_flag={}",
+                    layout,
+                    src_w,
+                    src_h,
+                    dst_w,
+                    dst_h,
+                    cutter_flag
+                );
+                if (src_w > src_h) != (dst_w > dst_h) {
+                    log::warn!(
+                        "printer orientation mismatch detected: image={}x{} vs device={}x{}",
+                        src_w,
+                        src_h,
+                        dst_w,
+                        dst_h
+                    );
+                }
+            }
+
+            let doc_name = to_wide_null(&format!("MagicPhotobooth_{short_id}_{copy_idx}"));
+            let doc_info = DOCINFOW {
+                cbSize: i32::try_from(std::mem::size_of::<DOCINFOW>()).unwrap_or(0),
+                lpszDocName: PCWSTR(doc_name.as_ptr()),
+                lpszOutput: PCWSTR::null(),
+                lpszDatatype: PCWSTR::null(),
+                fwType: 0,
+            };
+
+            if unsafe { StartDocW(hdc, &doc_info) } <= 0 {
+                return Err(CommandError::PrinterIo(format!(
+                    "StartDocW failed for '{queue_name}' (copy {copy_idx}/{copies})"
+                )));
+            }
+
+            let page_res = (|| -> Result<(), CommandError> {
+                if unsafe { StartPage(hdc) } <= 0 {
+                    return Err(CommandError::PrinterIo(format!(
+                        "StartPage failed for '{queue_name}' (copy {copy_idx}/{copies})"
+                    )));
+                }
+
+                unsafe {
+                    let _ = SetStretchBltMode(hdc, HALFTONE);
+                    let _ = SetBrushOrgEx(hdc, 0, 0, None);
+                }
+
+                let lines = unsafe {
+                    StretchDIBits(
+                        hdc,
+                        0,
+                        0,
+                        dst_w,
+                        dst_h,
+                        0,
+                        0,
+                        src_w,
+                        src_h,
+                        Some(decoded.pixels.as_ptr().cast::<c_void>()),
+                        &bmi,
+                        DIB_RGB_COLORS,
+                        SRCCOPY,
+                    )
+                };
+                if lines <= 0 || lines == GDI_ERROR {
+                    return Err(CommandError::PrinterIo(format!(
+                        "StretchDIBits failed (ret={lines}) for '{queue_name}' (copy {copy_idx}/{copies})"
+                    )));
+                }
+
+                if unsafe { EndPage(hdc) } <= 0 {
+                    return Err(CommandError::PrinterIo(format!(
+                        "EndPage failed for '{queue_name}' (copy {copy_idx}/{copies})"
+                    )));
+                }
+                Ok(())
+            })();
+
+            if let Err(err) = page_res {
+                let _ = unsafe { AbortDoc(hdc) };
+                return Err(err);
+            }
+
+            if unsafe { EndDoc(hdc) } <= 0 {
+                return Err(CommandError::PrinterIo(format!(
+                    "EndDoc failed for '{queue_name}' (copy {copy_idx}/{copies})"
+                )));
+            }
+        }
+
         let written_files = (1..=copies)
-            .map(|idx| format!("job_{idx:02}_of_{copies:02}_{}_{short_id}", layout.file_slug()))
+            .map(|idx| {
+                format!(
+                    "job_{idx:02}_of_{copies:02}_{}_{short_id}",
+                    layout.file_slug()
+                )
+            })
             .collect();
 
         Ok(PrintJobResult {
@@ -446,22 +1010,11 @@ public static class DnpDirectGdi {{\n\
             copies_written: copies,
             written_files,
         })
-    })
-    .await
-    .map_err(|err| CommandError::Internal(format!("direct print task failed: {err}")))?
-}
-
-fn sanitize_ps_single_quoted(input: &str) -> String {
-    input.replace('\'', "''")
-}
-
-fn encode_ps_utf16le_base64(script: &str) -> String {
-    let mut bytes = Vec::with_capacity(script.len() * 2);
-    for unit in script.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
     }
-    STANDARD.encode(&bytes)
 }
+
+#[cfg(windows)]
+use win32_print::{inspect_direct_printer_sync, print_direct_to_queue_sync};
 
 /// Checks whether both configured HFP folders exist on disk without blocking the async runtime.
 pub async fn inspect_hfp_folders(folders: HfpFolders) -> Result<HfpFolderStatus, CommandError> {
@@ -598,6 +1151,74 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn extracts_oem_namespace_for_ns0000_and_alternate_prefixes() {
+        let standard_caps = r#"<psf:PrintCapabilities xmlns:psf="http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework" xmlns:psk="http://schemas.microsoft.com/windows/2003/08/printing/printschemakeywords" xmlns:ns0000="http://schemas.dnp.co.jp/printing/dsrx1"><psf:Feature name="ns0000:DocumentCUTTERCONTROL" /></psf:PrintCapabilities>"#;
+        assert_eq!(
+            extract_oem_namespace(standard_caps),
+            Some((
+                "ns0000".to_owned(),
+                "http://schemas.dnp.co.jp/printing/dsrx1".to_owned()
+            ))
+        );
+
+        let alt_caps = r#"<psf:PrintCapabilities xmlns:psf="http://schemas.microsoft.com/windows/2003/08/printing/printschemaframework" xmlns:dnp1="http://schemas.dnp.co.jp/rx1hs"><psf:Feature name="dnp1:DocumentPrintMargin" /></psf:PrintCapabilities>"#;
+        assert_eq!(
+            extract_oem_namespace(alt_caps),
+            Some((
+                "dnp1".to_owned(),
+                "http://schemas.dnp.co.jp/rx1hs".to_owned()
+            ))
+        );
+
+        assert_eq!(extract_oem_namespace("<psf:PrintCapabilities />"), None);
+    }
+
+    #[test]
+    fn patches_tfsm_cutter_flag_after_dmsize_and_rejects_missing_block_for_strips() {
+        let mut devmode = vec![0u8; 220 + 0x7C];
+        // Set DEVMODEW.dmSize = 220 at offset 68.
+        devmode[DEVMODEW_DMSIZE_OFFSET..DEVMODEW_DMSIZE_OFFSET + 2]
+            .copy_from_slice(&220u16.to_le_bytes());
+        // Put TFSM header at offset 220 (start of private driver area).
+        devmode[220..228].copy_from_slice(&TFSM_MAGIC);
+        devmode[220 + 0x78..220 + 0x7C].copy_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD]);
+
+        let patched = patch_tfsm_cutter_flag(&mut devmode, 1).expect("TFSM patch should succeed");
+        assert!(patched);
+        assert_eq!(&devmode[220 + 0x78..220 + 0x7C], &[1, 0, 0, 0]);
+
+        // Missing TFSM must fail loudly for 2x6 strips (cutter_flag = 1).
+        let mut no_tfsm = vec![0u8; 320];
+        no_tfsm[DEVMODEW_DMSIZE_OFFSET..DEVMODEW_DMSIZE_OFFSET + 2]
+            .copy_from_slice(&220u16.to_le_bytes());
+        let err = patch_tfsm_cutter_flag(&mut no_tfsm, 1)
+            .expect_err("missing TFSM must error when guillotine cut is required");
+        assert!(matches!(err, CommandError::PrinterIo(_)));
+
+        // Missing TFSM for uncut 4x6 (cutter_flag = 0) degrades gracefully.
+        let ok_uncut = patch_tfsm_cutter_flag(&mut no_tfsm, 0)
+            .expect("missing TFSM allowed when no cut requested");
+        assert!(!ok_uncut);
+    }
+
+    #[test]
+    fn decodes_win32_printer_status_bitmasks_accurately() {
+        let ready = build_printer_status_from_flags("DS-RX1".to_owned(), 0, 0, 0);
+        assert!(ready.found && ready.ready && !ready.is_offline && !ready.is_in_error);
+
+        let offline = build_printer_status_from_flags("DS-RX1".to_owned(), 0, 0x0000_0400, 2);
+        assert!(!offline.ready && offline.is_offline && offline.jobs == 2);
+
+        let error_and_paper =
+            build_printer_status_from_flags("DS-RX1".to_owned(), 0x0000_0002 | 0x0000_0010, 0, 1);
+        assert!(
+            !error_and_paper.ready
+                && error_and_paper.is_in_error
+                && error_and_paper.is_out_of_paper
+        );
     }
 
     #[tokio::test]

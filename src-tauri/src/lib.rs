@@ -19,8 +19,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{Mutex, Notify};
 
 use crate::archive::{
-    ArchivePaths, DEFAULT_ARCHIVE_ROOT, ensure_archive_dirs, list_archive_jpegs, read_archive_jpeg,
-    resolve_archive_paths, save_archive_jpeg, save_frame_template, today_date_prefix,
+    ArchivePaths, DEFAULT_ARCHIVE_ROOT, delete_custom_frame, ensure_archive_dirs,
+    list_archive_jpegs, load_custom_frame, read_archive_jpeg, resolve_archive_paths,
+    save_archive_jpeg, save_custom_frame, save_frame_template, today_date_prefix,
 };
 use crate::camera::{
     CameraClient, CameraPreflightSeverity, CameraPreflightWarning, CameraStatus,
@@ -44,9 +45,17 @@ use crate::remote::{
 };
 use crate::tls::HTTPS_PORT;
 
+/// Pinned local date + event name for the active session so late-night weddings crossing midnight
+/// never split RAW/Wydruki across two folders mid-party.
+struct ArchiveSession {
+    date_prefix: String,
+    event_name: String,
+}
+
 /// Distinct managed state wrappers (Tauri keys state by concrete Rust type).
 struct PrinterQueueState(Mutex<String>);
-struct ArchiveEventState(Mutex<String>);
+struct ArchiveEventState(Mutex<ArchiveSession>);
+struct AppDataDirState(PathBuf);
 struct NetworkRefreshState(Arc<Notify>);
 struct MdnsSlotState(Arc<StdMutex<Option<MdnsAdvertiser>>>);
 struct CameraPreflightAlertState(Mutex<HashSet<String>>);
@@ -227,10 +236,13 @@ async fn camera_captured_image(
     _auto_denoise: Option<bool>,
 ) -> Result<Response, CommandError> {
     let bytes = camera.fetch_captured_image(&filename).await?;
-    let event_name = archive_event.0.lock().await.clone();
+    let (date_prefix, event_name) = {
+        let guard = archive_event.0.lock().await;
+        (guard.date_prefix.clone(), guard.event_name.clone())
+    };
     let paths = resolve_archive_paths(
         &PathBuf::from(DEFAULT_ARCHIVE_ROOT),
-        &today_date_prefix(),
+        &date_prefix,
         &event_name,
     );
 
@@ -332,21 +344,29 @@ async fn printer_submit_sheet(
     sheet_jpeg_base64: String,
 ) -> Result<PrintJobResult, CommandError> {
     let queue = queue_name.0.lock().await.clone();
-    let event_name = archive_event.0.lock().await.clone();
+    let (date_prefix, event_name) = {
+        let guard = archive_event.0.lock().await;
+        (guard.date_prefix.clone(), guard.event_name.clone())
+    };
     let jpeg_bytes = decode_sheet_jpeg(&sheet_jpeg_base64)?;
 
     let paths = resolve_archive_paths(
         &PathBuf::from(DEFAULT_ARCHIVE_ROOT),
-        &today_date_prefix(),
+        &date_prefix,
         &event_name,
     );
-    if let Err(err) = save_archive_jpeg(
-        PathBuf::from(paths.prints_dir),
-        format!("wydruk_{}", layout.file_slug()),
-        jpeg_bytes.clone(),
-    )
-    .await
-    {
+
+    // Archive composed sheet to Wydruki/ concurrently with native Win32 direct printing.
+    let (archive_res, res) = tokio::join!(
+        save_archive_jpeg(
+            PathBuf::from(paths.prints_dir),
+            format!("wydruk_{}", layout.file_slug()),
+            jpeg_bytes.clone(),
+        ),
+        print_direct_to_queue(queue.clone(), layout, jpeg_bytes, copies),
+    );
+
+    if let Err(err) = archive_res {
         diagnostics.lock().await.push(
             DiagnosticLevel::Error,
             "archive",
@@ -354,7 +374,6 @@ async fn printer_submit_sheet(
         );
     }
 
-    let res = print_direct_to_queue(queue.clone(), layout, jpeg_bytes, copies).await;
     match &res {
         Ok(job) => {
             diagnostics.lock().await.push(
@@ -568,13 +587,11 @@ async fn orchestrator_set_autostart(enabled: bool) -> Result<bool, CommandError>
 async fn archive_get_paths(
     archive_event: State<'_, ArchiveEventState>,
 ) -> Result<ArchivePaths, CommandError> {
-    let event_name = archive_event.0.lock().await.clone();
-    ensure_archive_dirs(
-        PathBuf::from(DEFAULT_ARCHIVE_ROOT),
-        today_date_prefix(),
-        event_name,
-    )
-    .await
+    let (date_prefix, event_name) = {
+        let guard = archive_event.0.lock().await;
+        (guard.date_prefix.clone(), guard.event_name.clone())
+    };
+    ensure_archive_dirs(PathBuf::from(DEFAULT_ARCHIVE_ROOT), date_prefix, event_name).await
 }
 
 #[tauri::command]
@@ -582,26 +599,25 @@ async fn archive_set_event_name(
     archive_event: State<'_, ArchiveEventState>,
     event_name: String,
 ) -> Result<ArchivePaths, CommandError> {
-    {
+    let date_prefix = {
         let mut guard = archive_event.0.lock().await;
-        *guard = event_name.clone();
-    }
-    ensure_archive_dirs(
-        PathBuf::from(DEFAULT_ARCHIVE_ROOT),
-        today_date_prefix(),
-        event_name,
-    )
-    .await
+        guard.event_name = event_name.clone();
+        guard.date_prefix.clone()
+    };
+    ensure_archive_dirs(PathBuf::from(DEFAULT_ARCHIVE_ROOT), date_prefix, event_name).await
 }
 
 #[tauri::command]
 async fn archive_list_raw_photos(
     archive_event: State<'_, ArchiveEventState>,
 ) -> Result<Vec<String>, CommandError> {
-    let event_name = archive_event.0.lock().await.clone();
+    let (date_prefix, event_name) = {
+        let guard = archive_event.0.lock().await;
+        (guard.date_prefix.clone(), guard.event_name.clone())
+    };
     let paths = resolve_archive_paths(
         &PathBuf::from(DEFAULT_ARCHIVE_ROOT),
-        &today_date_prefix(),
+        &date_prefix,
         &event_name,
     );
     list_archive_jpegs(PathBuf::from(paths.raw_dir)).await
@@ -612,10 +628,13 @@ async fn archive_read_raw_photo(
     archive_event: State<'_, ArchiveEventState>,
     filename: String,
 ) -> Result<Response, CommandError> {
-    let event_name = archive_event.0.lock().await.clone();
+    let (date_prefix, event_name) = {
+        let guard = archive_event.0.lock().await;
+        (guard.date_prefix.clone(), guard.event_name.clone())
+    };
     let paths = resolve_archive_paths(
         &PathBuf::from(DEFAULT_ARCHIVE_ROOT),
-        &today_date_prefix(),
+        &date_prefix,
         &event_name,
     );
     let bytes = read_archive_jpeg(PathBuf::from(paths.raw_dir), filename).await?;
@@ -636,6 +655,31 @@ async fn archive_save_frame_template(
         format!("Zapisano szablon ramki PNG: {saved_path}"),
     );
     Ok(saved_path)
+}
+
+#[tauri::command]
+async fn archive_save_custom_frame(
+    app_data_dir: State<'_, AppDataDirState>,
+    slot: String,
+    png_base64: String,
+) -> Result<String, CommandError> {
+    save_custom_frame(app_data_dir.0.clone(), slot, png_base64).await
+}
+
+#[tauri::command]
+async fn archive_load_custom_frame(
+    app_data_dir: State<'_, AppDataDirState>,
+    slot: String,
+) -> Result<Option<String>, CommandError> {
+    load_custom_frame(app_data_dir.0.clone(), slot).await
+}
+
+#[tauri::command]
+async fn archive_delete_custom_frame(
+    app_data_dir: State<'_, AppDataDirState>,
+    slot: String,
+) -> Result<(), CommandError> {
+    delete_custom_frame(app_data_dir.0.clone(), slot).await
 }
 
 async fn sync_hotspot_into_remote(
@@ -792,7 +836,10 @@ pub fn run() {
 
     let camera_for_boot = camera_client.clone();
     let printer_queue = PrinterQueueState(Mutex::new(DEFAULT_PRINTER_QUEUE_NAME.to_owned()));
-    let archive_event = ArchiveEventState(Mutex::new(String::new()));
+    let archive_event = ArchiveEventState(Mutex::new(ArchiveSession {
+        date_prefix: today_date_prefix(),
+        event_name: String::new(),
+    }));
     let printer_folders = Mutex::new(HfpFolders::default());
     let remote_state = Arc::new(Mutex::new(RemoteState::new(REMOTE_PORT)));
     let remote_state_for_setup = Arc::clone(&remote_state);
@@ -841,6 +888,7 @@ pub fn run() {
                 .path()
                 .app_local_data_dir()
                 .unwrap_or_else(|_| fallback_app_data_dir());
+            app.manage(AppDataDirState(app_data_dir.clone()));
             let sidecar_log_dir = app
                 .path()
                 .app_log_dir()
@@ -975,6 +1023,9 @@ pub fn run() {
             archive_list_raw_photos,
             archive_read_raw_photo,
             archive_save_frame_template,
+            archive_save_custom_frame,
+            archive_load_custom_frame,
+            archive_delete_custom_frame,
             orchestrator_exit_to_desktop,
         ]);
 

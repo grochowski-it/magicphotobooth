@@ -21,9 +21,17 @@ pub enum CommandError {
     #[error("invalid print input: {0}")]
     PrinterInvalidInput(String),
 
-    /// Filesystem I/O failure while writing print copies to the hot folder.
+    /// Filesystem I/O failure while writing print copies to the hot folder or spooler.
     #[error("printer file write failed: {0}")]
     PrinterIo(String),
+
+    /// Invalid archive filename, slot, or media payload.
+    #[error("invalid archive input: {0}")]
+    ArchiveInvalidInput(String),
+
+    /// Filesystem I/O failure while reading or writing event archive / custom frames.
+    #[error("archive I/O failed: {0}")]
+    ArchiveIo(String),
 
     /// Invalid hotspot SSID or WPA2 passphrase configuration (`ADR-0007`).
     #[error("invalid hotspot configuration: {0}")]

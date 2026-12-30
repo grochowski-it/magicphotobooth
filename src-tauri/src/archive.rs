@@ -3,6 +3,8 @@ use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -14,7 +16,12 @@ pub const DEFAULT_ARCHIVE_ROOT: &str = r"C:\Zapisy z fotobudki";
 /// Subdirectory under the archive root where downloaded PNG frame templates are stored.
 pub const FRAME_TEMPLATES_SUBDIR: &str = "Szablony ramek";
 
+/// Subdirectory under `app_local_data_dir` where custom operator PNG frames are persisted
+/// (kept outside WebView2's 5 MB `localStorage` quota).
+pub const CUSTOM_FRAMES_SUBDIR: &str = "frames";
+
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+const MAX_PNG_BYTES: usize = 25 * 1024 * 1024;
 
 /// Snapshot of the active event archive directory paths.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -28,6 +35,7 @@ pub struct ArchivePaths {
 }
 
 /// Sanitizes an optional Polish event name for safe Windows directory names.
+/// Truncates to 64 characters *before* trimming trailing dots/spaces so Windows never strips them.
 pub fn sanitize_event_name(raw: &str) -> String {
     let cleaned: String = raw
         .trim()
@@ -39,17 +47,12 @@ pub fn sanitize_event_name(raw: &str) -> String {
         })
         .collect();
 
-    cleaned
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim_end_matches('.')
-        .chars()
-        .take(64)
-        .collect()
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let truncated: String = collapsed.chars().take(64).collect();
+    truncated.trim_end_matches(['.', ' ']).to_owned()
 }
 
-/// Builds `YYYY-MM-DD` (UTC/local-safe civil date without external crates) + optional event name.
+/// Builds `YYYY-MM-DD` + optional event name.
 pub fn build_event_folder_name(date_prefix: &str, event_name: &str) -> String {
     let safe_name = sanitize_event_name(event_name);
     if safe_name.is_empty() {
@@ -59,13 +62,21 @@ pub fn build_event_folder_name(date_prefix: &str, event_name: &str) -> String {
     }
 }
 
-/// Returns today's `YYYY-MM-DD` date string (using local civil calculation from epoch).
+/// Returns today's local `YYYY-MM-DD` date string (Win32 `GetLocalTime` on Windows so Poland
+/// CET/CEST dates match local wall-clock time instead of flipping at 01:00/02:00 UTC).
+#[cfg(windows)]
+pub fn today_date_prefix() -> String {
+    let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:04}-{:02}-{:02}", st.wYear, st.wMonth, st.wDay)
+}
+
+/// Fallback civil date calculation on non-Windows hosts.
+#[cfg(not(windows))]
 pub fn today_date_prefix() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    // Civil date from Unix days (Howard Hinnant algorithm, pure integer arithmetic).
     let z = (secs / 86_400) as i64 + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
@@ -79,7 +90,7 @@ pub fn today_date_prefix() -> String {
     format!("{year:04}-{m:02}-{d:02}")
 }
 
-/// Resolves and ensures `C:\Zapisy z fotobudki\<YYYY-MM-DD[ Nazwa]>\RAW` and `\Wydruki` exist.
+/// Resolves `C:\Zapisy z fotobudki\<YYYY-MM-DD[ Nazwa]>\RAW` and `\Wydruki`.
 pub fn resolve_archive_paths(root: &Path, date_prefix: &str, event_name: &str) -> ArchivePaths {
     let folder_name = build_event_folder_name(date_prefix, event_name);
     let event_dir = root.join(&folder_name);
@@ -104,13 +115,13 @@ pub async fn ensure_archive_dirs(
     tokio::task::spawn_blocking(move || {
         let paths = resolve_archive_paths(&root, &date_prefix, &event_name);
         fs::create_dir_all(&paths.raw_dir).map_err(|err| {
-            CommandError::PrinterIo(format!(
+            CommandError::ArchiveIo(format!(
                 "cannot create RAW archive dir {}: {err}",
                 paths.raw_dir
             ))
         })?;
         fs::create_dir_all(&paths.prints_dir).map_err(|err| {
-            CommandError::PrinterIo(format!(
+            CommandError::ArchiveIo(format!(
                 "cannot create Wydruki archive dir {}: {err}",
                 paths.prints_dir
             ))
@@ -128,14 +139,14 @@ pub async fn save_archive_jpeg(
     bytes: Vec<u8>,
 ) -> Result<String, CommandError> {
     if bytes.len() < 2 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
-        return Err(CommandError::PrinterInvalidInput(
+        return Err(CommandError::ArchiveInvalidInput(
             "archive payload is not a valid JPEG".to_owned(),
         ));
     }
 
     tokio::task::spawn_blocking(move || {
         fs::create_dir_all(&target_dir).map_err(|err| {
-            CommandError::PrinterIo(format!(
+            CommandError::ArchiveIo(format!(
                 "cannot create archive directory {}: {err}",
                 target_dir.display()
             ))
@@ -157,23 +168,7 @@ pub async fn save_archive_jpeg(
         let temp_path = target_dir.join(format!(".tmp_{final_name}.part"));
         let final_path = target_dir.join(&final_name);
 
-        let res = (|| -> std::io::Result<()> {
-            let mut f = File::create(&temp_path)?;
-            f.write_all(&bytes)?;
-            f.sync_all()?;
-            drop(f);
-            fs::rename(&temp_path, &final_path)?;
-            Ok(())
-        })();
-
-        if let Err(err) = res {
-            let _ = fs::remove_file(&temp_path);
-            return Err(CommandError::PrinterIo(format!(
-                "failed saving archive file {}: {err}",
-                final_path.display()
-            )));
-        }
-
+        write_atomic_archive_file(&temp_path, &final_path, &bytes)?;
         Ok(final_path.to_string_lossy().into_owned())
     })
     .await
@@ -212,7 +207,7 @@ pub async fn list_archive_jpegs(raw_dir: PathBuf) -> Result<Vec<String>, Command
             Ok(rd) => rd,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(err) => {
-                return Err(CommandError::PrinterIo(format!(
+                return Err(CommandError::ArchiveIo(format!(
                     "cannot read RAW archive directory {}: {err}",
                     raw_dir.display()
                 )));
@@ -252,14 +247,14 @@ pub async fn list_archive_jpegs(raw_dir: PathBuf) -> Result<Vec<String>, Command
     .map_err(|err| CommandError::Internal(format!("archive list task failed: {err}")))?
 }
 
-/// Reads a single archived RAW JPEG from `raw_dir` after strict basename validation
-/// and JPEG SOI (`0xFF 0xD8`) header verification.
+/// Reads a single archived RAW JPEG from `raw_dir` after strict basename validation,
+/// fail-closed canonical path containment check, and JPEG SOI (`0xFF 0xD8`) verification.
 pub async fn read_archive_jpeg(
     raw_dir: PathBuf,
     filename: String,
 ) -> Result<Vec<u8>, CommandError> {
     if !is_safe_archive_jpeg_name(&filename) {
-        return Err(CommandError::PrinterInvalidInput(format!(
+        return Err(CommandError::ArchiveInvalidInput(format!(
             "invalid archive JPEG filename: {filename}"
         )));
     }
@@ -267,36 +262,45 @@ pub async fn read_archive_jpeg(
     tokio::task::spawn_blocking(move || {
         let target_path = raw_dir.join(&filename);
         let meta = fs::metadata(&target_path).map_err(|err| {
-            CommandError::PrinterIo(format!(
+            CommandError::ArchiveIo(format!(
                 "cannot access archived JPEG {}: {err}",
                 target_path.display()
             ))
         })?;
         if !meta.is_file() {
-            return Err(CommandError::PrinterIo(format!(
+            return Err(CommandError::ArchiveIo(format!(
                 "archived path is not a regular file: {}",
                 target_path.display()
             )));
         }
 
-        if let (Ok(canon_dir), Ok(canon_file)) =
-            (fs::canonicalize(&raw_dir), fs::canonicalize(&target_path))
-            && !canon_file.starts_with(&canon_dir)
-        {
-            return Err(CommandError::PrinterInvalidInput(format!(
+        let canon_dir = fs::canonicalize(&raw_dir).map_err(|err| {
+            CommandError::ArchiveIo(format!(
+                "cannot canonicalize RAW directory {}: {err}",
+                raw_dir.display()
+            ))
+        })?;
+        let canon_file = fs::canonicalize(&target_path).map_err(|err| {
+            CommandError::ArchiveIo(format!(
+                "cannot canonicalize archived JPEG {}: {err}",
+                target_path.display()
+            ))
+        })?;
+        if !canon_file.starts_with(&canon_dir) {
+            return Err(CommandError::ArchiveInvalidInput(format!(
                 "archive filename escapes RAW directory: {filename}"
             )));
         }
 
-        let bytes = fs::read(&target_path).map_err(|err| {
-            CommandError::PrinterIo(format!(
+        let bytes = fs::read(&canon_file).map_err(|err| {
+            CommandError::ArchiveIo(format!(
                 "cannot read archived JPEG {}: {err}",
-                target_path.display()
+                canon_file.display()
             ))
         })?;
 
         if bytes.len() < 2 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
-            return Err(CommandError::PrinterIo(format!(
+            return Err(CommandError::ArchiveIo(format!(
                 "archived file {filename} is not a valid JPEG"
             )));
         }
@@ -338,20 +342,16 @@ pub async fn save_frame_template(
     png_bytes: Vec<u8>,
 ) -> Result<String, CommandError> {
     if !is_safe_frame_template_png_name(&filename) {
-        return Err(CommandError::PrinterInvalidInput(format!(
+        return Err(CommandError::ArchiveInvalidInput(format!(
             "invalid frame template PNG filename: {filename}"
         )));
     }
-    if png_bytes.len() < PNG_SIGNATURE.len() || !png_bytes.starts_with(&PNG_SIGNATURE) {
-        return Err(CommandError::PrinterInvalidInput(
-            "frame template payload is not a valid PNG".to_owned(),
-        ));
-    }
+    validate_png_bytes(&png_bytes, "frame template")?;
 
     tokio::task::spawn_blocking(move || {
         let target_dir = root.join(FRAME_TEMPLATES_SUBDIR);
         fs::create_dir_all(&target_dir).map_err(|err| {
-            CommandError::PrinterIo(format!(
+            CommandError::ArchiveIo(format!(
                 "cannot create frame templates directory {}: {err}",
                 target_dir.display()
             ))
@@ -361,27 +361,145 @@ pub async fn save_frame_template(
         let temp_path = target_dir.join(temp_name);
         let final_path = target_dir.join(&filename);
 
-        let res = (|| -> std::io::Result<()> {
-            let mut f = File::create(&temp_path)?;
-            f.write_all(&png_bytes)?;
-            f.sync_all()?;
-            drop(f);
-            fs::rename(&temp_path, &final_path)?;
-            Ok(())
-        })();
-
-        if let Err(err) = res {
-            let _ = fs::remove_file(&temp_path);
-            return Err(CommandError::PrinterIo(format!(
-                "failed saving frame template {}: {err}",
-                final_path.display()
-            )));
-        }
-
+        write_atomic_archive_file(&temp_path, &final_path, &png_bytes)?;
         Ok(final_path.to_string_lossy().into_owned())
     })
     .await
     .map_err(|err| CommandError::Internal(format!("frame template write task failed: {err}")))?
+}
+
+fn resolve_custom_frame_filename(slot: &str) -> Result<&'static str, CommandError> {
+    match slot.trim() {
+        "4x6" | "portrait_4x6" => Ok("custom-frame-4x6.png"),
+        "2x6" | "strips_2x6" => Ok("custom-frame-2x6.png"),
+        other => Err(CommandError::ArchiveInvalidInput(format!(
+            "invalid custom frame slot '{other}' (expected '4x6' or '2x6')"
+        ))),
+    }
+}
+
+/// Atomically persists an operator's custom wedding PNG frame under `<app_data_dir>/frames/`
+/// (avoiding WebView2's 5 MB `localStorage` quota). Accepts raw base64 or `data:image/png;base64,...`.
+pub async fn save_custom_frame(
+    app_data_dir: PathBuf,
+    slot: String,
+    png_base64: String,
+) -> Result<String, CommandError> {
+    let file_name = resolve_custom_frame_filename(&slot)?;
+    let trimmed = png_base64.trim();
+    let payload = trimmed
+        .strip_prefix("data:image/png;base64,")
+        .unwrap_or(trimmed);
+
+    let png_bytes = STANDARD.decode(payload).map_err(|err| {
+        CommandError::ArchiveInvalidInput(format!("invalid base64 custom frame PNG: {err}"))
+    })?;
+    validate_png_bytes(&png_bytes, "custom frame")?;
+
+    tokio::task::spawn_blocking(move || {
+        let frames_dir = app_data_dir.join(CUSTOM_FRAMES_SUBDIR);
+        fs::create_dir_all(&frames_dir).map_err(|err| {
+            CommandError::ArchiveIo(format!(
+                "cannot create custom frames directory {}: {err}",
+                frames_dir.display()
+            ))
+        })?;
+
+        let temp_path =
+            frames_dir.join(format!(".tmp_{}_{file_name}.part", Uuid::new_v4().simple()));
+        let final_path = frames_dir.join(file_name);
+        write_atomic_archive_file(&temp_path, &final_path, &png_bytes)?;
+        Ok(final_path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|err| CommandError::Internal(format!("custom frame save task failed: {err}")))?
+}
+
+/// Loads a previously persisted custom PNG frame as a `data:image/png;base64,...` data URL,
+/// returning `Ok(None)` when no custom frame exists for `slot`.
+pub async fn load_custom_frame(
+    app_data_dir: PathBuf,
+    slot: String,
+) -> Result<Option<String>, CommandError> {
+    let file_name = resolve_custom_frame_filename(&slot)?;
+
+    tokio::task::spawn_blocking(move || {
+        let path = app_data_dir.join(CUSTOM_FRAMES_SUBDIR).join(file_name);
+        let bytes = match fs::read(&path) {
+            Ok(data) => data,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(err) => {
+                return Err(CommandError::ArchiveIo(format!(
+                    "cannot read custom frame {}: {err}",
+                    path.display()
+                )));
+            }
+        };
+        validate_png_bytes(&bytes, "custom frame")?;
+        Ok(Some(format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(&bytes)
+        )))
+    })
+    .await
+    .map_err(|err| CommandError::Internal(format!("custom frame load task failed: {err}")))?
+}
+
+/// Deletes a persisted custom PNG frame for `slot` (succeeds cleanly if already absent).
+pub async fn delete_custom_frame(app_data_dir: PathBuf, slot: String) -> Result<(), CommandError> {
+    let file_name = resolve_custom_frame_filename(&slot)?;
+
+    tokio::task::spawn_blocking(move || {
+        let path = app_data_dir.join(CUSTOM_FRAMES_SUBDIR).join(file_name);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(CommandError::ArchiveIo(format!(
+                "cannot remove custom frame {}: {err}",
+                path.display()
+            ))),
+        }
+    })
+    .await
+    .map_err(|err| CommandError::Internal(format!("custom frame delete task failed: {err}")))?
+}
+
+fn validate_png_bytes(bytes: &[u8], label: &str) -> Result<(), CommandError> {
+    if bytes.len() > MAX_PNG_BYTES {
+        return Err(CommandError::ArchiveInvalidInput(format!(
+            "{label} PNG exceeds maximum allowed size (25 MB)"
+        )));
+    }
+    if bytes.len() < PNG_SIGNATURE.len() || !bytes.starts_with(&PNG_SIGNATURE) {
+        return Err(CommandError::ArchiveInvalidInput(format!(
+            "{label} payload is not a valid PNG"
+        )));
+    }
+    Ok(())
+}
+
+fn write_atomic_archive_file(
+    temp_path: &Path,
+    final_path: &Path,
+    bytes: &[u8],
+) -> Result<(), CommandError> {
+    let res = (|| -> std::io::Result<()> {
+        let mut f = File::create(temp_path)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(temp_path, final_path)?;
+        Ok(())
+    })();
+
+    if let Err(err) = res {
+        let _ = fs::remove_file(temp_path);
+        return Err(CommandError::ArchiveIo(format!(
+            "failed saving archive file {}: {err}",
+            final_path.display()
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -397,6 +515,21 @@ mod tests {
             "2026-12-19 Wesele Ani & Tomka Sala 1"
         );
         assert_eq!(build_event_folder_name("2026-12-19", "   "), "2026-12-19");
+
+        // 64-char truncation must not leave a trailing dot or space on Windows.
+        let tricky = format!("{}. ...", "A".repeat(63));
+        let sanitized = sanitize_event_name(&tricky);
+        assert!(!sanitized.ends_with('.'));
+        assert!(!sanitized.ends_with(' '));
+        assert!(sanitized.chars().count() <= 64);
+    }
+
+    #[test]
+    fn today_date_prefix_formats_valid_iso_date() {
+        let date = today_date_prefix();
+        assert_eq!(date.len(), 10);
+        assert_eq!(&date[4..5], "-");
+        assert_eq!(&date[7..8], "-");
     }
 
     #[tokio::test]
@@ -439,13 +572,11 @@ mod tests {
         let temp_raw = std::env::temp_dir().join(format!("mpb_list_{}", Uuid::new_v4()));
         fs::create_dir_all(&temp_raw).expect("create temp raw dir");
 
-        // Entries that MUST be ignored.
         fs::write(temp_raw.join(".tmp_raw_1.jpg.part"), MINIMAL_JPEG).expect("write temp part");
         fs::write(temp_raw.join(".hidden.jpg"), MINIMAL_JPEG).expect("write hidden jpeg");
         fs::write(temp_raw.join("notes.txt"), b"not a photo").expect("write text");
         fs::create_dir_all(temp_raw.join("subdir.jpg")).expect("create subdir ending with .jpg");
 
-        // Valid RAW JPEGs written sequentially.
         fs::write(temp_raw.join("raw_1000_aaaaaa.jpg"), MINIMAL_JPEG).expect("write first");
         std::thread::sleep(std::time::Duration::from_millis(15));
         fs::write(temp_raw.join("raw_2000_bbbbbb.jpg"), MINIMAL_JPEG).expect("write second");
@@ -489,23 +620,20 @@ mod tests {
             let err = read_archive_jpeg(temp_raw.clone(), unsafe_name.to_owned())
                 .await
                 .expect_err("unsafe filename must fail");
-            assert!(matches!(err, CommandError::PrinterInvalidInput(_)));
+            assert!(matches!(err, CommandError::ArchiveInvalidInput(_)));
         }
 
-        // Missing legal file -> PrinterIo
         let missing_err = read_archive_jpeg(temp_raw.clone(), "missing.jpg".to_owned())
             .await
             .expect_err("missing file must fail");
-        assert!(matches!(missing_err, CommandError::PrinterIo(_)));
+        assert!(matches!(missing_err, CommandError::ArchiveIo(_)));
 
-        // Corrupt non-JPEG header -> PrinterIo
         fs::write(temp_raw.join("corrupt.jpg"), b"NOT_A_JPEG").expect("write corrupt");
         let corrupt_err = read_archive_jpeg(temp_raw.clone(), "corrupt.jpg".to_owned())
             .await
             .expect_err("corrupt jpeg must fail");
-        assert!(matches!(corrupt_err, CommandError::PrinterIo(_)));
+        assert!(matches!(corrupt_err, CommandError::ArchiveIo(_)));
 
-        // Legal JPEG -> returns exact bytes
         fs::write(temp_raw.join("raw_1735511000000_abc123.jpg"), MINIMAL_JPEG)
             .expect("write valid jpeg");
         let bytes = read_archive_jpeg(temp_raw.clone(), "raw_1735511000000_abc123.jpg".to_owned())
@@ -536,7 +664,6 @@ mod tests {
         assert_eq!(PathBuf::from(&saved_v1), expected_path);
         assert_eq!(fs::read(&expected_path).expect("read v1"), png_v1);
 
-        // Overwrite existing template atomically without leaving .tmp files behind.
         let saved_v2 = save_frame_template(
             temp_root.clone(),
             "szablon-paski-2x6.png".to_owned(),
@@ -577,8 +704,8 @@ mod tests {
                     .await
                     .expect_err("unsafe template name must fail");
             assert!(
-                matches!(err, CommandError::PrinterInvalidInput(_)),
-                "expected PrinterInvalidInput for {bad_name:?}, got {err:?}"
+                matches!(err, CommandError::ArchiveInvalidInput(_)),
+                "expected ArchiveInvalidInput for {bad_name:?}, got {err:?}"
             );
         }
 
@@ -591,12 +718,54 @@ mod tests {
             let err = save_frame_template(temp_root.clone(), "ok.png".to_owned(), bad_bytes)
                 .await
                 .expect_err("non-PNG payload must fail");
-            assert!(matches!(err, CommandError::PrinterInvalidInput(_)));
+            assert!(matches!(err, CommandError::ArchiveInvalidInput(_)));
         }
 
         assert!(
             !temp_root.exists(),
             "rejected calls must not create archive directory"
         );
+    }
+
+    #[tokio::test]
+    async fn custom_frame_roundtrip_saves_loads_and_deletes_safely() {
+        let temp_app_dir = std::env::temp_dir().join(format!("mpb_frames_{}", Uuid::new_v4()));
+        let valid_png = [PNG_SIGNATURE.as_slice(), b"FRAME_PAYLOAD"].concat();
+        let data_url = format!("data:image/png;base64,{}", STANDARD.encode(&valid_png));
+
+        assert_eq!(
+            load_custom_frame(temp_app_dir.clone(), "2x6".to_owned())
+                .await
+                .expect("missing frame returns None"),
+            None
+        );
+
+        let saved_path =
+            save_custom_frame(temp_app_dir.clone(), "2x6".to_owned(), data_url.clone())
+                .await
+                .expect("save custom frame succeeds");
+        assert!(Path::new(&saved_path).is_file());
+
+        let loaded = load_custom_frame(temp_app_dir.clone(), "2x6".to_owned())
+            .await
+            .expect("load custom frame succeeds");
+        assert_eq!(loaded.as_deref(), Some(data_url.as_str()));
+
+        delete_custom_frame(temp_app_dir.clone(), "2x6".to_owned())
+            .await
+            .expect("delete custom frame succeeds");
+        assert_eq!(
+            load_custom_frame(temp_app_dir.clone(), "2x6".to_owned())
+                .await
+                .expect("deleted frame returns None"),
+            None
+        );
+
+        let bad_slot = save_custom_frame(temp_app_dir.clone(), "../evil".to_owned(), data_url)
+            .await
+            .expect_err("invalid slot must be rejected");
+        assert!(matches!(bad_slot, CommandError::ArchiveInvalidInput(_)));
+
+        let _ = fs::remove_dir_all(&temp_app_dir);
     }
 }
