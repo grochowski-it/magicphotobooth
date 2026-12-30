@@ -32,6 +32,13 @@ const VEIL_ALPHA_THRESHOLD = 128
 const VEIL_FILL_RGBA = [11, 18, 32, 184] as const // rgba(11, 18, 32, 0.72)
 const VEIL_BORDER_RGBA = [214, 186, 115, 199] as const // rgba(214, 186, 115, 0.78)
 
+interface LoadedImageSource {
+  readonly source: CanvasImageSource
+  readonly width: number
+  readonly height: number
+  readonly close: () => void
+}
+
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
@@ -39,6 +46,114 @@ function loadImage(url: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error(`Nie udało się wczytać zdjęcia do kompozytora: ${url}`))
     img.src = url
   })
+}
+
+async function loadImageSource(url: string): Promise<LoadedImageSource> {
+  if (typeof createImageBitmap === 'function' && typeof fetch === 'function') {
+    try {
+      const response = await fetch(url)
+      if (response.ok) {
+        const blob = await response.blob()
+        const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' })
+        return {
+          source: bitmap,
+          width: bitmap.width,
+          height: bitmap.height,
+          close: () => bitmap.close(),
+        }
+      }
+    } catch {
+      // Fall back to HTMLImageElement below when fetch/createImageBitmap is unavailable.
+    }
+  }
+
+  const img = await loadImage(url)
+  return {
+    source: img,
+    width: img.naturalWidth,
+    height: img.naturalHeight,
+    close: () => {},
+  }
+}
+
+/**
+ * Multi-step (50% halving) high-quality Canvas downscaler.
+ * Avoids aliasing/moiré artifacts when shrinking 5184×3456 Canon JPEGs down to
+ * 532×418 strip slots (~10× reduction) or 1844×1240 sheets in Chromium/WebView2.
+ */
+function drawImageStepped(
+  destCtx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+): void {
+  destCtx.imageSmoothingEnabled = true
+  destCtx.imageSmoothingQuality = 'high'
+
+  if (sw <= dw * 2 && sh <= dh * 2) {
+    destCtx.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh)
+    return
+  }
+
+  let curW = Math.max(dw, Math.ceil(sw / 2))
+  let curH = Math.max(dh, Math.ceil(sh / 2))
+  let prevCanvas: HTMLCanvasElement | null = document.createElement('canvas')
+  prevCanvas.width = curW
+  prevCanvas.height = curH
+
+  try {
+    let prevCtx = prevCanvas.getContext('2d')
+    if (!prevCtx) {
+      destCtx.drawImage(source, sx, sy, sw, sh, dx, dy, dw, dh)
+      return
+    }
+    prevCtx.imageSmoothingEnabled = true
+    prevCtx.imageSmoothingQuality = 'high'
+    prevCtx.drawImage(source, sx, sy, sw, sh, 0, 0, curW, curH)
+
+    while (curW > dw * 2 || curH > dh * 2) {
+      const nextW = Math.max(dw, Math.ceil(curW / 2))
+      const nextH = Math.max(dh, Math.ceil(curH / 2))
+      const nextCanvas = document.createElement('canvas')
+      nextCanvas.width = nextW
+      nextCanvas.height = nextH
+      let promoted = false
+      try {
+        const nextCtx = nextCanvas.getContext('2d')
+        if (!nextCtx) {
+          break
+        }
+        nextCtx.imageSmoothingEnabled = true
+        nextCtx.imageSmoothingQuality = 'high'
+        nextCtx.drawImage(prevCanvas, 0, 0, curW, curH, 0, 0, nextW, nextH)
+        prevCanvas.width = 0
+        prevCanvas.height = 0
+        prevCanvas = nextCanvas
+        prevCtx = nextCtx
+        curW = nextW
+        curH = nextH
+        promoted = true
+      } finally {
+        if (!promoted) {
+          nextCanvas.width = 0
+          nextCanvas.height = 0
+        }
+      }
+    }
+
+    destCtx.drawImage(prevCanvas, 0, 0, curW, curH, dx, dy, dw, dh)
+  } finally {
+    if (prevCanvas) {
+      prevCanvas.width = 0
+      prevCanvas.height = 0
+    }
+  }
 }
 
 function canvasToJpegBytes(canvas: HTMLCanvasElement, quality: number): Promise<Uint8Array> {
@@ -276,10 +391,25 @@ export async function renderPrintSheet(
 
   const plan = planResult.value
 
-  try {
-    const loadedImages = await Promise.all(photoUrls.map(loadImage))
+  const loadedImages: LoadedImageSource[] = []
+  let overlaySource: LoadedImageSource | null = null
+  let canvas: HTMLCanvasElement | null = null
 
-    const canvas = document.createElement('canvas')
+  try {
+    const settledImages = await Promise.allSettled(photoUrls.map(loadImageSource))
+    let firstRejectReason: unknown = null
+    for (const outcome of settledImages) {
+      if (outcome.status === 'fulfilled') {
+        loadedImages.push(outcome.value)
+      } else if (firstRejectReason === null) {
+        firstRejectReason = outcome.reason
+      }
+    }
+    if (firstRejectReason !== null) {
+      throw firstRejectReason
+    }
+
+    canvas = document.createElement('canvas')
     canvas.width = plan.width
     canvas.height = plan.height
 
@@ -300,8 +430,8 @@ export async function renderPrintSheet(
       }
 
       const cropResult = computeCoverCrop(
-        img.naturalWidth,
-        img.naturalHeight,
+        img.width,
+        img.height,
         slot.dest.width,
         slot.dest.height,
       )
@@ -310,8 +440,9 @@ export async function renderPrintSheet(
       }
 
       const crop = cropResult.value
-      ctx.drawImage(
-        img,
+      drawImageStepped(
+        ctx,
+        img.source,
         crop.x,
         crop.y,
         crop.width,
@@ -324,19 +455,14 @@ export async function renderPrintSheet(
     }
 
     if (frameOverlayUrl) {
-      const overlayImg = await loadImage(frameOverlayUrl)
-      ctx.drawImage(overlayImg, 0, 0, plan.width, plan.height)
-    } else if (plan.footers.length > 0) {
-      ctx.fillStyle = '#0E1729'
-      ctx.font = '500 32px Lora, Georgia, serif'
-      ctx.textAlign = 'center'
-      ctx.textBaseline = 'middle'
-      for (const footer of plan.footers) {
-        ctx.fillText(footer.text, footer.x, footer.y)
-      }
+      overlaySource = await loadImageSource(frameOverlayUrl)
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(overlaySource.source, 0, 0, plan.width, plan.height)
     }
 
     const rawBytes = await canvasToJpegBytes(canvas, JPEG_QUALITY)
+
     const dpiPatched = patchJpegDpi(rawBytes, plan.dpi)
     const blobBytes = new Uint8Array(dpiPatched.byteLength)
     blobBytes.set(dpiPatched)
@@ -357,5 +483,14 @@ export async function renderPrintSheet(
       return err(cause.message)
     }
     return err('Nie udało się wyrenderować arkusza do druku')
+  } finally {
+    if (canvas) {
+      canvas.width = 0
+      canvas.height = 0
+    }
+    for (const img of loadedImages) {
+      img.close()
+    }
+    overlaySource?.close()
   }
 }

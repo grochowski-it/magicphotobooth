@@ -40,6 +40,13 @@ export const STRIP_SLOT_WIDTH_PX = 532
 /** Exact photo slot height inside each 5x15 strip (`4*418 + 3*20 = 1732 px`, 0 px remainder). */
 export const STRIP_SLOT_HEIGHT_PX = 418
 
+/** Left and right strip X origins and symmetry axes (right = left + 596 px). */
+export const STRIP_LEFT_ORIGIN_X_PX = OUTER_BLEED_X_PX + VISIBLE_MARGIN_PX // 56 px
+export const STRIP_RIGHT_ORIGIN_X_PX = STRIP_CUT_X_PX + VISIBLE_MARGIN_PX // 652 px
+export const STRIP_COPY_SHIFT_X_PX = STRIP_RIGHT_ORIGIN_X_PX - STRIP_LEFT_ORIGIN_X_PX // 596 px
+export const STRIP_LEFT_CENTER_X_PX = STRIP_LEFT_ORIGIN_X_PX + STRIP_SLOT_WIDTH_PX / 2 // 322 px
+export const STRIP_RIGHT_CENTER_X_PX = STRIP_RIGHT_ORIGIN_X_PX + STRIP_SLOT_WIDTH_PX / 2 // 918 px
+
 export const SHEET_PAPER_COLOR = '#F7F5EF'
 
 export interface Rect {
@@ -135,8 +142,10 @@ export function computeCoverCrop(
  * - `portrait_4x6`: 1 full-bleed landscape shot covering 1844 × 1240 px (no cut).
  * - `strips_2x6`: 3 shots arranged in left strip [56..588] and duplicated onto right strip
  *   [652..1184] (532 × 418 px slots, 20 px gap, 0 px vertical remainder inside [56..1788]).
- *   Supports `top` (y=56,494,932; free bottom 1370..1788), `center` (y=275,713,1151;
- *   free top 56..275 & bottom 1569..1788), and `bottom` (y=494,932,1370; free top 56..474).
+ *   Every `freeZone` includes a 20 px (`STRIP_GAP_PX`) safety gap from adjacent photo slots:
+ *   - `top`: slots y=56, 494, 932; free bottom 1370..1788 (418 px).
+ *   - `center`: slots y=275, 713, 1151; free top 56..255 (199 px) & bottom 1589..1788 (199 px).
+ *   - `bottom`: slots y=494, 932, 1370; free top 56..474 (418 px).
  */
 export function buildSheetPlan(
   layout: PrintLayout,
@@ -178,8 +187,8 @@ export function buildSheetPlan(
     })
   }
 
-  const leftOriginX = OUTER_BLEED_X_PX + VISIBLE_MARGIN_PX // 56 px
-  const rightOriginX = STRIP_CUT_X_PX + VISIBLE_MARGIN_PX // 652 px
+  const leftOriginX = STRIP_LEFT_ORIGIN_X_PX // 56 px
+  const rightOriginX = STRIP_RIGHT_ORIGIN_X_PX // 652 px
   const topOriginY = OUTER_BLEED_Y_PX + VISIBLE_MARGIN_PX // 56 px
   const bottomLimitY = SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX - VISIBLE_MARGIN_PX // 1788 px
 
@@ -232,20 +241,20 @@ export function buildSheetPlan(
       })
     }
   } else if (stripVerticalAlign === 'center') {
-    const halfFreeHeight = freeTotalHeight / 2 // 219 px
-    const bottomFreeY = firstSlotY + shotsBlockHeight // 1569 px
+    const topFreeHeight = firstSlotY - STRIP_GAP_PX - topOriginY // 199 px (56..255)
+    const bottomFreeY = firstSlotY + shotsBlockHeight + STRIP_GAP_PX // 1589 px
     for (const originX of stripOrigins) {
       freeZones.push({
         x: originX,
         y: topOriginY, // 56 px
         width: slotWidth,
-        height: halfFreeHeight, // 219 px
+        height: topFreeHeight, // 199 px
       })
       freeZones.push({
         x: originX,
-        y: bottomFreeY, // 1569 px
+        y: bottomFreeY, // 1589 px
         width: slotWidth,
-        height: bottomLimitY - bottomFreeY, // 219 px
+        height: bottomLimitY - bottomFreeY, // 199 px
       })
     }
   } else {

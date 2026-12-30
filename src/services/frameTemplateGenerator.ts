@@ -4,8 +4,12 @@ import {
   OUTER_BLEED_Y_PX,
   SAFE_MARGIN_PX,
   SHEET_DPI,
+  STRIP_COPY_SHIFT_X_PX,
   STRIP_CUT_X_PX,
-  STRIP_GAP_PX,
+  STRIP_LEFT_CENTER_X_PX,
+  STRIP_LEFT_ORIGIN_X_PX,
+  STRIP_RIGHT_CENTER_X_PX,
+  STRIP_RIGHT_ORIGIN_X_PX,
   STRIP_SLOT_HEIGHT_PX,
   STRIP_SLOT_WIDTH_PX,
   type Rect,
@@ -323,17 +327,11 @@ function drawLegendSwatch(
 }
 
 function renderPortrait4x6Template(ctx: CanvasRenderingContext2D, width: number, height: number): void {
-  const windowRect: Rect = {
+  const safeRect: Rect = {
     x: SAFE_MARGIN_PX,
     y: SAFE_MARGIN_PX,
     width: width - SAFE_MARGIN_PX * 2, // 1732 px
-    height: 1084 - SAFE_MARGIN_PX, // 1028 px (56..1084)
-  }
-  const footerRect: Rect = {
-    x: SAFE_MARGIN_PX,
-    y: 1084,
-    width: width - SAFE_MARGIN_PX * 2, // 1732 px
-    height: height - SAFE_MARGIN_PX - 1084, // 100 px (1084..1184)
+    height: height - SAFE_MARGIN_PX * 2, // 1128 px (56..1184)
   }
 
   // Outer bleed (0..24 px) + visible margin (24..56 px)
@@ -348,11 +346,8 @@ function renderPortrait4x6Template(ctx: CanvasRenderingContext2D, width: number,
   )
   drawBleedBandWithHatch(ctx, width, height)
 
-  // Photo window (alpha=0)
-  drawCheckerboardWindow(ctx, windowRect)
-
-  // Operator footer graphic zone (1732 x 100 px)
-  drawGraphicZoneFrame(ctx, footerRect)
+  // Full safe photo window (alpha=0) — matches buildSheetPlan('portrait_4x6', 1) full-bleed geometry
+  drawCheckerboardWindow(ctx, safeRect)
 
   // Cut boundary (green #22C55E)
   ctx.save()
@@ -372,12 +367,7 @@ function renderPortrait4x6Template(ctx: CanvasRenderingContext2D, width: number,
   ctx.strokeStyle = '#38BDF8'
   ctx.lineWidth = 3
   ctx.setLineDash([8, 8])
-  ctx.strokeRect(
-    SAFE_MARGIN_PX,
-    SAFE_MARGIN_PX,
-    width - SAFE_MARGIN_PX * 2,
-    height - SAFE_MARGIN_PX * 2,
-  )
+  ctx.strokeRect(safeRect.x, safeRect.y, safeRect.width, safeRect.height)
   ctx.restore()
 
   // Center annotations in photo window
@@ -388,22 +378,30 @@ function renderPortrait4x6Template(ctx: CanvasRenderingContext2D, width: number,
 
   ctx.fillStyle = '#0E1729'
   ctx.font = `700 44px ${FONT_SANS}`
-  ctx.fillText('OKNO ZDJĘCIA (15×10 PANORAMA)', cx, 420)
+  ctx.fillText('OKNO ZDJĘCIA (15×10 PANORAMA)', cx, 450)
 
   ctx.fillStyle = '#1E293B'
   ctx.font = `600 32px ${FONT_SANS}`
-  ctx.fillText('1732 × 1028 px (146,6 × 87,0 mm)', cx, 482)
+  ctx.fillText(
+    `${safeRect.width} × ${safeRect.height} px (strefa bezp. · pełny kadr ${width} × ${height} px)`,
+    cx,
+    512,
+  )
 
   ctx.fillStyle = '#334155'
   ctx.font = `500 24px ${FONT_MONO}`
-  ctx.fillText('x: 56..1788 · y: 56..1084 · 300 DPI sRGB', cx, 536)
+  ctx.fillText(
+    `x: ${safeRect.x}..${safeRect.x + safeRect.width} · y: ${safeRect.y}..${safeRect.y + safeRect.height} · 300 DPI sRGB`,
+    cx,
+    566,
+  )
   ctx.restore()
 
-  drawAlphaPill(ctx, cx, 616, 'WYTNIJ ALPHA = 0 (100% PRZEZROCZYSTE)', 24, 30, 14)
+  drawAlphaPill(ctx, cx, 646, 'WYTNIJ ALPHA = 0 (100% PRZEZROCZYSTE)', 24, 30, 14)
 
-  // Single-row color legend at bottom of photo window (y = 975..1045)
+  // Single-row color legend at bottom of safe photo window
   const legendX = 88
-  const legendY = 975
+  const legendY = safeRect.y + safeRect.height - 96
   const legendW = width - legendX * 2
   const legendH = 70
   ctx.save()
@@ -414,11 +412,10 @@ function renderPortrait4x6Template(ctx: CanvasRenderingContext2D, width: number,
   ctx.lineWidth = 1.5
   ctx.stroke()
 
-  const items: readonly { readonly kind: 'bleed' | 'cut' | 'safe' | 'gold' | 'checker'; readonly label: string }[] = [
+  const items: readonly { readonly kind: 'bleed' | 'cut' | 'safe' | 'checker'; readonly label: string }[] = [
     { kind: 'bleed', label: 'Spad 24 px (obcięty)' },
     { kind: 'cut', label: 'Cięcie 24 px' },
-    { kind: 'safe', label: 'Strefa bezp. 56 px' },
-    { kind: 'gold', label: 'Stopka grafiki' },
+    { kind: 'safe', label: 'Strefa bezp. 56 px (napisy wewnątrz)' },
     { kind: 'checker', label: 'Wytnij alpha = 0' },
   ]
   ctx.font = `500 20px ${FONT_SANS}`
@@ -432,19 +429,6 @@ function renderPortrait4x6Template(ctx: CanvasRenderingContext2D, width: number,
     ctx.fillStyle = '#F1EFEA'
     ctx.fillText(item.label, startX + 26, midY + 1)
   })
-  ctx.restore()
-
-  // Footer label
-  ctx.save()
-  ctx.fillStyle = '#DFC88A'
-  ctx.font = `600 24px ${FONT_SANS}`
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillText(
-    'STREFA STOPKI / NAPISÓW OPERATORA · 1732 × 100 px (146,6 × 8,5 mm) · śr. X = 922',
-    cx,
-    footerRect.y + footerRect.height / 2,
-  )
   ctx.restore()
 }
 
@@ -522,51 +506,23 @@ function renderStrips2x6Template(
     drawCheckerboardWindow(ctx, slot.dest)
   }
 
-  // Operator graphic zones (matching FRAME_GUIDELINE.md to the exact pixel, including 20 px gap in center)
+  // Operator graphic zones derived directly from buildSheetPlan() (single source of truth)
   interface GraphicZoneItem {
     readonly rect: Rect
     readonly title: string
     readonly centerX: number
   }
-  const stripOrigins = [
-    { x: SAFE_MARGIN_PX, centerX: 322 },
-    { x: STRIP_CUT_X_PX + (SAFE_MARGIN_PX - OUTER_BLEED_X_PX), centerX: 918 },
-  ] as const
 
-  const graphicZones: GraphicZoneItem[] = []
-  if (stripVerticalAlign === 'center') {
-    for (const strip of stripOrigins) {
-      graphicZones.push({
-        rect: {
-          x: strip.x,
-          y: SAFE_MARGIN_PX, // 56..255 (199 px; 20 px gap before slot 1 at y=275)
-          width: STRIP_SLOT_WIDTH_PX,
-          height: 275 - STRIP_GAP_PX - SAFE_MARGIN_PX, // 199 px
-        },
-        title: 'STREFA GÓRNA / NAGŁÓWEK',
-        centerX: strip.centerX,
-      })
-      graphicZones.push({
-        rect: {
-          x: strip.x,
-          y: 1569 + STRIP_GAP_PX, // 1589..1788 (199 px; 20 px gap after slot 3 ending at y=1569)
-          width: STRIP_SLOT_WIDTH_PX,
-          height: height - SAFE_MARGIN_PX - (1569 + STRIP_GAP_PX), // 199 px
-        },
-        title: 'STREFA DOLNA / STOPKA',
-        centerX: strip.centerX,
-      })
-    }
-  } else {
-    for (const zone of plan.freeZones) {
-      const centerX = zone.x < STRIP_CUT_X_PX ? 322 : 918
-      graphicZones.push({
-        rect: zone,
-        title: 'STREFA RAMKI / NAPISU',
-        centerX,
-      })
-    }
-  }
+  const graphicZones: GraphicZoneItem[] = plan.freeZones.map((zone) => {
+    const centerX = zone.x < STRIP_CUT_X_PX ? STRIP_LEFT_CENTER_X_PX : STRIP_RIGHT_CENTER_X_PX
+    const title =
+      stripVerticalAlign === 'center'
+        ? zone.y < height / 2
+          ? 'STREFA GÓRNA / NAGŁÓWEK'
+          : 'STREFA DOLNA / STOPKA'
+        : 'STREFA RAMKI / NAPISU'
+    return { rect: zone, title, centerX }
+  })
 
   for (const gz of graphicZones) {
     drawGraphicZoneFrame(ctx, gz.rect)
@@ -578,13 +534,13 @@ function renderStrips2x6Template(
   ctx.lineWidth = 3
   ctx.setLineDash([8, 8])
   ctx.strokeRect(
-    SAFE_MARGIN_PX,
+    STRIP_LEFT_ORIGIN_X_PX,
     SAFE_MARGIN_PX,
     STRIP_SLOT_WIDTH_PX,
     height - SAFE_MARGIN_PX * 2,
   )
   ctx.strokeRect(
-    652,
+    STRIP_RIGHT_ORIGIN_X_PX,
     SAFE_MARGIN_PX,
     STRIP_SLOT_WIDTH_PX,
     height - SAFE_MARGIN_PX * 2,
@@ -596,7 +552,7 @@ function renderStrips2x6Template(
   ctx.strokeStyle = 'rgba(214, 186, 115, 0.75)'
   ctx.lineWidth = 2
   ctx.setLineDash([6, 8])
-  for (const axisX of [322, 918]) {
+  for (const axisX of [STRIP_LEFT_CENTER_X_PX, STRIP_RIGHT_CENTER_X_PX]) {
     ctx.beginPath()
     ctx.moveTo(axisX, OUTER_BLEED_Y_PX)
     ctx.lineTo(axisX, height - OUTER_BLEED_Y_PX)
@@ -630,25 +586,25 @@ function renderStrips2x6Template(
   ctx.strokeStyle = '#D6BA73'
   ctx.lineWidth = 2
   ctx.beginPath()
-  ctx.moveTo(322, arrowY)
-  ctx.lineTo(918, arrowY)
+  ctx.moveTo(STRIP_LEFT_CENTER_X_PX, arrowY)
+  ctx.lineTo(STRIP_RIGHT_CENTER_X_PX, arrowY)
   ctx.stroke()
   // Arrowheads at X=322 and X=918
   ctx.fillStyle = '#D6BA73'
   ctx.beginPath()
-  ctx.moveTo(322, arrowY)
-  ctx.lineTo(334, arrowY - 5)
-  ctx.lineTo(334, arrowY + 5)
+  ctx.moveTo(STRIP_LEFT_CENTER_X_PX, arrowY)
+  ctx.lineTo(STRIP_LEFT_CENTER_X_PX + 12, arrowY - 5)
+  ctx.lineTo(STRIP_LEFT_CENTER_X_PX + 12, arrowY + 5)
   ctx.closePath()
   ctx.fill()
   ctx.beginPath()
-  ctx.moveTo(918, arrowY)
-  ctx.lineTo(906, arrowY - 5)
-  ctx.lineTo(906, arrowY + 5)
+  ctx.moveTo(STRIP_RIGHT_CENTER_X_PX, arrowY)
+  ctx.lineTo(STRIP_RIGHT_CENTER_X_PX - 12, arrowY - 5)
+  ctx.lineTo(STRIP_RIGHT_CENTER_X_PX - 12, arrowY + 5)
   ctx.closePath()
   ctx.fill()
 
-  const shiftLabel = 'PRZESUNIĘCIE +596 px (KOPIA · śr. 322 → 918)'
+  const shiftLabel = `PRZESUNIĘCIE +${STRIP_COPY_SHIFT_X_PX} px (KOPIA · śr. ${STRIP_LEFT_CENTER_X_PX} → ${STRIP_RIGHT_CENTER_X_PX})`
   ctx.font = `700 16px ${FONT_SANS}`
   const shiftW = ctx.measureText(shiftLabel).width + 28
   const shiftH = 26

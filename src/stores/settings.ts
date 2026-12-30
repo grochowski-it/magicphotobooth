@@ -9,8 +9,6 @@ import {
   DEFAULT_STRIP_VERTICAL_ALIGN,
   getLayoutSpec,
   type CameraAfMode,
-  type CameraIsoOption,
-  type CameraTvOption,
   type PrintLayout,
   type SlideshowIdleSeconds,
   type StripVerticalAlign,
@@ -19,10 +17,7 @@ import {
   checkCameraStatus,
   fetchCameraCapturedImage,
   getLastCapturedFilename,
-  minimizeCameraWindows,
   setCameraAfMode,
-  setCameraIso,
-  setCameraTv,
   triggerCameraAutofocus,
   triggerCameraCapture,
   type CameraStatus,
@@ -48,15 +43,16 @@ import {
   type DiagnosticEntry,
 } from '@/services/orchestrator'
 import {
+  deleteCustomFrame,
   getArchivePaths,
   getDirectPrinterStatus,
-  getHfpFolders,
+  loadCustomFrame,
+  saveCustomFrame,
   setArchiveEventName,
-  setHfpFolders,
   submitPrintSheet,
   type ArchivePaths,
+  type CustomFrameSlot,
   type DirectPrinterStatus,
-  type HfpFolderStatus,
 } from '@/services/printer'
 import {
   getRemoteServerInfo,
@@ -70,11 +66,20 @@ import {
   extractStripSlotOverlays,
   renderPrintSheet,
 } from '@/services/sheetRenderer'
+import { useSessionStore } from '@/stores/session'
 
-const STORAGE_KEY = 'magicphotobooth.settings.v6'
-const LEGACY_STORAGE_KEY_V5 = 'magicphotobooth.settings.v5'
-const LEGACY_STORAGE_KEY_V4 = 'magicphotobooth.settings.v4'
+const STORAGE_KEY = 'magicphotobooth.settings.v7'
+const LEGACY_STORAGE_KEYS = [
+  'magicphotobooth.settings.v6',
+  'magicphotobooth.settings.v5',
+  'magicphotobooth.settings.v4',
+] as const
 
+const MAX_CUSTOM_FRAME_BYTES = 25 * 1024 * 1024
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,'
+const EVENT_NAME_DEBOUNCE_MS = 700
+
+/** Lightweight metadata stored in localStorage (custom PNG frames live on disk via Tauri archive). */
 interface PersistedSettings {
   readonly countdownDelayMs?: number
   readonly selectedLayout?: PrintLayout
@@ -82,16 +87,18 @@ interface PersistedSettings {
   readonly slideshowIdleSeconds?: SlideshowIdleSeconds
   readonly eventName?: string
   readonly autoPowerOffConfirmed?: boolean
-  readonly afMode?: CameraAfMode
-  readonly useAutofocus?: boolean
-  readonly autoDenoiseEnabled?: boolean
-  readonly frame4x6DataUrl?: string | null
-  readonly frame2x6DataUrl?: string | null
   readonly frame2x6IsBuiltInMock?: boolean
 }
 
-function parsePersistedAfMode(value: unknown): CameraAfMode | undefined {
-  return value === 'quick' || value === 'live_face' || value === 'manual' ? value : undefined
+interface LegacyPersistedFrames {
+  readonly frame4x6DataUrl: string | null
+  readonly frame2x6DataUrl: string | null
+}
+
+interface InitialReadResult {
+  readonly settings: PersistedSettings
+  readonly legacyFrames: LegacyPersistedFrames | null
+  readonly hasLegacyKeys: boolean
 }
 
 function parsePersistedStripVerticalAlign(value: unknown): StripVerticalAlign | undefined {
@@ -102,65 +109,166 @@ function parsePersistedSlideshowIdleSeconds(value: unknown): SlideshowIdleSecond
   return value === 0 || value === 30 || value === 60 || value === 120 ? value : undefined
 }
 
-function parsePersistedRecord(raw: string, includeDelay: boolean): PersistedSettings {
+function parsePersistedRecord(
+  raw: string,
+  includeDelay: boolean,
+): { readonly settings: PersistedSettings; readonly legacyFrames: LegacyPersistedFrames } {
   const parsed: unknown = JSON.parse(raw)
-  if (typeof parsed !== 'object' || parsed === null) return {}
+  if (typeof parsed !== 'object' || parsed === null) {
+    return { settings: {}, legacyFrames: { frame4x6DataUrl: null, frame2x6DataUrl: null } }
+  }
   const rec = parsed as Record<string, unknown>
   return {
-    countdownDelayMs:
-      includeDelay && typeof rec.countdownDelayMs === 'number' ? rec.countdownDelayMs : undefined,
-    selectedLayout:
-      rec.selectedLayout === 'portrait_4x6' || rec.selectedLayout === 'strips_2x6'
-        ? rec.selectedLayout
-        : undefined,
-    stripVerticalAlign: parsePersistedStripVerticalAlign(rec.stripVerticalAlign),
-    slideshowIdleSeconds: parsePersistedSlideshowIdleSeconds(rec.slideshowIdleSeconds),
-    eventName: typeof rec.eventName === 'string' ? rec.eventName : undefined,
-    autoPowerOffConfirmed:
-      typeof rec.autoPowerOffConfirmed === 'boolean' ? rec.autoPowerOffConfirmed : undefined,
-    afMode: parsePersistedAfMode(rec.afMode),
-    useAutofocus: typeof rec.useAutofocus === 'boolean' ? rec.useAutofocus : undefined,
-    autoDenoiseEnabled:
-      typeof rec.autoDenoiseEnabled === 'boolean' ? rec.autoDenoiseEnabled : undefined,
-    frame4x6DataUrl: typeof rec.frame4x6DataUrl === 'string' ? rec.frame4x6DataUrl : null,
-    frame2x6DataUrl: typeof rec.frame2x6DataUrl === 'string' ? rec.frame2x6DataUrl : null,
-    frame2x6IsBuiltInMock:
-      typeof rec.frame2x6IsBuiltInMock === 'boolean' ? rec.frame2x6IsBuiltInMock : undefined,
+    settings: {
+      countdownDelayMs:
+        includeDelay && typeof rec.countdownDelayMs === 'number' ? rec.countdownDelayMs : undefined,
+      selectedLayout:
+        rec.selectedLayout === 'portrait_4x6' || rec.selectedLayout === 'strips_2x6'
+          ? rec.selectedLayout
+          : undefined,
+      stripVerticalAlign: parsePersistedStripVerticalAlign(rec.stripVerticalAlign),
+      slideshowIdleSeconds: parsePersistedSlideshowIdleSeconds(rec.slideshowIdleSeconds),
+      eventName: typeof rec.eventName === 'string' ? rec.eventName : undefined,
+      autoPowerOffConfirmed:
+        typeof rec.autoPowerOffConfirmed === 'boolean' ? rec.autoPowerOffConfirmed : undefined,
+      frame2x6IsBuiltInMock:
+        typeof rec.frame2x6IsBuiltInMock === 'boolean' ? rec.frame2x6IsBuiltInMock : undefined,
+    },
+    legacyFrames: {
+      frame4x6DataUrl:
+        typeof rec.frame4x6DataUrl === 'string' && rec.frame4x6DataUrl.length > 0
+          ? rec.frame4x6DataUrl
+          : null,
+      frame2x6DataUrl:
+        typeof rec.frame2x6DataUrl === 'string' && rec.frame2x6DataUrl.length > 0
+          ? rec.frame2x6DataUrl
+          : null,
+    },
   }
 }
 
-function readPersistedSettings(): PersistedSettings {
+function removeLegacyStorageKeys(): void {
   try {
-    const rawV6 = window.localStorage.getItem(STORAGE_KEY)
-    if (rawV6) {
-      return parsePersistedRecord(rawV6, true)
+    for (const key of LEGACY_STORAGE_KEYS) {
+      window.localStorage.removeItem(key)
     }
-    // One-time migration from v5/v4: preserve frames, event name, layout, strip alignment,
-    // slideshow preference, and AF mode while resetting countdownDelayMs from legacy 120 ms
-    // to 450 ms (Wariant Y: StopLiveView ~376 ms + OVF shutter ~60 ms).
-    const rawLegacy =
-      window.localStorage.getItem(LEGACY_STORAGE_KEY_V5) ??
-      window.localStorage.getItem(LEGACY_STORAGE_KEY_V4)
-    if (rawLegacy) {
-      const migrated = parsePersistedRecord(rawLegacy, false)
-      writePersistedSettings({
-        ...migrated,
-        countdownDelayMs: DEFAULT_CALIBRATION_SETTINGS.countdownDelayMs,
-      })
-      return migrated
-    }
-    return {}
   } catch {
-    return {}
+    // Ignore restricted storage environments.
   }
 }
 
-function writePersistedSettings(settings: PersistedSettings): void {
+function writePersistedSettings(
+  settings: PersistedSettings,
+): { readonly ok: true } | { readonly ok: false; readonly message: string } {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
-  } catch {
-    // Ignore storage quota errors in restricted WebView contexts.
+    return { ok: true }
+  } catch (cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : 'Przekroczono limit localStorage'
+    return {
+      ok: false,
+      message: `Nie udało się zapisać ustawień lokalnych: ${detail}`,
+    }
   }
+}
+
+function readPersistedSettings(): InitialReadResult {
+  try {
+    const rawV7 = window.localStorage.getItem(STORAGE_KEY)
+    if (rawV7) {
+      const parsedV7 = parsePersistedRecord(rawV7, true)
+      // Belt-and-suspenders: if an unmigrated legacy key with PNG frames still sits alongside v7,
+      // preserve it for hydrateCustomFrames() rather than deleting it prematurely.
+      for (const legacyKey of LEGACY_STORAGE_KEYS) {
+        const rawLegacy = window.localStorage.getItem(legacyKey)
+        if (!rawLegacy) continue
+        const { legacyFrames } = parsePersistedRecord(rawLegacy, false)
+        if (legacyFrames.frame4x6DataUrl !== null || legacyFrames.frame2x6DataUrl !== null) {
+          return { settings: parsedV7.settings, legacyFrames, hasLegacyKeys: true }
+        }
+      }
+      removeLegacyStorageKeys()
+      return { settings: parsedV7.settings, legacyFrames: null, hasLegacyKeys: false }
+    }
+
+    for (const legacyKey of LEGACY_STORAGE_KEYS) {
+      const rawLegacy = window.localStorage.getItem(legacyKey)
+      if (!rawLegacy) continue
+
+      // Preserve countdownDelayMs from v6; reset legacy v4/v5 120 ms to Wariant Y 450 ms.
+      const includeDelay = legacyKey === 'magicphotobooth.settings.v6'
+      const { settings, legacyFrames } = parsePersistedRecord(rawLegacy, includeDelay)
+      const normalized: PersistedSettings = {
+        ...settings,
+        countdownDelayMs:
+          settings.countdownDelayMs ?? DEFAULT_CALIBRATION_SETTINGS.countdownDelayMs,
+      }
+      const hasLegacyFrames =
+        legacyFrames.frame4x6DataUrl !== null || legacyFrames.frame2x6DataUrl !== null
+
+      if (!hasLegacyFrames) {
+        const writeRes = writePersistedSettings(normalized)
+        if (writeRes.ok) {
+          removeLegacyStorageKeys()
+        }
+      }
+      // When legacy base64 frames exist, defer writing v7 and removing legacy keys until
+      // hydrateCustomFrames() finishes saving PNGs to native disk (prevents frame/settings loss).
+      return {
+        settings: normalized,
+        legacyFrames: hasLegacyFrames ? legacyFrames : null,
+        hasLegacyKeys: hasLegacyFrames,
+      }
+    }
+
+    return { settings: {}, legacyFrames: null, hasLegacyKeys: false }
+  } catch {
+    return { settings: {}, legacyFrames: null, hasLegacyKeys: false }
+  }
+}
+
+function layoutToFrameSlot(layout: PrintLayout): CustomFrameSlot {
+  return layout === 'portrait_4x6' ? '4x6' : '2x6'
+}
+
+function toPngDataUrl(rawBase64: string): string {
+  const trimmed = rawBase64.trim()
+  if (trimmed.startsWith('data:')) {
+    return trimmed
+  }
+  return `${PNG_DATA_URL_PREFIX}${trimmed}`
+}
+
+function extractPngBase64FromDataUrl(
+  dataUrl: string,
+): { readonly ok: true; readonly base64: string } | { readonly ok: false; readonly message: string } {
+  const trimmed = dataUrl.trim()
+  let rawBase64 = trimmed
+  if (trimmed.startsWith('data:')) {
+    const commaIdx = trimmed.indexOf(',')
+    if (commaIdx < 0) {
+      return { ok: false, message: 'Niepoprawny format danych ramki PNG' }
+    }
+    const header = trimmed.slice(0, commaIdx).toLowerCase()
+    if (!header.startsWith('data:image/png') || !header.includes(';base64')) {
+      return { ok: false, message: 'Ramka musi być plikiem PNG z kanałem przezroczystości' }
+    }
+    rawBase64 = trimmed.slice(commaIdx + 1).trim()
+  }
+
+  if (rawBase64.length === 0) {
+    return { ok: false, message: 'Plik ramki PNG jest pusty' }
+  }
+
+  const estimatedBytes = Math.floor((rawBase64.length * 3) / 4)
+  if (estimatedBytes > MAX_CUSTOM_FRAME_BYTES) {
+    return {
+      ok: false,
+      message: 'Plik ramki PNG jest zbyt duży (maksymalnie 25 MB)',
+    }
+  }
+
+  return { ok: true, base64: rawBase64 }
 }
 
 function formatShutterSpeed(raw: string): string {
@@ -186,10 +294,14 @@ function readImageDimensions(url: string): Promise<{ width: number; height: numb
 
 /**
  * Persisted kiosk configuration, ZERO-GUI hardware telemetry (`DS-RX1`, Canon `:5513`),
- * custom wedding PNG frames (`1240x1844`), event archive folder, and studio test shots.
+ * custom wedding PNG frames stored as native files (never bloating `localStorage`),
+ * event archive folder, and studio test shots.
  */
 export const useSettingsStore = defineStore('settings', () => {
-  const initial = readPersistedSettings()
+  const initialRead = readPersistedSettings()
+  const initial = initialRead.settings
+  let pendingLegacyFrames: LegacyPersistedFrames | null = initialRead.legacyFrames
+  let hasUnremovedLegacyKeys = initialRead.hasLegacyKeys
 
   const countdownDelayMs = shallowRef<number>(
     clampCountdownDelayMs(
@@ -209,13 +321,17 @@ export const useSettingsStore = defineStore('settings', () => {
   )
   const eventName = shallowRef<string>(initial.eventName ?? '')
   const autoPowerOffConfirmed = shallowRef<boolean>(initial.autoPowerOffConfirmed ?? false)
-  const afMode = shallowRef<CameraAfMode>(
-    initial.afMode ?? (initial.useAutofocus === false ? 'manual' : DEFAULT_AF_MODE),
+
+  // Camera AF is handled automatically (9-pt phase Quick AF); no manual clutter in OperatorDrawer.
+  const afMode = computed<CameraAfMode>(() => DEFAULT_AF_MODE)
+  const useAutofocus = computed<boolean>(() => true)
+
+  const frame4x6DataUrl = shallowRef<string | null>(
+    pendingLegacyFrames?.frame4x6DataUrl ?? null,
   )
-  const useAutofocus = computed<boolean>(() => afMode.value !== 'manual')
-  const autoDenoiseEnabled = shallowRef<boolean>(initial.autoDenoiseEnabled ?? true)
-  const frame4x6DataUrl = shallowRef<string | null>(initial.frame4x6DataUrl ?? null)
-  const frame2x6DataUrl = shallowRef<string | null>(initial.frame2x6DataUrl ?? null)
+  const frame2x6DataUrl = shallowRef<string | null>(
+    pendingLegacyFrames?.frame2x6DataUrl ?? null,
+  )
   const frame2x6IsBuiltInMock = shallowRef<boolean>(initial.frame2x6IsBuiltInMock ?? false)
   const frame4x6VeilUrl = shallowRef<string | null>(null)
   const stripSlotColorUrls = shallowRef<readonly [string, string, string] | null>(null)
@@ -225,10 +341,6 @@ export const useSettingsStore = defineStore('settings', () => {
 
   const cameraStatus = shallowRef<CameraStatus | null>(null)
   const printerStatus = shallowRef<DirectPrinterStatus | null>(null)
-  const hfpStatus = shallowRef<HfpFolderStatus | null>(null)
-  const folder4x6 = shallowRef<string>(DEFAULT_CALIBRATION_SETTINGS.folder4x6)
-  const folder2x6 = shallowRef<string>(DEFAULT_CALIBRATION_SETTINGS.folder2x6)
-  const isSavingFolders = shallowRef<boolean>(false)
   const archivePaths = shallowRef<ArchivePaths | null>(null)
   const remoteInfo = shallowRef<RemoteServerInfo | null>(null)
   const hotspotStatus = shallowRef<HotspotStatus | null>(null)
@@ -243,13 +355,42 @@ export const useSettingsStore = defineStore('settings', () => {
   const isRunningTestShot = shallowRef<boolean>(false)
   const isRunningTestPrint = shallowRef<boolean>(false)
   const isRestartingCamera = shallowRef<boolean>(false)
-  const isFocusingCamera = shallowRef<boolean>(false)
-  const isUpdatingExposure = shallowRef<boolean>(false)
 
   let autoSaveTimer: number | null = null
+  let eventNameDebounceTimer: number | null = null
+  let eventNameSyncSeq = 0
   let lastSyncedAfMode: CameraAfMode | null = null
   let frame4x6OverlayGen = 0
   let frame2x6OverlayGen = 0
+  let frame4x6WriteGen = 0
+  let frame2x6WriteGen = 0
+  let frame4x6OpChain: Promise<void> = Promise.resolve()
+  let frame2x6OpChain: Promise<void> = Promise.resolve()
+  let refreshHardwareInFlight: Promise<void> | null = null
+  let hardwarePollErrorActive = false
+
+  function setSettingsError(message: string): void {
+    lastSettingsError.value = message
+    hardwarePollErrorActive = false
+  }
+
+  function enqueueFrameDiskOp(
+    layout: PrintLayout,
+    op: () => Promise<boolean>,
+  ): Promise<boolean> {
+    const prev = layout === 'portrait_4x6' ? frame4x6OpChain : frame2x6OpChain
+    const run = prev.catch(() => {}).then(op)
+    const settled = run.then(
+      () => {},
+      () => {},
+    )
+    if (layout === 'portrait_4x6') {
+      frame4x6OpChain = settled
+    } else {
+      frame2x6OpChain = settled
+    }
+    return run
+  }
 
   async function recomputeFrame4x6Overlays(): Promise<void> {
     const gen = ++frame4x6OverlayGen
@@ -282,17 +423,9 @@ export const useSettingsStore = defineStore('settings', () => {
     stripSlotVeilUrls.value = overlays.veilUrls
   }
 
-  if (frame4x6DataUrl.value) {
-    void recomputeFrame4x6Overlays()
-  }
-  if (frame2x6DataUrl.value) {
-    void recomputeFrame2x6Overlays()
-  }
-
   const activeLayoutSpec = computed(() => getLayoutSpec(selectedLayout.value))
   const isCameraConnected = computed(() => cameraStatus.value?.connected ?? false)
   const isPrinterReady = computed(() => printerStatus.value?.ready ?? false)
-  const isActiveHfpFolderReady = computed(() => isPrinterReady.value)
   const activeFrameDataUrl = computed(() =>
     selectedLayout.value === 'portrait_4x6' ? frame4x6DataUrl.value : frame2x6DataUrl.value,
   )
@@ -311,24 +444,25 @@ export const useSettingsStore = defineStore('settings', () => {
     }, 2200)
   }
 
-  function persist(showNotice = false): void {
-    writePersistedSettings({
+  function persist(showNotice = false): boolean {
+    const res = writePersistedSettings({
       countdownDelayMs: countdownDelayMs.value,
       selectedLayout: selectedLayout.value,
       stripVerticalAlign: stripVerticalAlign.value,
       slideshowIdleSeconds: slideshowIdleSeconds.value,
       eventName: eventName.value,
       autoPowerOffConfirmed: autoPowerOffConfirmed.value,
-      afMode: afMode.value,
-      useAutofocus: useAutofocus.value,
-      autoDenoiseEnabled: autoDenoiseEnabled.value,
-      frame4x6DataUrl: frame4x6DataUrl.value,
-      frame2x6DataUrl: frame2x6DataUrl.value,
       frame2x6IsBuiltInMock: frame2x6IsBuiltInMock.value,
     })
+    if (!res.ok) {
+      lastSettingsError.value = res.message
+      hardwarePollErrorActive = false
+      return false
+    }
     if (showNotice) {
       flashAutoSaved()
     }
+    return true
   }
 
   function setCountdownDelayMs(ms: number): void {
@@ -374,101 +508,86 @@ export const useSettingsStore = defineStore('settings', () => {
     persist(true)
   }
 
-  function setAutoDenoiseEnabled(enabled: boolean): void {
-    autoDenoiseEnabled.value = enabled
+  function setAutoPowerOffConfirmed(confirmed: boolean): void {
+    autoPowerOffConfirmed.value = confirmed
     persist(true)
   }
 
-  async function setAfMode(mode: CameraAfMode): Promise<void> {
-    afMode.value = mode
-    persist(true)
-    const res = await setCameraAfMode(mode)
-    lastSyncedAfMode = res.ok ? mode : null
-    if (!res.ok) {
-      lastSettingsError.value = res.error.message
-    } else {
-      lastSettingsError.value = null
-    }
-    const statusRes = await checkCameraStatus()
-    if (statusRes.ok) {
-      cameraStatus.value = statusRes.value
-    }
-  }
+  async function setFrameForLayout(
+    layout: PrintLayout,
+    dataUrl: string | null,
+    isBuiltInMock = false,
+  ): Promise<boolean> {
+    const slot = layoutToFrameSlot(layout)
+    const writeGen = layout === 'portrait_4x6' ? ++frame4x6WriteGen : ++frame2x6WriteGen
+    const isLatest = (): boolean =>
+      layout === 'portrait_4x6' ? writeGen === frame4x6WriteGen : writeGen === frame2x6WriteGen
 
-  function setUseAutofocus(enabled: boolean): void {
-    void setAfMode(enabled ? 'quick' : 'manual')
-  }
-
-  async function applyCameraTv(tv: CameraTvOption): Promise<boolean> {
-    if (isUpdatingExposure.value) return false
-    isUpdatingExposure.value = true
     lastSettingsError.value = null
-    try {
-      const res = await setCameraTv(tv)
-      if (!res.ok) {
-        lastSettingsError.value = res.error.message
+    hardwarePollErrorActive = false
+
+    let extractedBase64: string | null = null
+    if (dataUrl !== null) {
+      const extracted = extractPngBase64FromDataUrl(dataUrl)
+      if (!extracted.ok) {
+        setSettingsError(extracted.message)
         return false
       }
-      flashAutoSaved(`Ustawiono migawkę ${res.value} s`)
-      return true
-    } finally {
-      const statusRes = await checkCameraStatus()
-      if (statusRes.ok) {
-        cameraStatus.value = statusRes.value
-      }
-      isUpdatingExposure.value = false
+      extractedBase64 = extracted.base64
     }
-  }
 
-  async function applyCameraIso(iso: CameraIsoOption): Promise<boolean> {
-    if (isUpdatingExposure.value) return false
-    isUpdatingExposure.value = true
-    lastSettingsError.value = null
-    try {
-      const res = await setCameraIso(iso)
-      if (!res.ok) {
-        lastSettingsError.value = res.error.message
+    // Serialize disk IPC per slot so a slower save can never overwrite a newer delete on disk.
+    return enqueueFrameDiskOp(layout, async () => {
+      if (!isLatest()) return false
+
+      if (extractedBase64 === null) {
+        const delRes = await deleteCustomFrame(slot)
+        if (!isLatest()) return false
+        if (!delRes.ok) {
+          setSettingsError(delRes.error.message)
+          return false
+        }
+        if (layout === 'portrait_4x6') {
+          frame4x6DataUrl.value = null
+          void recomputeFrame4x6Overlays()
+        } else {
+          frame2x6DataUrl.value = null
+          frame2x6IsBuiltInMock.value = false
+          void recomputeFrame2x6Overlays()
+        }
+        persist(true)
+        return true
+      }
+
+      const saveRes = await saveCustomFrame(slot, extractedBase64)
+      if (!isLatest()) return false
+      if (!saveRes.ok) {
+        setSettingsError(saveRes.error.message)
         return false
       }
-      flashAutoSaved(res.value === 'auto' ? 'Ustawiono ISO Auto' : `Ustawiono ISO ${res.value}`)
-      return true
-    } finally {
-      const statusRes = await checkCameraStatus()
-      if (statusRes.ok) {
-        cameraStatus.value = statusRes.value
-      }
-      isUpdatingExposure.value = false
-    }
-  }
 
-  async function runCameraAutofocus(): Promise<boolean> {
-    if (isFocusingCamera.value) return false
-    isFocusingCamera.value = true
-    lastSettingsError.value = null
-    try {
-      const res = await triggerCameraAutofocus()
-      if (!res.ok) {
-        lastSettingsError.value = res.error.message
-        return false
+      const normalizedUrl = toPngDataUrl(extractedBase64)
+      if (layout === 'portrait_4x6') {
+        frame4x6DataUrl.value = normalizedUrl
+        void recomputeFrame4x6Overlays()
+      } else {
+        frame2x6DataUrl.value = normalizedUrl
+        frame2x6IsBuiltInMock.value = isBuiltInMock
+        void recomputeFrame2x6Overlays()
       }
-      flashAutoSaved('Ustawiono ostrość (AF)')
+      persist(true)
       return true
-    } finally {
-      isFocusingCamera.value = false
-      const statusRes = await checkCameraStatus()
-      if (statusRes.ok) {
-        cameraStatus.value = statusRes.value
-      }
-    }
+    })
   }
 
   async function loadMockFrameForLayout(layout: PrintLayout): Promise<boolean> {
     const cacheBust = Date.now()
+    const targetAlign = stripVerticalAlign.value
     const candidatePaths =
       layout === 'portrait_4x6'
         ? [`/frames/mock-wedding-4x6.png?v=${cacheBust}`]
         : [
-            `/frames/mock-wedding-2x6-${stripVerticalAlign.value}.png?v=${cacheBust}`,
+            `/frames/mock-wedding-2x6-${targetAlign}.png?v=${cacheBust}`,
             `/frames/mock-wedding-2x6.png?v=${cacheBust}`,
           ]
     try {
@@ -481,7 +600,7 @@ export const useSettingsStore = defineStore('settings', () => {
         }
       }
       if (!response) {
-        lastSettingsError.value = 'Nie udało się załadować ramki mock (404)'
+        setSettingsError('Nie udało się załadować ramki mock (404)')
         return false
       }
       const blob = await response.blob()
@@ -494,72 +613,127 @@ export const useSettingsStore = defineStore('settings', () => {
         reader.onerror = () => reject(new Error('Błąd odczytu ramki mock'))
         reader.readAsDataURL(blob)
       })
-      setFrameForLayout(layout, dataUrl, true)
-      return true
+      if (layout === 'strips_2x6' && stripVerticalAlign.value !== targetAlign) {
+        return false
+      }
+      return await setFrameForLayout(layout, dataUrl, true)
     } catch (err) {
-      lastSettingsError.value =
-        err instanceof Error ? err.message : 'Nie udało się załadować ramki mock'
+      setSettingsError(
+        err instanceof Error ? err.message : 'Nie udało się załadować ramki mock',
+      )
       return false
     }
-  }
-
-  function setAutoPowerOffConfirmed(confirmed: boolean): void {
-    autoPowerOffConfirmed.value = confirmed
-    persist(true)
-  }
-
-  function setFrameForLayout(
-    layout: PrintLayout,
-    dataUrl: string | null,
-    isBuiltInMock = false,
-  ): void {
-    if (layout === 'portrait_4x6') {
-      frame4x6DataUrl.value = dataUrl
-      void recomputeFrame4x6Overlays()
-    } else {
-      frame2x6DataUrl.value = dataUrl
-      frame2x6IsBuiltInMock.value = dataUrl !== null && isBuiltInMock
-      void recomputeFrame2x6Overlays()
-    }
-    persist(true)
   }
 
   function getFrameForLayout(layout: PrintLayout): string | null {
     return layout === 'portrait_4x6' ? frame4x6DataUrl.value : frame2x6DataUrl.value
   }
 
-  async function updateEventName(nextName: string): Promise<void> {
-    eventName.value = nextName
-    persist(true)
-    const res = await setArchiveEventName(nextName)
+  async function syncEventNameToBackend(nameToSync: string, showNotice: boolean): Promise<void> {
+    const seq = ++eventNameSyncSeq
+    const res = await setArchiveEventName(nameToSync)
+    if (seq !== eventNameSyncSeq) return
     if (res.ok) {
       archivePaths.value = res.value
+      if (showNotice) {
+        flashAutoSaved('Zaktualizowano folder imprezy')
+      }
+    } else {
+      lastSettingsError.value = res.error.message
+      hardwarePollErrorActive = false
     }
   }
 
-  async function saveHfpFolders(next4x6: string, next2x6: string): Promise<boolean> {
-    isSavingFolders.value = true
-    const res = await setHfpFolders(next4x6, next2x6)
-    isSavingFolders.value = false
-    if (!res.ok) {
-      lastSettingsError.value = res.error.message
-      return false
+  function updateEventName(nextName: string): void {
+    eventName.value = nextName
+    persist(false)
+    if (eventNameDebounceTimer !== null) {
+      window.clearTimeout(eventNameDebounceTimer)
     }
-    hfpStatus.value = res.value
-    folder4x6.value = res.value.folder4x6
-    folder2x6.value = res.value.folder2x6
-    return true
+    eventNameDebounceTimer = window.setTimeout(() => {
+      eventNameDebounceTimer = null
+      void syncEventNameToBackend(eventName.value, true)
+    }, EVENT_NAME_DEBOUNCE_MS)
+  }
+
+  async function commitEventName(): Promise<void> {
+    if (eventNameDebounceTimer !== null) {
+      window.clearTimeout(eventNameDebounceTimer)
+      eventNameDebounceTimer = null
+    }
+    persist(false)
+    await syncEventNameToBackend(eventName.value, true)
+  }
+
+  async function hydrateCustomFrames(): Promise<void> {
+    const legacy = pendingLegacyFrames
+    if (legacy) {
+      let migrationOk = true
+
+      if (legacy.frame4x6DataUrl && frame4x6WriteGen === 0) {
+        const extracted = extractPngBase64FromDataUrl(legacy.frame4x6DataUrl)
+        if (extracted.ok) {
+          const saveRes = await saveCustomFrame('4x6', extracted.base64)
+          if (!saveRes.ok) {
+            migrationOk = false
+            setSettingsError(saveRes.error.message)
+          } else if (frame4x6WriteGen === 0) {
+            frame4x6DataUrl.value = toPngDataUrl(extracted.base64)
+          }
+        } else if (frame4x6WriteGen === 0) {
+          frame4x6DataUrl.value = null
+        }
+      }
+
+      if (legacy.frame2x6DataUrl && frame2x6WriteGen === 0) {
+        const extracted = extractPngBase64FromDataUrl(legacy.frame2x6DataUrl)
+        if (extracted.ok) {
+          const saveRes = await saveCustomFrame('2x6', extracted.base64)
+          if (!saveRes.ok) {
+            migrationOk = false
+            setSettingsError(saveRes.error.message)
+          } else if (frame2x6WriteGen === 0) {
+            frame2x6DataUrl.value = toPngDataUrl(extracted.base64)
+          }
+        } else if (frame2x6WriteGen === 0) {
+          frame2x6DataUrl.value = null
+        }
+      }
+
+      if (migrationOk) {
+        pendingLegacyFrames = null
+        if (hasUnremovedLegacyKeys) {
+          // Remove heavy legacy keys FIRST to free localStorage quota, then persist lightweight v7.
+          removeLegacyStorageKeys()
+          hasUnremovedLegacyKeys = false
+        }
+        persist(false)
+      }
+    } else {
+      const [loaded4x6, loaded2x6] = await Promise.all([
+        loadCustomFrame('4x6'),
+        loadCustomFrame('2x6'),
+      ])
+      if (loaded4x6.ok && frame4x6WriteGen === 0) {
+        frame4x6DataUrl.value = loaded4x6.value ? toPngDataUrl(loaded4x6.value) : null
+      }
+      if (loaded2x6.ok && frame2x6WriteGen === 0) {
+        frame2x6DataUrl.value = loaded2x6.value ? toPngDataUrl(loaded2x6.value) : null
+      }
+    }
+
+    await Promise.all([
+      frame4x6DataUrl.value ? recomputeFrame4x6Overlays() : Promise.resolve(),
+      frame2x6DataUrl.value ? recomputeFrame2x6Overlays() : Promise.resolve(),
+    ])
   }
 
   async function hydrateBackendConfig(): Promise<void> {
-    const targetAfMode = afMode.value
-    void recomputeFrame4x6Overlays()
-    void recomputeFrame2x6Overlays()
-    const [archRes, autoRes, hfpRes, afRes] = await Promise.all([
+    const [archRes, autoRes, afRes] = await Promise.all([
       setArchiveEventName(eventName.value),
       getAutostartEnabled(),
-      getHfpFolders(),
-      setCameraAfMode(targetAfMode),
+      setCameraAfMode(DEFAULT_AF_MODE),
+      hydrateCustomFrames(),
     ])
     if (archRes.ok) {
       archivePaths.value = archRes.value
@@ -567,17 +741,12 @@ export const useSettingsStore = defineStore('settings', () => {
     if (autoRes.ok) {
       autostartEnabled.value = autoRes.value
     }
-    if (hfpRes.ok) {
-      hfpStatus.value = hfpRes.value
-    }
     if (afRes.ok) {
-      lastSyncedAfMode = targetAfMode
+      lastSyncedAfMode = DEFAULT_AF_MODE
     }
   }
 
-  async function refreshHardwareStatus(): Promise<void> {
-    // Fetch hotspot status strictly BEFORE remote server info so backend synchronizes
-    // preferred SoftAP adapter IP before computing pilot URLs / QR codes.
+  async function executeHardwareStatusRefresh(): Promise<void> {
     const hotspotThenRemote = (async () => {
       const hotspotRes = await getHotspotStatus()
       const remoteRes = await getRemoteServerInfo()
@@ -591,15 +760,16 @@ export const useSettingsStore = defineStore('settings', () => {
       archivePaths.value ? Promise.resolve(null) : getArchivePaths(),
     ])
 
+    let pollError: string | null = null
+
     if (camRes.ok) {
       cameraStatus.value = camRes.value
       if (!camRes.value.connected) {
         lastSyncedAfMode = null
-      } else if (lastSyncedAfMode !== afMode.value) {
-        const targetMode = afMode.value
-        const syncRes = await setCameraAfMode(targetMode)
+      } else if (lastSyncedAfMode !== DEFAULT_AF_MODE) {
+        const syncRes = await setCameraAfMode(DEFAULT_AF_MODE)
         if (syncRes.ok) {
-          lastSyncedAfMode = targetMode
+          lastSyncedAfMode = DEFAULT_AF_MODE
         }
       }
     } else {
@@ -608,8 +778,9 @@ export const useSettingsStore = defineStore('settings', () => {
         connected: false,
         baseUrl: cameraStatus.value?.baseUrl ?? 'http://127.0.0.1:5513',
         lastCaptured: null,
+        lastError: camRes.error.message,
       }
-      lastSettingsError.value = camRes.error.message
+      pollError = camRes.error.message
     }
 
     if (prnRes.ok) {
@@ -627,7 +798,15 @@ export const useSettingsStore = defineStore('settings', () => {
         jobs: 0,
         detail: prnRes.error.message,
       }
-      lastSettingsError.value = prnRes.error.message
+      pollError = pollError ?? prnRes.error.message
+    }
+
+    if (pollError !== null) {
+      lastSettingsError.value = pollError
+      hardwarePollErrorActive = true
+    } else if (hardwarePollErrorActive) {
+      lastSettingsError.value = null
+      hardwarePollErrorActive = false
     }
 
     if (remoteRes.ok) {
@@ -676,6 +855,19 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  function refreshHardwareStatus(): Promise<void> {
+    if (refreshHardwareInFlight) {
+      return refreshHardwareInFlight
+    }
+    const task = executeHardwareStatusRefresh().finally(() => {
+      if (refreshHardwareInFlight === task) {
+        refreshHardwareInFlight = null
+      }
+    })
+    refreshHardwareInFlight = task
+    return task
+  }
+
   async function refreshDiagnostics(): Promise<void> {
     const res = await getDiagnosticLogs()
     if (res.ok) {
@@ -685,6 +877,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function resolveDiagnostic(id: string): Promise<boolean> {
     lastSettingsError.value = null
+    hardwarePollErrorActive = false
     const res = await resolveDiagnosticEntry(id)
     if (!res.ok) {
       lastSettingsError.value = res.error.message
@@ -710,6 +903,7 @@ export const useSettingsStore = defineStore('settings', () => {
     if (isTogglingHotspot.value) return false
     isTogglingHotspot.value = true
     lastSettingsError.value = null
+    hardwarePollErrorActive = false
     try {
       const res = enable ? await startHotspot() : await stopHotspot()
       if (!res.ok) {
@@ -734,6 +928,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function toggleHotspotAutoStart(enabled: boolean): Promise<boolean> {
     lastSettingsError.value = null
+    hardwarePollErrorActive = false
     const res = await updateHotspotConfig({ autoStart: enabled })
     if (!res.ok) {
       lastSettingsError.value = res.error.message
@@ -754,6 +949,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function regenerateHotspotPassphrase(): Promise<boolean> {
     lastSettingsError.value = null
+    hardwarePollErrorActive = false
     const res = await regenerateHotspotPassphraseService()
     if (!res.ok) {
       lastSettingsError.value = res.error.message
@@ -770,6 +966,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function toggleAutostart(enabled: boolean): Promise<void> {
     lastSettingsError.value = null
+    hardwarePollErrorActive = false
     const res = await setAutostartEnabled(enabled)
     if (!res.ok) {
       lastSettingsError.value = res.error.message
@@ -779,19 +976,10 @@ export const useSettingsStore = defineStore('settings', () => {
     flashAutoSaved(res.value ? 'Włączono autostart Windows' : 'Wyłączono autostart Windows')
   }
 
-  async function minimizeCameraApp(): Promise<boolean> {
-    lastSettingsError.value = null
-    const res = await minimizeCameraWindows()
-    if (!res.ok) {
-      lastSettingsError.value = res.error.message
-      return false
-    }
-    return true
-  }
-
   async function softRestartCamera(): Promise<boolean> {
     isRestartingCamera.value = true
     lastSettingsError.value = null
+    hardwarePollErrorActive = false
     const res = await softRestartCameraBackend()
     isRestartingCamera.value = false
     lastSyncedAfMode = null
@@ -807,6 +995,7 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function quitToWindowsDesktop(): Promise<void> {
     lastSettingsError.value = null
+    hardwarePollErrorActive = false
     const res = await exitToDesktop()
     if (!res.ok) {
       lastSettingsError.value = res.error.message
@@ -817,29 +1006,42 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  function isGuestSessionActive(): boolean {
+    try {
+      return useSessionStore().state.kind !== 'idle'
+    } catch {
+      return false
+    }
+  }
+
   /**
-   * Takes a single live studio test photo (Chmurka 5-1), displays the actual photo +
-   * resolution in OperatorDrawer, AND publishes it to the phone pilot for light/frame inspection.
+   * Takes a single live studio test photo, displays the actual photo +
+   * resolution in OperatorDrawer, and publishes it to the phone pilot.
+   * Guarded so it never collides with an active guest session.
    */
   async function runStudioTestShot(): Promise<boolean> {
     if (isRunningTestShot.value) return false
+    if (isGuestSessionActive()) {
+      lastSettingsError.value = 'Najpierw zakończ lub przerwij trwającą sesję gości'
+      hardwarePollErrorActive = false
+      return false
+    }
+
     isRunningTestShot.value = true
     lastSettingsError.value = null
-    testShotInfo.value = 'Wyzwalanie aparatu…'
+    hardwarePollErrorActive = false
+    testShotInfo.value = 'Ustawianie ostrości (AF)…'
 
     let statusRefreshed = false
 
     try {
-      if (useAutofocus.value) {
-        testShotInfo.value = 'Ustawianie ostrości (AF)…'
-        const afRes = await triggerCameraAutofocus()
-        if (!afRes.ok) {
-          void pushDiagnosticLog(
-            'warn',
-            'test-shot',
-            `Autofokus przed zdjęciem próbnym nie powiódł się: ${afRes.error.message}`,
-          )
-        }
+      const afRes = await triggerCameraAutofocus()
+      if (!afRes.ok) {
+        void pushDiagnosticLog(
+          'warn',
+          'test-shot',
+          `Autofokus przed zdjęciem próbnym nie powiódł się: ${afRes.error.message}`,
+        )
       }
 
       testShotInfo.value = 'Wyzwalanie aparatu…'
@@ -872,7 +1074,7 @@ export const useSettingsStore = defineStore('settings', () => {
         return false
       }
 
-      const imgRes = await fetchCameraCapturedImage(capturedName, autoDenoiseEnabled.value)
+      const imgRes = await fetchCameraCapturedImage(capturedName)
       if (!imgRes.ok) {
         lastSettingsError.value = imgRes.error.message
         testShotInfo.value = 'Nie udało się pobrać pliku zdjęcia'
@@ -926,14 +1128,24 @@ export const useSettingsStore = defineStore('settings', () => {
   /** Prints 1 calibration/test sheet using the latest test shot + active custom PNG frame. */
   async function runStudioTestPrint(): Promise<boolean> {
     if (isRunningTestPrint.value) return false
-    if (!testShotPreviewUrl.value) {
-      const okShot = await runStudioTestShot()
-      if (!okShot || !testShotPreviewUrl.value) return false
+    if (isGuestSessionActive()) {
+      setSettingsError('Najpierw zakończ lub przerwij trwającą sesję gości')
+      return false
     }
 
     isRunningTestPrint.value = true
     lastSettingsError.value = null
+    hardwarePollErrorActive = false
     try {
+      if (!testShotPreviewUrl.value) {
+        const okShot = await runStudioTestShot()
+        if (!okShot || !testShotPreviewUrl.value) return false
+      }
+      if (isGuestSessionActive()) {
+        setSettingsError('Przerwano wydruk próbny — rozpoczęła się sesja gości')
+        return false
+      }
+
       const layout = selectedLayout.value
       const needed = getLayoutSpec(layout).shotCount
       const urls = Array.from({ length: needed }, () => testShotPreviewUrl.value as string)
@@ -944,7 +1156,7 @@ export const useSettingsStore = defineStore('settings', () => {
         stripVerticalAlign.value,
       )
       if (!composed.ok) {
-        lastSettingsError.value = composed.error
+        setSettingsError(composed.error)
         void pushDiagnosticLog('error', 'test-print', composed.error)
         return false
       }
@@ -956,7 +1168,7 @@ export const useSettingsStore = defineStore('settings', () => {
         sheetJpegBase64: composed.value.jpegBase64,
       })
       if (!printRes.ok) {
-        lastSettingsError.value = printRes.error.message
+        setSettingsError(printRes.error.message)
         void pushDiagnosticLog('error', 'test-print', printRes.error.message)
         return false
       }
@@ -980,7 +1192,6 @@ export const useSettingsStore = defineStore('settings', () => {
     autoPowerOffConfirmed,
     afMode,
     useAutofocus,
-    autoDenoiseEnabled,
     frame4x6DataUrl,
     frame2x6DataUrl,
     frame4x6VeilUrl,
@@ -988,10 +1199,6 @@ export const useSettingsStore = defineStore('settings', () => {
     stripSlotVeilUrls,
     cameraStatus,
     printerStatus,
-    hfpStatus,
-    folder4x6,
-    folder2x6,
-    isSavingFolders,
     archivePaths,
     remoteInfo,
     hotspotStatus,
@@ -1005,12 +1212,9 @@ export const useSettingsStore = defineStore('settings', () => {
     isRunningTestShot,
     isRunningTestPrint,
     isRestartingCamera,
-    isFocusingCamera,
-    isUpdatingExposure,
     activeLayoutSpec,
     isCameraConnected,
     isPrinterReady,
-    isActiveHfpFolderReady,
     activeFrameDataUrl,
     totalPhysicalPieces,
     setCountdownDelayMs,
@@ -1021,20 +1225,13 @@ export const useSettingsStore = defineStore('settings', () => {
     setSelectedLayout,
     setStripVerticalAlign,
     setSlideshowIdleSeconds,
-    setAutoDenoiseEnabled,
     setAutoPowerOffConfirmed,
-    setAfMode,
-    setUseAutofocus,
-    applyCameraTv,
-    applyCameraIso,
-    runCameraAutofocus,
     loadMockFrameForLayout,
     setFrameForLayout,
     getFrameForLayout,
     updateEventName,
+    commitEventName,
     hydrateBackendConfig,
-    hydrateBackendFolders: hydrateBackendConfig,
-    saveHfpFolders,
     refreshHardwareStatus,
     refreshDiagnostics,
     resolveDiagnostic,
@@ -1044,7 +1241,6 @@ export const useSettingsStore = defineStore('settings', () => {
     toggleHotspotAutoStart,
     regenerateHotspotPassphrase,
     toggleAutostart,
-    minimizeCameraApp,
     softRestartCamera,
     quitToWindowsDesktop,
     runStudioTestShot,

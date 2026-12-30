@@ -7,6 +7,7 @@ import type {
   BackendHealth,
   CameraPort,
   CameraStatus,
+  CustomFrameSlot,
   DiagnosticEntry,
   DiagnosticLevel,
   DirectPrinterStatus,
@@ -123,13 +124,10 @@ export function createTauriCameraPort(): CameraPort {
         'Nie udało się pobrać podglądu wykonanego zdjęcia',
       )
     },
-    fetchCapturedImage(
-      filename: string,
-      autoDenoise?: boolean,
-    ): Promise<Result<ArrayBuffer, BackendError>> {
+    fetchCapturedImage(filename: string): Promise<Result<ArrayBuffer, BackendError>> {
       return invokeResult<ArrayBuffer>(
         'camera_captured_image',
-        autoDenoise === undefined ? { filename } : { filename, autoDenoise },
+        { filename },
         'Nie udało się pobrać pełnego zdjęcia z aparatu',
       )
     },
@@ -236,6 +234,30 @@ export function createTauriPrinterPort(): PrinterPort {
         'archive_save_frame_template',
         { filename, pngBytes: Array.from(pngBytes) },
         'Nie udało się zapisać szablonu ramki PNG',
+      )
+    },
+    saveCustomFrame(
+      slot: CustomFrameSlot,
+      pngBase64: string,
+    ): Promise<Result<string, BackendError>> {
+      return invokeResult<string>(
+        'archive_save_custom_frame',
+        { slot, pngBase64 },
+        'Nie udało się zapisać ramki PNG na dysku',
+      )
+    },
+    loadCustomFrame(slot: CustomFrameSlot): Promise<Result<string | null, BackendError>> {
+      return invokeResult<string | null>(
+        'archive_load_custom_frame',
+        { slot },
+        'Nie udało się odczytać zapisanej ramki PNG',
+      )
+    },
+    deleteCustomFrame(slot: CustomFrameSlot): Promise<Result<void, BackendError>> {
+      return invokeResult<void>(
+        'archive_delete_custom_frame',
+        { slot },
+        'Nie udało się usunąć zapisanej ramki PNG',
       )
     },
   }

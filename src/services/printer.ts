@@ -4,6 +4,7 @@ import { getHardwarePorts } from '@/services/factories'
 import type { BackendError } from '@/services/ipc'
 import type {
   ArchivePaths,
+  CustomFrameSlot,
   DirectPrinterStatus,
   HfpFolderStatus,
   PrintJobResult,
@@ -12,6 +13,7 @@ import type {
 
 export type {
   ArchivePaths,
+  CustomFrameSlot,
   DirectPrinterStatus,
   HfpFolderStatus,
   PrintJobResult,
@@ -58,6 +60,23 @@ export async function saveFrameTemplate(
     return err(res.error.message)
   }
   return ok(res.value)
+}
+
+export function saveCustomFrame(
+  slot: CustomFrameSlot,
+  pngBase64: string,
+): Promise<Result<string, BackendError>> {
+  return getHardwarePorts().printer.saveCustomFrame(slot, pngBase64)
+}
+
+export function loadCustomFrame(
+  slot: CustomFrameSlot,
+): Promise<Result<string | null, BackendError>> {
+  return getHardwarePorts().printer.loadCustomFrame(slot)
+}
+
+export function deleteCustomFrame(slot: CustomFrameSlot): Promise<Result<void, BackendError>> {
+  return getHardwarePorts().printer.deleteCustomFrame(slot)
 }
 
 export function getHfpFolders(): Promise<Result<HfpFolderStatus, BackendError>> {

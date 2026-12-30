@@ -11,8 +11,9 @@ import { useSettingsStore } from '@/stores/settings'
 const sessionStore = useSessionStore()
 const settingsStore = useSettingsStore()
 
-const { state, liveViewUrl, isCountdownTicking, isChromeHidden } = storeToRefs(sessionStore)
-const { acceptCurrentShot, retakeCurrentShot, cancelSession } = sessionStore
+const { state, liveViewUrl, isCountdownTicking, isChromeHidden, inactivitySecondsRemaining } =
+  storeToRefs(sessionStore)
+const { acceptCurrentShot, retakeCurrentShot, cancelSession, resetInactivityTimer } = sessionStore
 const {
   countdownSeconds,
   frame4x6DataUrl,
@@ -248,6 +249,7 @@ const activeReviewFrameUrl = computed<string | null>(() => {
   <div
     v-else-if="state.kind === 'review'"
     class="grid h-dvh w-screen grid-cols-[minmax(0,1fr)_clamp(21rem,38%,33rem)] portrait-stack:grid-cols-1 portrait-stack:grid-rows-[minmax(0,1fr)_auto] overflow-hidden bg-background text-foreground select-none"
+    @pointerdown="resetInactivityTimer"
   >
     <section class="relative flex min-h-0 flex-col gap-3 bg-surface-deep p-[var(--kiosk-edge)]">
       <div class="flex shrink-0 items-center justify-between pr-[var(--safe-op-r)] portrait-stack:pr-0">
@@ -348,10 +350,16 @@ const activeReviewFrameUrl = computed<string | null>(() => {
           </div>
         </div>
       </div>
+      <p
+        v-if="inactivitySecondsRemaining !== null && inactivitySecondsRemaining <= 20"
+        class="text-center text-[length:var(--text-meta)] text-text-meta tabular-nums"
+      >
+        Powrót na ekran powitalny za {{ inactivitySecondsRemaining }} s
+      </p>
     </aside>
   </div>
 
-  <!-- Spokojna plansza przerwy dla gości (szczegóły błędu lecą do Centrum Powiadomień) -->
+  <!-- Spokojna plansza przerwy dla gości z opcją powtórzenia ujęcia bez utraty poprzednich zdjęć -->
   <div
     v-else-if="state.kind === 'error'"
     class="relative flex h-dvh w-screen items-center justify-center overflow-hidden bg-surface-deep p-[var(--kiosk-edge)] text-foreground select-none"
@@ -363,16 +371,32 @@ const activeReviewFrameUrl = computed<string | null>(() => {
         Chwileczkę…
       </h1>
       <p class="text-[length:var(--text-lead)] leading-relaxed text-muted-foreground">
-        Przygotowujemy stanowisko do kolejnego ujęcia. Za moment wracamy.
+        Nie udało się zapisać tego ujęcia. Możesz spróbować ponownie bez utraty wcześniejszych zdjęć.
       </p>
-      <Button
-        variant="secondary"
-        size="lg"
-        class="touch-target mt-2 min-h-[var(--btn-h)] rounded-full px-10 text-[length:var(--text-body)]"
-        @click="cancelSession"
+      <p
+        v-if="inactivitySecondsRemaining !== null"
+        class="text-[length:var(--text-meta)] text-text-meta tabular-nums"
       >
-        Wróć na ekran startowy
-      </Button>
+        Powrót na ekran powitalny za {{ inactivitySecondsRemaining }} s
+      </p>
+      <div class="mt-2 flex flex-wrap items-center justify-center gap-[var(--gap-safe)]">
+        <Button
+          size="lg"
+          class="touch-target min-h-[var(--cta-h)] rounded-full px-10 text-[length:var(--text-cta)] font-semibold"
+          @click="retakeCurrentShot"
+        >
+          <RotateCcwIcon class="size-[clamp(1.25rem,2.2vmin,1.75rem)]" data-icon="inline-start" />
+          Spróbuj ponownie
+        </Button>
+        <Button
+          variant="secondary"
+          size="lg"
+          class="touch-target min-h-[var(--btn-h)] rounded-full px-10 text-[length:var(--text-body)]"
+          @click="cancelSession"
+        >
+          Wróć na ekran startowy
+        </Button>
+      </div>
     </div>
   </div>
 </template>

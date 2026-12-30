@@ -27,18 +27,22 @@ const { startSession } = sessionStore
 const isMockMode = isMockHardwareEnabled()
 const isHardwareReady = computed(() => isCameraConnected.value && isPrinterReady.value)
 
-const startCtaLabel = computed(() =>
-  selectedLayout.value === 'portrait_4x6'
+const startCtaLabel = computed(() => {
+  if (!isCameraConnected.value) {
+    return 'Podłączanie aparatu Canon…'
+  }
+  return selectedLayout.value === 'portrait_4x6'
     ? 'Zrób zdjęcie (15×10 cm)'
-    : 'Zrób zdjęcia (2× 5×15 cm)',
-)
+    : 'Zrób zdjęcia (2× 5×15 cm)'
+})
 
 function handleChooseLayout(layout: PrintLayout): void {
   setSelectedLayout(layout)
 }
 
-async function handleStartSession(): Promise<void> {
-  await startSession(selectedLayout.value)
+function handleStartSession(): void {
+  if (!isCameraConnected.value) return
+  startSession(selectedLayout.value)
 }
 </script>
 
@@ -158,6 +162,7 @@ async function handleStartSession(): Promise<void> {
 
         <Button
           size="lg"
+          :disabled="!isCameraConnected"
           class="touch-target min-h-[var(--cta-h)] w-full rounded-full px-6 text-[length:var(--text-cta)] font-semibold tracking-[0.01em]"
           @click="handleStartSession"
         >
@@ -221,7 +226,7 @@ async function handleStartSession(): Promise<void> {
                 />
                 <div
                   v-else-if="stripVerticalAlign === 'center'"
-                  class="flex-[219] rounded-[3px] border border-dashed border-background/25"
+                  class="flex-[199] rounded-[3px] border border-dashed border-background/25"
                 />
 
                 <div class="flex-[418] rounded-[3px] bg-card" />
@@ -234,7 +239,7 @@ async function handleStartSession(): Promise<void> {
                 />
                 <div
                   v-else-if="stripVerticalAlign === 'center'"
-                  class="flex-[219] rounded-[3px] border border-dashed border-background/25"
+                  class="flex-[199] rounded-[3px] border border-dashed border-background/25"
                 />
               </div>
             </div>

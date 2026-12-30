@@ -43,8 +43,8 @@ interface HardwareReminder {
 const reminders: readonly HardwareReminder[] = [
   {
     label: 'Obiektyw',
-    value: 'MF',
-    hint: 'Przełącznik na tubusie (bez błądzenia AF w ciemnej sali)',
+    value: 'AF',
+    hint: 'Przełącznik na tubusie (automatyczny szybki 9-pkt autofokus przed zdjęciem)',
   },
   {
     label: 'Wi-Fi',
@@ -482,7 +482,7 @@ const reminders: readonly HardwareReminder[] = [
       </li>
     </ol>
 
-    <!-- Obowiązkowe przypomnienia: Obiektyw MF oraz Wi-Fi Disable -->
+    <!-- Obowiązkowe przypomnienia: Obiektyw AF oraz Wi-Fi Disable -->
     <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
       <div
         v-for="item in reminders"

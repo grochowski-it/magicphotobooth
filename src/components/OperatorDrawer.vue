@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import QRCode from 'qrcode'
 import {
@@ -10,7 +10,6 @@ import {
   ChevronUpIcon,
   Columns2Icon,
   DownloadIcon,
-  FocusIcon,
   FolderArchiveIcon,
   ImageIcon,
   ImagePlusIcon,
@@ -22,6 +21,7 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
   ShieldCheckIcon,
+  SlidersHorizontalIcon,
   SparklesIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -49,8 +49,11 @@ import {
   SHEET_LANDSCAPE_HEIGHT_PX,
   SHEET_LANDSCAPE_WIDTH_PX,
   SHEET_WIDTH_PX,
+  STRIP_COPY_SHIFT_X_PX,
   STRIP_CUT_X_PX,
   STRIP_GAP_PX,
+  STRIP_LEFT_ORIGIN_X_PX,
+  STRIP_RIGHT_ORIGIN_X_PX,
   STRIP_SLOT_HEIGHT_PX,
   STRIP_SLOT_WIDTH_PX,
   VISIBLE_MARGIN_PX,
@@ -59,9 +62,6 @@ import {
   COUNTDOWN_DELAY_STEP_MS,
   MAX_COUNTDOWN_DELAY_MS,
   MIN_COUNTDOWN_DELAY_MS,
-  type CameraAfMode,
-  type CameraIsoOption,
-  type CameraTvOption,
   type PrintLayout,
   type SlideshowIdleSeconds,
   type StripVerticalAlign,
@@ -75,23 +75,7 @@ import { saveFrameTemplate } from '@/services/printer'
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 
-const CAMERA_TV_OPTIONS: readonly CameraTvOption[] = [
-  '1/40',
-  '1/50',
-  '1/60',
-  '1/80',
-  '1/100',
-  '1/125',
-]
-
-const CAMERA_ISO_OPTIONS: readonly { readonly value: CameraIsoOption; readonly label: string }[] = [
-  { value: 'auto', label: 'Auto' },
-  { value: '400', label: '400' },
-  { value: '800', label: '800' },
-  { value: '1600', label: '1600' },
-  { value: '3200', label: '3200' },
-  { value: '6400', label: '6400' },
-]
+const MAX_UPLOAD_FRAME_BYTES = 25 * 1024 * 1024
 
 const SLIDESHOW_IDLE_OPTIONS: readonly {
   readonly value: SlideshowIdleSeconds
@@ -101,6 +85,16 @@ const SLIDESHOW_IDLE_OPTIONS: readonly {
   { value: 30, label: '30 s' },
   { value: 60, label: '60 s' },
   { value: 120, label: '120 s' },
+]
+
+const STRIP_ALIGN_OPTIONS: readonly {
+  readonly id: StripVerticalAlign
+  readonly label: string
+  readonly hint: string
+}[] = [
+  { id: 'top', label: 'Zdjęcia góra', hint: 'miejsce na dole' },
+  { id: 'center', label: 'Środek', hint: 'góra + dół' },
+  { id: 'bottom', label: 'Zdjęcia dół', hint: 'miejsce u góry' },
 ]
 
 const open = defineModel<boolean>('open', { required: true })
@@ -117,8 +111,6 @@ const {
   countdownDelayMs,
   eventName,
   autoPowerOffConfirmed,
-  afMode,
-  autoDenoiseEnabled,
   frame4x6DataUrl,
   frame2x6DataUrl,
   cameraStatus,
@@ -138,8 +130,6 @@ const {
   isRunningTestShot,
   isRunningTestPrint,
   isRestartingCamera,
-  isFocusingCamera,
-  isUpdatingExposure,
 } = storeToRefs(settingsStore)
 const {
   setSelectedLayout,
@@ -148,14 +138,10 @@ const {
   setCountdownDelayMs,
   adjustCountdownDelay,
   setAutoPowerOffConfirmed,
-  setAfMode,
-  setAutoDenoiseEnabled,
-  applyCameraTv,
-  applyCameraIso,
-  runCameraAutofocus,
   loadMockFrameForLayout,
   setFrameForLayout,
   updateEventName,
+  commitEventName,
   refreshHardwareStatus,
   refreshDiagnostics,
   resolveDiagnostic,
@@ -182,76 +168,18 @@ const qrDataUrl = shallowRef<string>('')
 const caSetupQrDataUrl = shallowRef<string>('')
 const wifiQrDataUrl = shallowRef<string>('')
 const pilotQrMode = shallowRef<PilotQrMode>('https_mdns')
+const showPngSpecs = shallowRef<boolean>(false)
+const showAdvanced = shallowRef<boolean>(false)
+const showPilotSection = shallowRef<boolean>(false)
 const showCaInstallCard = shallowRef<boolean>(false)
 const showHotspotDetails = shallowRef<boolean>(false)
-const showPngSpecs = shallowRef<boolean>(false)
 const frameNotice = shallowRef<string | null>(null)
 const frameWarning = shallowRef<string | null>(null)
 const downloadingTemplateLayout = shallowRef<PrintLayout | null>(null)
 const exitArmed = shallowRef(false)
 let exitTimer: number | null = null
 
-const effectivePilotQrMode = computed<PilotQrMode>(() => {
-  const info = remoteInfo.value
-  if (!info || !info.httpsActive) {
-    return 'http'
-  }
-  if (pilotQrMode.value === 'https_mdns' && !info.mdnsActive) {
-    return 'https_ip'
-  }
-  return pilotQrMode.value
-})
-
-const activePilotQrUrl = computed<string>(() => {
-  const info = remoteInfo.value
-  if (!info) return ''
-  switch (effectivePilotQrMode.value) {
-    case 'https_mdns':
-      return info.httpsOperatorUrl || info.httpsIpOperatorUrl || info.operatorUrl
-    case 'https_ip':
-      return info.httpsIpOperatorUrl || info.httpsOperatorUrl || info.operatorUrl
-    case 'http':
-      return info.operatorUrl
-  }
-})
-
-const activePilotDisplayUrl = computed<string>(() => {
-  const info = remoteInfo.value
-  if (!info) return 'http://127.0.0.1:3000'
-  switch (effectivePilotQrMode.value) {
-    case 'https_mdns':
-      return info.httpsUrl || `https://${info.httpsHostname}:${info.httpsPort}`
-    case 'https_ip':
-      return (info.httpsIpOperatorUrl.split('?')[0] ?? '').replace(/\/$/, '') || info.httpsUrl
-    case 'http':
-      return info.url || 'http://127.0.0.1:3000'
-  }
-})
-
-const hotspotStateLabel = computed<string>(() => {
-  const st = hotspotStatus.value
-  if (!st) return 'Sprawdzanie…'
-  if (st.active) {
-    const ipPart = st.adapterIp
-      ? st.adapterIp
-      : `oczekiwanie na IP adaptera (${st.expectedIp})`
-    return `Aktywny · ${ipPart} · Połączone telefony: ${st.connectedClients}`
-  }
-  if (st.state === 'starting') return 'Uruchamianie sieci Wi-Fi…'
-  if (st.state === 'unsupported') return 'Karta Wi-Fi nie obsługuje SoftAP'
-  if (st.state === 'error') return 'Błąd uruchamiania hotspota'
-  return 'Wyłączony'
-})
-
-const STRIP_ALIGN_OPTIONS: readonly {
-  readonly id: StripVerticalAlign
-  readonly label: string
-  readonly hint: string
-}[] = [
-  { id: 'top', label: 'Zdjęcia góra', hint: 'miejsce na dole' },
-  { id: 'center', label: 'Środek', hint: 'góra + dół' },
-  { id: 'bottom', label: 'Zdjęcia dół', hint: 'miejsce u góry' },
-]
+const isSessionIdle = computed(() => sessionState.value.kind === 'idle')
 
 const stripPreviewPlan = computed(() => {
   const res = buildSheetPlan('strips_2x6', 3, stripVerticalAlign.value)
@@ -262,59 +190,41 @@ function pxToMm(px: number): string {
   return ((px / 300) * 25.4).toFixed(1)
 }
 
+/** Derived strictly from `buildSheetPlan()` so UI labels can never drift from compositor/templates. */
 const activeStripAlignCoordsSummary = computed(() => {
   const alignLabel =
     STRIP_ALIGN_OPTIONS.find((option) => option.id === stripVerticalAlign.value)?.label ??
     'Zdjęcia góra'
-  if (stripVerticalAlign.value === 'center') {
+  const plan = stripPreviewPlan.value
+  if (!plan) {
+    return { alignLabel, slotsY: '', freeLabel: '' }
+  }
+
+  const leftSlots = plan.slots.slice(0, 3)
+  const slotsY = `${leftSlots.map((slot) => slot.dest.y).join(', ')} px`
+  const leftFreeZones = plan.freeZones.filter((zone) => zone.x < STRIP_CUT_X_PX)
+
+  if (stripVerticalAlign.value === 'center' && leftFreeZones.length >= 2) {
+    const topZone = leftFreeZones[0]!
+    const bottomZone = leftFreeZones[1]!
     return {
       alignLabel,
-      slotsY: '275, 713, 1151 px',
-      freeLabel:
-        'Bezpieczne pole na napisy (z odstępem 20 px od zdjęć) — góra: y = 56–255 px (199 px / 16,8 mm) · dół: y = 1589–1788 px (199 px / 16,8 mm)',
+      slotsY,
+      freeLabel: `Bezpieczne pole na napisy (z odstępem ${STRIP_GAP_PX} px od zdjęć) — góra: y = ${topZone.y}–${topZone.y + topZone.height} px (${topZone.height} px / ${pxToMm(topZone.height)} mm) · dół: y = ${bottomZone.y}–${bottomZone.y + bottomZone.height} px (${bottomZone.height} px / ${pxToMm(bottomZone.height)} mm)`,
     }
   }
-  if (stripVerticalAlign.value === 'bottom') {
-    return {
-      alignLabel,
-      slotsY: '494, 932, 1370 px',
-      freeLabel: 'Wolna góra: y = 56–474 px (418 px / 35,4 mm + 20 px odstęp)',
-    }
+
+  const zone = leftFreeZones[0]
+  if (!zone) {
+    return { alignLabel, slotsY, freeLabel: '' }
   }
+  const zonePrefix = stripVerticalAlign.value === 'bottom' ? 'Wolna góra' : 'Wolny dół'
   return {
     alignLabel,
-    slotsY: '56, 494, 932 px',
-    freeLabel: 'Wolny dół: y = 1370–1788 px (418 px / 35,4 mm + 20 px odstęp)',
+    slotsY,
+    freeLabel: `${zonePrefix}: y = ${zone.y}–${zone.y + zone.height} px (${zone.height} px / ${pxToMm(zone.height)} mm + ${STRIP_GAP_PX} px odstęp)`,
   }
 })
-
-const isSessionIdle = computed(() => sessionState.value.kind === 'idle')
-
-const AF_MODE_OPTIONS: readonly {
-  readonly id: CameraAfMode
-  readonly label: string
-  readonly description: string
-}[] = [
-  {
-    id: 'quick',
-    label: 'Szybki 9-pkt',
-    description: 'Czujnik fazowy ~0,4 s (najlepszy w ciemnej sali)',
-  },
-  {
-    id: 'live_face',
-    label: 'Twarze',
-    description: 'Wykrywanie twarzy w Live View (cichy, do 3,2 s)',
-  },
-  {
-    id: 'manual',
-    label: 'Stała (MF)',
-    description: 'Bez AF między ujęciami — stała ostrość',
-  },
-]
-
-const activeAfModeDescription = computed(
-  () => AF_MODE_OPTIONS.find((option) => option.id === afMode.value)?.description ?? '',
-)
 
 const activeNotifications = computed(() =>
   diagnosticLogs.value.filter((entry) => !entry.resolved),
@@ -455,6 +365,54 @@ function telemetryPillClass(tone: TelemetryPillTone): string {
   }
 }
 
+const effectivePilotQrMode = computed<PilotQrMode>(() => {
+  const info = remoteInfo.value
+  if (!info || !info.httpsActive) return 'http'
+  if (pilotQrMode.value === 'https_mdns' && !info.mdnsActive) return 'https_ip'
+  return pilotQrMode.value
+})
+
+const activePilotQrUrl = computed<string>(() => {
+  const info = remoteInfo.value
+  if (!info) return ''
+  switch (effectivePilotQrMode.value) {
+    case 'https_mdns':
+      return info.httpsOperatorUrl || info.httpsIpOperatorUrl || info.operatorUrl
+    case 'https_ip':
+      return info.httpsIpOperatorUrl || info.httpsOperatorUrl || info.operatorUrl
+    case 'http':
+      return info.operatorUrl
+  }
+})
+
+const activePilotDisplayUrl = computed<string>(() => {
+  const info = remoteInfo.value
+  if (!info) return 'http://127.0.0.1:3000'
+  switch (effectivePilotQrMode.value) {
+    case 'https_mdns':
+      return info.httpsUrl || `https://${info.httpsHostname}:${info.httpsPort}`
+    case 'https_ip':
+      return (info.httpsIpOperatorUrl.split('?')[0] ?? '').replace(/\/$/, '') || info.httpsUrl
+    case 'http':
+      return info.url || 'http://127.0.0.1:3000'
+  }
+})
+
+const hotspotStateLabel = computed<string>(() => {
+  const st = hotspotStatus.value
+  if (!st) return 'Sprawdzanie…'
+  if (st.active) {
+    const ipPart = st.adapterIp
+      ? st.adapterIp
+      : `oczekiwanie na IP adaptera (${st.expectedIp})`
+    return `Aktywny · ${ipPart} · Połączone telefony: ${st.connectedClients}`
+  }
+  if (st.state === 'starting') return 'Uruchamianie sieci Wi-Fi…'
+  if (st.state === 'unsupported') return 'Karta Wi-Fi nie obsługuje SoftAP'
+  if (st.state === 'error') return 'Błąd uruchamiania hotspota'
+  return 'Wyłączony'
+})
+
 const delayInputValue = computed<number>({
   get: () => countdownDelayMs.value,
   set: (val: string | number) => {
@@ -465,14 +423,12 @@ const delayInputValue = computed<number>({
 const eventNameInput = computed<string>({
   get: () => eventName.value,
   set: (val: string) => {
-    void updateEventName(val)
+    updateEventName(val)
   },
 })
 
 async function buildQrDataUrl(payload: string | undefined, width = 280): Promise<string> {
-  if (!payload) {
-    return ''
-  }
+  if (!payload) return ''
   try {
     return await QRCode.toDataURL(payload, {
       margin: 2,
@@ -484,40 +440,43 @@ async function buildQrDataUrl(payload: string | undefined, width = 280): Promise
   }
 }
 
-async function renderQrImage(url: string | undefined): Promise<void> {
-  qrDataUrl.value = await buildQrDataUrl(url, 280)
-}
-
-async function renderCaSetupQrImage(url: string | undefined): Promise<void> {
-  caSetupQrDataUrl.value = await buildQrDataUrl(url, 220)
-}
-
-async function renderWifiQrImage(payload: string | undefined): Promise<void> {
-  wifiQrDataUrl.value = await buildQrDataUrl(payload, 240)
-}
-
 watch(
-  activePilotQrUrl,
-  (url) => {
-    void renderQrImage(url)
+  [showPilotSection, activePilotQrUrl],
+  ([visible, url]) => {
+    if (visible) {
+      void buildQrDataUrl(url, 280).then((data) => {
+        qrDataUrl.value = data
+      })
+    }
   },
   { immediate: true },
 )
 
 watch(
-  () => remoteInfo.value?.caSetupUrl,
-  (url) => {
-    void renderCaSetupQrImage(url)
+  [showPilotSection, showCaInstallCard, () => remoteInfo.value?.caSetupUrl],
+  ([pilotVisible, caVisible, url]) => {
+    if (pilotVisible && caVisible) {
+      void buildQrDataUrl(url, 220).then((data) => {
+        caSetupQrDataUrl.value = data
+      })
+    }
   },
-  { immediate: true },
 )
 
 watch(
-  () => hotspotStatus.value?.wifiQrPayload,
-  (payload) => {
-    void renderWifiQrImage(payload)
+  [
+    showPilotSection,
+    showHotspotDetails,
+    () => hotspotStatus.value?.active,
+    () => hotspotStatus.value?.wifiQrPayload,
+  ],
+  ([pilotVisible, detailsVisible, isActive, payload]) => {
+    if (pilotVisible && (isActive || detailsVisible)) {
+      void buildQrDataUrl(payload, 240).then((data) => {
+        wifiQrDataUrl.value = data
+      })
+    }
   },
-  { immediate: true },
 )
 
 watch(open, (isOpen) => {
@@ -527,9 +486,17 @@ watch(open, (isOpen) => {
     exitArmed.value = false
     void refreshHardwareStatus()
     void refreshDiagnostics()
-    void renderQrImage(activePilotQrUrl.value)
-    void renderCaSetupQrImage(remoteInfo.value?.caSetupUrl)
-    void renderWifiQrImage(hotspotStatus.value?.wifiQrPayload)
+  } else if (exitTimer !== null) {
+    window.clearTimeout(exitTimer)
+    exitTimer = null
+    exitArmed.value = false
+  }
+})
+
+onUnmounted(() => {
+  if (exitTimer !== null) {
+    window.clearTimeout(exitTimer)
+    exitTimer = null
   }
 })
 
@@ -537,9 +504,10 @@ function handleSelectLayout(layout: PrintLayout): void {
   setSelectedLayout(layout)
 }
 
-async function handleStartSessionFromPanel(): Promise<void> {
+function handleStartSessionFromPanel(): void {
+  if (!isCameraConnected.value) return
   open.value = false
-  await startSession(selectedLayout.value)
+  startSession(selectedLayout.value)
 }
 
 function handleCancelSessionFromPanel(): void {
@@ -561,6 +529,12 @@ async function handleLoadMockFrame(layout: PrintLayout): Promise<void> {
         ? 'Załadowano ramkę testową (Mock) 15×10 cm (1844×1240 px @ 300 DPI).'
         : 'Załadowano ramkę testową (Mock) 2× 5×15 cm (1240×1844 px @ 300 DPI).'
   }
+}
+
+async function handleDeleteFrame(layout: PrintLayout): Promise<void> {
+  frameWarning.value = null
+  frameNotice.value = null
+  await setFrameForLayout(layout, null)
 }
 
 async function handleDownloadFrameTemplate(layout: PrintLayout): Promise<void> {
@@ -594,22 +568,38 @@ function handleFrameFileChange(layout: PrintLayout, event: Event): void {
   frameWarning.value = null
   frameNotice.value = null
 
-  const expectedW = layout === 'portrait_4x6' ? 1844 : 1240
-  const expectedH = layout === 'portrait_4x6' ? 1240 : 1844
+  if (file.size > MAX_UPLOAD_FRAME_BYTES) {
+    frameWarning.value = 'Wybrany plik PNG przekracza maksymalny rozmiar 25 MB.'
+    if (input) input.value = ''
+    return
+  }
+
+  const expectedW = layout === 'portrait_4x6' ? SHEET_LANDSCAPE_WIDTH_PX : SHEET_WIDTH_PX
+  const expectedH = layout === 'portrait_4x6' ? SHEET_LANDSCAPE_HEIGHT_PX : SHEET_HEIGHT_PX
 
   const reader = new FileReader()
+  reader.onerror = () => {
+    frameWarning.value = 'Nie udało się odczytać wybranego pliku PNG z dysku.'
+  }
   reader.onload = () => {
     const dataUrl = typeof reader.result === 'string' ? reader.result : null
-    if (!dataUrl) return
+    if (!dataUrl) {
+      frameWarning.value = 'Wybrany plik nie zawiera poprawnych danych obrazu PNG.'
+      return
+    }
 
     const probe = new Image()
     probe.onload = () => {
-      if (probe.naturalWidth !== expectedW || probe.naturalHeight !== expectedH) {
-        frameWarning.value = `Wgrana ramka ma wymiary ${probe.naturalWidth}×${probe.naturalHeight} px (zalecane ${expectedW}×${expectedH} px @ 300 DPI).`
-      } else {
-        frameNotice.value = `Ramka „${file.name}” (${probe.naturalWidth}×${probe.naturalHeight} px) aktywna.`
-      }
-      setFrameForLayout(layout, dataUrl)
+      const width = probe.naturalWidth
+      const height = probe.naturalHeight
+      void setFrameForLayout(layout, dataUrl).then((saved) => {
+        if (!saved) return
+        if (width !== expectedW || height !== expectedH) {
+          frameWarning.value = `Wgrana ramka ma wymiary ${width}×${height} px (zalecane ${expectedW}×${expectedH} px @ 300 DPI).`
+        } else {
+          frameNotice.value = `Ramka „${file.name}” (${width}×${height} px) zapisana i aktywna.`
+        }
+      })
     }
     probe.onerror = () => {
       frameWarning.value = 'Nie udało się odczytać wybranego pliku PNG.'
@@ -641,6 +631,10 @@ async function handleExitToDesktop(): Promise<void> {
     }, 5000)
     return
   }
+  if (exitTimer !== null) {
+    window.clearTimeout(exitTimer)
+    exitTimer = null
+  }
   exitArmed.value = false
   await quitToWindowsDesktop()
 }
@@ -664,7 +658,7 @@ async function handleExitToDesktop(): Promise<void> {
             </Badge>
           </div>
           <SheetDescription class="text-xs text-muted-foreground">
-            Wszystkie zmiany zapisują się automatycznie · tryb ZERO-GUI · skrót Ctrl+Shift+O
+            Aparat ustawia AF i ISO automatycznie · druk bezpośredni DS-RX1 · skrót Ctrl+Shift+O
           </SheetDescription>
         </SheetHeader>
 
@@ -679,16 +673,21 @@ async function handleExitToDesktop(): Promise<void> {
 
         <Separator />
 
-        <!-- 1. Format wydruku (15x10 poziom / 2x 5x15 paski) + szybki start sesji -->
+        <!-- 1. Format wydruku, sesja i szybki test sprzętu -->
         <section class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-base font-medium text-foreground">Format wydruku i sesja</span>
-            <span class="text-xs text-text-meta">
-              {{ selectedLayout === 'portrait_4x6' ? 'Poziom 15×10 (bez cięcia)' : 'Pion 2× 5×15 (gilotyna)' }}
-            </span>
+            <span class="text-base font-medium text-foreground">1. Format, sesja i szybki test</span>
+            <div class="flex flex-wrap items-center gap-2">
+              <Badge :variant="isCameraConnected ? 'success' : 'destructive'">
+                Aparat: {{ isCameraConnected ? 'OK' : 'Brak' }}
+              </Badge>
+              <Badge :variant="isPrinterReady ? 'success' : 'destructive'">
+                DS-RX1: {{ isPrinterReady ? 'OK' : 'Sprawdź' }}
+              </Badge>
+            </div>
           </div>
 
-          <div class="grid grid-cols-2 gap-4">
+          <div class="grid grid-cols-2 gap-3">
             <button
               type="button"
               :class="[
@@ -724,9 +723,10 @@ async function handleExitToDesktop(): Promise<void> {
             </button>
           </div>
 
-          <div class="flex flex-wrap gap-4">
+          <div class="flex flex-wrap gap-3">
             <Button
               v-if="isSessionIdle"
+              :disabled="!isCameraConnected"
               class="touch-target min-h-12 flex-1"
               @click="handleStartSessionFromPanel"
             >
@@ -743,21 +743,165 @@ async function handleExitToDesktop(): Promise<void> {
               Przerwij bieżącą sesję i wróć do startu
             </Button>
           </div>
+
+          <!-- Kompaktowy status sprzętu + Strażnik ostrości (tylko odczyt — bez ręcznych suwaków) -->
+          <div
+            v-if="cameraPreflightWarnings.length > 0"
+            data-testid="camera-preflight-guard"
+            :class="[
+              'flex flex-col gap-2 rounded-xl border p-3.5',
+              hasCameraPreflightError
+                ? 'border-destructive/50 bg-destructive-bg'
+                : 'border-amber-500/50 bg-amber-500/10',
+            ]"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <TriangleAlertIcon
+                  :class="[
+                    'size-4 shrink-0',
+                    hasCameraPreflightError ? 'text-[var(--destructive-text)]' : 'text-amber-300',
+                  ]"
+                />
+                <span
+                  :class="[
+                    'text-xs font-semibold',
+                    hasCameraPreflightError ? 'text-[var(--destructive-text)]' : 'text-amber-200',
+                  ]"
+                >
+                  Sprawdź ustawienie aparatu
+                </span>
+              </div>
+              <Badge :variant="hasCameraPreflightError ? 'destructive' : 'secondary'">
+                {{ formatWarningCountLabel(cameraPreflightWarnings.length) }}
+              </Badge>
+            </div>
+
+            <div class="flex flex-col gap-1.5">
+              <div
+                v-for="warning in cameraPreflightWarnings"
+                :key="warning.code"
+                :class="[
+                  'flex flex-col gap-0.5 rounded-lg border px-3 py-2',
+                  warning.severity === 'error'
+                    ? 'border-destructive/40 bg-card/55'
+                    : 'border-amber-500/35 bg-card/55',
+                ]"
+              >
+                <p
+                  :class="[
+                    'text-xs font-semibold',
+                    warning.severity === 'error'
+                      ? 'text-[var(--destructive-text)]'
+                      : 'text-amber-200',
+                  ]"
+                >
+                  {{ warning.message }}
+                </p>
+                <p class="text-xs leading-relaxed text-foreground/90">
+                  {{ warning.action }}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3.5">
+            <div
+              v-if="cameraStatus?.connected && cameraTelemetryPills.length > 0"
+              data-testid="camera-telemetry-card"
+              class="flex flex-wrap items-center gap-1.5"
+            >
+              <span class="text-xs font-medium text-foreground">
+                {{ cameraStatus.model || 'Canon EOS' }}:
+              </span>
+              <span
+                v-for="pill in cameraTelemetryPills"
+                :key="pill.key"
+                :class="telemetryPillClass(pill.tone)"
+              >
+                {{ pill.label }}
+              </span>
+            </div>
+            <p v-else class="text-xs text-muted-foreground">
+              Aparat Canon: {{ cameraStatus?.lastError || 'oczekiwanie na połączenie USB…' }}
+            </p>
+
+            <div v-if="printerStatus" class="flex flex-col gap-1.5 border-t border-border/60 pt-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-xs font-medium text-foreground">
+                  Kolejka {{ printerStatus.queueName }}:
+                </span>
+                <span
+                  v-for="flag in printerFlags"
+                  :key="flag.label"
+                  :class="
+                    flag.alert
+                      ? 'rounded-full border border-destructive/40 bg-destructive-bg px-2.5 py-0.5 text-xs font-medium text-[var(--destructive-text)]'
+                      : 'rounded-full border border-border bg-card px-2.5 py-0.5 text-xs text-muted-foreground tabular-nums'
+                  "
+                >
+                  {{ flag.label }}
+                </span>
+              </div>
+              <p
+                v-if="!printerStatus.ready"
+                class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-1.5 text-xs font-medium text-[var(--destructive-text)]"
+              >
+                {{ printerStatus.detail }}
+              </p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <Button
+              class="touch-target min-h-12 w-full px-3 text-xs sm:text-sm"
+              :disabled="isRunningTestShot || !isSessionIdle || !isCameraConnected"
+              @click="runStudioTestShot"
+            >
+              <CameraIcon data-icon="inline-start" />
+              {{ isRunningTestShot ? 'Robię zdjęcie…' : 'Próbne zdjęcie' }}
+            </Button>
+            <Button
+              variant="secondary"
+              class="touch-target min-h-12 w-full px-3 text-xs sm:text-sm"
+              :disabled="isRunningTestPrint || !isSessionIdle"
+              @click="runStudioTestPrint"
+            >
+              <PrinterIcon data-icon="inline-start" />
+              {{ isRunningTestPrint ? 'Drukowanie…' : 'Wydruk próbny (1 szt.)' }}
+            </Button>
+          </div>
+
+          <p v-if="testShotInfo" class="text-xs text-muted-foreground tabular-nums">
+            {{ testShotInfo }}
+          </p>
+          <img
+            v-if="testShotPreviewUrl"
+            :src="testShotPreviewUrl"
+            alt="Podgląd próbnego zdjęcia"
+            class="max-h-56 w-full rounded-xl border border-primary/35 bg-surface-deep object-contain"
+          />
         </section>
 
         <Separator />
 
-        <!-- 2. Customowe ramki weselne PNG + przycisk Mock -->
+        <!-- 2. Customowe ramki weselne PNG i pozycjonowanie pasków -->
         <section class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-base font-medium text-foreground">Ramki weselne PNG</span>
+            <span class="text-base font-medium text-foreground">2. Ramki weselne PNG i układ</span>
             <span class="text-xs text-text-meta">300 DPI · przezroczyste okna</span>
           </div>
 
-          <p v-if="frameWarning" class="rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-xs text-primary">
+          <p
+            v-if="frameWarning"
+            class="rounded-lg border border-primary/40 bg-primary/10 px-3 py-2 text-xs text-primary"
+          >
             {{ frameWarning }}
           </p>
-          <p v-else-if="frameNotice" class="rounded-lg border border-status-ok/40 bg-status-ok/10 px-3 py-2 text-xs text-status-ok">
+          <p
+            v-else-if="frameNotice"
+            class="rounded-lg border border-status-ok/40 bg-status-ok/10 px-3 py-2 text-xs text-status-ok"
+          >
             {{ frameNotice }}
           </p>
 
@@ -776,7 +920,7 @@ async function handleExitToDesktop(): Promise<void> {
             @change="(e) => handleFrameFileChange('strips_2x6', e)"
           />
 
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div class="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface-deep p-3.5">
               <div class="flex items-center justify-between gap-2">
                 <span class="truncate text-xs font-medium text-foreground">Zdjęcie 15×10 (1844×1240)</span>
@@ -790,7 +934,7 @@ async function handleExitToDesktop(): Promise<void> {
                 alt="Ramka 15x10"
                 class="h-24 w-full rounded border border-border bg-card object-contain"
               />
-              <div class="flex flex-wrap items-center gap-4">
+              <div class="flex flex-wrap items-center gap-3">
                 <Button
                   type="button"
                   variant="secondary"
@@ -832,12 +976,12 @@ async function handleExitToDesktop(): Promise<void> {
                   type="button"
                   variant="destructive"
                   size="sm"
-                  class="touch-target min-h-12 px-3.5 text-xs"
+                  class="touch-target min-h-12 w-full px-3.5 text-xs"
                   aria-label="Usuń ramkę 15×10"
-                  @click="setFrameForLayout('portrait_4x6', null)"
+                  @click="handleDeleteFrame('portrait_4x6')"
                 >
                   <Trash2Icon data-icon="inline-start" class="size-4" />
-                  Usuń
+                  Usuń ramkę
                 </Button>
               </div>
             </div>
@@ -892,7 +1036,7 @@ async function handleExitToDesktop(): Promise<void> {
                 />
               </div>
 
-              <div class="flex flex-wrap items-center gap-4">
+              <div class="flex flex-wrap items-center gap-3">
                 <Button
                   type="button"
                   variant="secondary"
@@ -934,12 +1078,12 @@ async function handleExitToDesktop(): Promise<void> {
                   type="button"
                   variant="destructive"
                   size="sm"
-                  class="touch-target min-h-12 px-3.5 text-xs"
+                  class="touch-target min-h-12 w-full px-3.5 text-xs"
                   aria-label="Usuń ramkę 5×15"
-                  @click="setFrameForLayout('strips_2x6', null)"
+                  @click="handleDeleteFrame('strips_2x6')"
                 >
                   <Trash2Icon data-icon="inline-start" class="size-4" />
-                  Usuń
+                  Usuń ramkę
                 </Button>
               </div>
             </div>
@@ -952,12 +1096,12 @@ async function handleExitToDesktop(): Promise<void> {
                 Układ 3 zdjęć na paskach 5×15 cm
               </span>
               <span class="text-[11px] text-text-meta">
-                Okna 532×418 px · bez napisu domyślnego
+                Okna {{ STRIP_SLOT_WIDTH_PX }}×{{ STRIP_SLOT_HEIGHT_PX }} px
               </span>
             </div>
 
             <div
-              class="grid grid-cols-3 gap-2"
+              class="grid grid-cols-3 gap-3"
               role="radiogroup"
               aria-label="Położenie pionowe 3 zdjęć na paskach 5×15 cm"
             >
@@ -1029,7 +1173,7 @@ async function handleExitToDesktop(): Promise<void> {
               class="flex flex-col gap-2.5 border-t border-border/60 pt-3 text-xs text-muted-foreground"
             >
               <p class="rounded-lg border border-primary/35 bg-primary/10 px-3 py-2 text-xs text-foreground">
-                Okna na zdjęcia muszą być w 100% przezroczyste (<code class="font-mono text-display-gold">alpha = 0</code>). Miękkie cienie o kryciu &lt;50% nie zaciemniają podglądu Live View.
+                Okna na zdjęcia muszą być w 100% przezroczyste (<code class="font-mono text-display-gold">alpha = 0</code>).
               </p>
 
               <div class="overflow-x-auto">
@@ -1049,7 +1193,7 @@ async function handleExitToDesktop(): Promise<void> {
                     </tr>
                     <tr>
                       <td class="py-1.5 pr-2 text-foreground">Linia cięcia gilotyny</td>
-                      <td class="py-1.5 pr-2 font-mono">x = {{ STRIP_CUT_X_PX }} px (przesunięcie +596 px)</td>
+                      <td class="py-1.5 pr-2 font-mono">x = {{ STRIP_CUT_X_PX }} px (przesunięcie +{{ STRIP_COPY_SHIFT_X_PX }} px)</td>
                       <td class="py-1.5">{{ pxToMm(STRIP_CUT_X_PX) }} mm</td>
                     </tr>
                     <tr>
@@ -1064,8 +1208,8 @@ async function handleExitToDesktop(): Promise<void> {
                     </tr>
                     <tr>
                       <td class="py-1.5 pr-2 text-foreground">Pozycje X (lewy / prawy)</td>
-                      <td class="py-1.5 pr-2 font-mono">x = 56 px / x = 652 px</td>
-                      <td class="py-1.5">4.7 / 55.2 mm</td>
+                      <td class="py-1.5 pr-2 font-mono">x = {{ STRIP_LEFT_ORIGIN_X_PX }} px / x = {{ STRIP_RIGHT_ORIGIN_X_PX }} px</td>
+                      <td class="py-1.5">{{ pxToMm(STRIP_LEFT_ORIGIN_X_PX) }} / {{ pxToMm(STRIP_RIGHT_ORIGIN_X_PX) }} mm</td>
                     </tr>
                     <tr>
                       <td class="py-1.5 pr-2 text-foreground">Pozycje Y ({{ activeStripAlignCoordsSummary.alignLabel }})</td>
@@ -1095,746 +1239,71 @@ async function handleExitToDesktop(): Promise<void> {
 
         <Separator />
 
-        <!-- 3. Pilot operatora (ADR-0006: Lokalny HTTPS :3443 + mDNS + fallback IP/HTTP + instalator CA) -->
-        <section class="flex flex-col gap-3.5 rounded-xl border border-border bg-surface-deep p-4">
-          <div class="flex flex-wrap items-center justify-between gap-4 sm:flex-nowrap">
-            <div class="flex min-w-0 flex-1 flex-col gap-2.5">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-base font-medium text-foreground">Pilot na telefon</span>
-                <Badge :variant="remoteInfo?.active && remoteInfo?.lanAvailable ? 'success' : 'destructive'">
-                  <WifiIcon data-icon="inline-start" />
-                  {{
-                    remoteInfo?.active && remoteInfo?.lanAvailable
-                      ? 'Gotowy w Wi-Fi'
-                      : !remoteInfo?.active
-                        ? 'Port :3000 nieaktywny'
-                        : 'Brak sieci Wi-Fi'
-                  }}
-                </Badge>
-                <Badge
-                  v-if="remoteInfo?.httpsActive"
-                  variant="success"
-                >
-                  <ShieldCheckIcon data-icon="inline-start" />
-                  {{ remoteInfo.mdnsActive ? `HTTPS :${remoteInfo.httpsPort} + mDNS` : `HTTPS :${remoteInfo.httpsPort} (IP)` }}
-                </Badge>
-                <Badge v-else variant="secondary">
-                  HTTP :{{ remoteInfo?.port ?? 3000 }} (Plan B)
-                </Badge>
-              </div>
-
-              <p class="text-xs leading-relaxed text-muted-foreground">
-                Zeskanuj kod QR aparatem telefonu. Dostęp zabezpieczony tokenem (wyłącznie dla operatora).
-              </p>
-
-              <!-- Przełącznik trybu QR Pilota -->
-              <div
-                class="grid grid-cols-3 gap-2"
-                role="radiogroup"
-                aria-label="Tryb adresu QR pilota operatora"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  :disabled="!remoteInfo?.httpsActive || !remoteInfo?.mdnsActive"
-                  :aria-checked="effectivePilotQrMode === 'https_mdns'"
-                  :class="[
-                    'touch-target flex min-h-12 cursor-pointer items-center justify-center rounded-lg border px-2 py-1.5 text-center text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                    effectivePilotQrMode === 'https_mdns'
-                      ? 'border-primary bg-primary/15 text-foreground'
-                      : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
-                  ]"
-                  @click="pilotQrMode = 'https_mdns'"
-                >
-                  fotobudka.local (HTTPS)
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  :disabled="!remoteInfo?.httpsActive"
-                  :aria-checked="effectivePilotQrMode === 'https_ip'"
-                  :class="[
-                    'touch-target flex min-h-12 cursor-pointer items-center justify-center rounded-lg border px-2 py-1.5 text-center text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                    effectivePilotQrMode === 'https_ip'
-                      ? 'border-primary bg-primary/15 text-foreground'
-                      : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
-                  ]"
-                  @click="pilotQrMode = 'https_ip'"
-                >
-                  Adres IP (HTTPS)
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  :aria-checked="effectivePilotQrMode === 'http'"
-                  :class="[
-                    'touch-target flex min-h-12 cursor-pointer items-center justify-center rounded-lg border px-2 py-1.5 text-center text-xs font-semibold transition-colors',
-                    effectivePilotQrMode === 'http'
-                      ? 'border-primary bg-primary/15 text-foreground'
-                      : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
-                  ]"
-                  @click="pilotQrMode = 'http'"
-                >
-                  HTTP :3000
-                </button>
-              </div>
-
-              <p
-                v-if="remoteInfo?.error"
-                class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs font-medium text-[var(--destructive-text)]"
-              >
-                {{ remoteInfo.error }}
-              </p>
-              <p
-                v-if="remoteInfo?.httpsError"
-                class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs font-medium text-[var(--destructive-text)]"
-              >
-                HTTPS fallback: {{ remoteInfo.httpsError }} — użyj trybu HTTP :3000.
-              </p>
-
-              <span class="truncate text-xs text-text-meta tabular-nums">
-                {{ activePilotDisplayUrl }}
-              </span>
-
-              <Button
-                variant="secondary"
-                size="sm"
-                class="touch-target min-h-12 self-start px-4"
-                @click="regeneratePilotQr"
-              >
-                <RefreshCwIcon data-icon="inline-start" />
-                Nowy kod QR
-              </Button>
-            </div>
-
-            <div
-              v-if="qrDataUrl"
-              class="flex size-[156px] shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-[#F7F5EF] p-2"
-            >
-              <img
-                :src="qrDataUrl"
-                alt="Kod QR pilota operatora"
-                class="size-full object-contain"
-              />
-            </div>
-          </div>
-
-          <!-- Zwijana karta jednorazowej instalacji certyfikatu CA (/setup) -->
-          <div class="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-card/70 p-3">
-            <button
-              type="button"
-              class="touch-target flex min-h-12 w-full cursor-pointer items-center justify-between gap-2 text-left text-xs font-medium text-display-gold"
-              :aria-expanded="showCaInstallCard"
-              @click="showCaInstallCard = !showCaInstallCard"
-            >
-              <span class="flex items-center gap-2">
-                <ShieldCheckIcon class="size-4 shrink-0 text-primary" />
-                <span>Jednorazowa instalacja certyfikatu (30 s — odblokuje natywne PWA i biometrię)</span>
-              </span>
-              <ChevronUpIcon v-if="showCaInstallCard" class="size-4 shrink-0 text-muted-foreground" />
-              <ChevronDownIcon v-else class="size-4 shrink-0 text-muted-foreground" />
-            </button>
-
-            <div
-              v-if="showCaInstallCard"
-              class="flex flex-wrap items-center justify-between gap-4 border-t border-border/60 pt-3 sm:flex-nowrap"
-            >
-              <div class="flex min-w-0 flex-1 flex-col gap-2">
-                <p class="break-all font-mono text-xs text-primary tabular-nums">
-                  {{ remoteInfo?.caSetupUrl || 'http://127.0.0.1:3000/setup' }}
-                </p>
-                <p class="text-xs leading-relaxed text-muted-foreground">
-                  Android: pobierz certyfikat i zainstaluj w <em>Ustawienia → Certyfikat CA</em>.
-                  iOS: otwórz w Safari → <em>Pobrano profil</em> → włącz zaufanie w <em>Ustawienia zaufania certyfikatów</em>.
-                </p>
-              </div>
-
-              <div
-                v-if="caSetupQrDataUrl"
-                class="flex size-[116px] shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-[#F7F5EF] p-1.5"
-              >
-                <img
-                  :src="caSetupQrDataUrl"
-                  alt="Kod QR strony instalacji certyfikatu CA"
-                  class="size-full object-contain"
-                />
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- 3b. Hotspot Wi-Fi z laptopa (ADR-0007: 100% offline — bez routera sali) -->
-        <section class="flex flex-col gap-3.5 rounded-xl border border-border bg-surface-deep p-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <RadioIcon class="size-4 shrink-0 text-primary" />
-              <span class="text-base font-medium text-foreground">
-                Hotspot Wi-Fi z laptopa (100% offline — bez routera sali)
-              </span>
-            </div>
-            <Badge
-              :variant="
-                hotspotStatus?.active
-                  ? 'success'
-                  : hotspotStatus?.state === 'error' || hotspotStatus?.state === 'unsupported'
-                    ? 'destructive'
-                    : 'secondary'
-              "
-            >
-              {{
-                hotspotStatus?.active
-                  ? 'Aktywny'
-                  : hotspotStatus?.state === 'starting'
-                    ? 'Startuje…'
-                    : hotspotStatus?.state === 'error'
-                      ? 'Błąd'
-                      : hotspotStatus?.state === 'unsupported'
-                        ? 'Nieobsługiwany'
-                        : 'Wyłączony'
-              }}
-            </Badge>
-          </div>
-
-          <p class="text-xs text-muted-foreground tabular-nums">
-            {{ hotspotStateLabel }}
-          </p>
-
-          <p
-            v-if="hotspotStatus?.active"
-            class="rounded-lg border border-primary/35 bg-primary/10 px-3 py-2 text-xs leading-relaxed text-foreground/90"
-          >
-            Gdy telefon zapyta o brak internetu w tej sieci Wi-Fi, wybierz „Pozostań połączony” (lub wyłącz dane komórkowe). Jeśli <span class="font-mono text-display-gold">fotobudka.local</span> nie odpowiada, przełącz QR na Adres IP (HTTPS) lub HTTP :3000.
-          </p>
-
-          <p
-            v-if="hotspotStatus?.error"
-            class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs font-medium text-[var(--destructive-text)]"
-          >
-            {{ hotspotStatus.error }} — wskazówka: wyłącz systemowy „Mobile Hotspot” w ustawieniach Windows i sprawdź, czy karta Wi-Fi jest włączona.
-          </p>
-
-          <div class="flex flex-wrap items-center gap-3">
-            <Button
-              :variant="hotspotStatus?.active ? 'secondary' : 'default'"
-              class="touch-target min-h-12 flex-1"
-              :disabled="isTogglingHotspot || hotspotStatus?.state === 'unsupported'"
-              @click="toggleHotspot(!hotspotStatus?.active)"
-            >
-              <RadioIcon data-icon="inline-start" />
-              {{
-                isTogglingHotspot
-                  ? hotspotStatus?.active
-                    ? 'Zatrzymywanie hotspota…'
-                    : 'Uruchamianie hotspota…'
-                  : hotspotStatus?.active
-                    ? 'Wyłącz hotspot'
-                    : 'Włącz hotspot laptopa'
-              }}
-            </Button>
-
-            <Button
-              v-if="!hotspotStatus?.active && hotspotStatus"
-              type="button"
-              variant="outline"
-              size="sm"
-              class="touch-target min-h-12 px-3.5 text-xs"
-              @click="showHotspotDetails = !showHotspotDetails"
-            >
-              {{ showHotspotDetails ? 'Ukryj dane Wi-Fi' : 'Dane sieci i QR' }}
-            </Button>
-          </div>
-
-          <label
-            :class="[
-              'flex min-h-12 items-center justify-between gap-3 rounded-xl border border-border bg-card/60 px-4 py-2.5 text-xs sm:text-sm text-foreground',
-              hotspotStatus?.state === 'unsupported' ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
-            ]"
-          >
-            <span>Uruchamiaj hotspot automatycznie przy starcie</span>
-            <input
-              type="checkbox"
-              :checked="hotspotStatus?.autoStart ?? false"
-              :disabled="hotspotStatus?.state === 'unsupported'"
-              class="size-5 shrink-0 accent-[#D6BA73] disabled:cursor-not-allowed"
-              @change="(e) => toggleHotspotAutoStart((e.target as HTMLInputElement).checked)"
-            />
-          </label>
-
-          <div
-            v-if="hotspotStatus && (hotspotStatus.active || showHotspotDetails)"
-            class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border/80 bg-card/70 p-3.5 sm:flex-nowrap"
-          >
-            <div class="flex min-w-0 flex-1 flex-col gap-2">
-              <div class="flex flex-col gap-0.5">
-                <span class="text-[11px] text-text-meta">Nazwa sieci (SSID)</span>
-                <span class="truncate font-mono text-sm font-semibold text-display-gold">
-                  {{ hotspotStatus.ssid }}
-                </span>
-              </div>
-              <div class="flex flex-col gap-0.5">
-                <span class="text-[11px] text-text-meta">Hasło WPA2</span>
-                <span class="truncate font-mono text-sm font-semibold text-foreground tabular-nums">
-                  {{ hotspotStatus.passphrase || '—' }}
-                </span>
-              </div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                class="touch-target min-h-12 self-start px-4"
-                :disabled="isTogglingHotspot || hotspotStatus?.state === 'unsupported'"
-                @click="regenerateHotspotPassphrase"
-              >
-                <KeyRoundIcon data-icon="inline-start" />
-                Nowe hasło
-              </Button>
-            </div>
-
-            <div
-              v-if="wifiQrDataUrl"
-              class="flex size-[140px] shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-[#F7F5EF] p-2"
-            >
-              <img
-                :src="wifiQrDataUrl"
-                alt="Kod QR połączenia z siecią Wi-Fi hotspota"
-                class="size-full object-contain"
-              />
-            </div>
-          </div>
-        </section>
-
-        <!-- 3c. Pokaz slajdów RAW (wygaszacz na bezczynności) -->
-        <section class="flex flex-col gap-3 rounded-xl border border-border bg-surface-deep p-4">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-2">
-              <ImageIcon class="size-4 shrink-0 text-primary" />
-              <span class="text-base font-medium text-foreground">
-                Pokaz slajdów (wygaszacz RAW)
-              </span>
-            </div>
-            <Badge :variant="slideshowIdleSeconds > 0 ? 'success' : 'secondary'">
-              {{ slideshowIdleSeconds > 0 ? `Po ${slideshowIdleSeconds} s` : 'Wyłączony' }}
-            </Badge>
-          </div>
-
-          <p class="text-xs leading-relaxed text-muted-foreground">
-            Pokaz zdjęć z folderu RAW na pełnym ekranie po bezczynności (bez elementów GUI; dotknięcie wraca na ekran startowy).
-          </p>
-
-          <div
-            role="radiogroup"
-            aria-label="Czas bezczynności do pokazu slajdów RAW"
-            class="grid grid-cols-2 gap-2 sm:grid-cols-4"
-          >
-            <button
-              v-for="opt in SLIDESHOW_IDLE_OPTIONS"
-              :key="opt.value"
-              type="button"
-              role="radio"
-              :aria-checked="slideshowIdleSeconds === opt.value"
-              :class="[
-                'touch-target flex min-h-11 items-center justify-center rounded-xl border px-3 text-sm font-medium transition-colors tabular-nums',
-                slideshowIdleSeconds === opt.value
-                  ? 'border-primary bg-primary/15 text-display-gold'
-                  : 'border-border bg-card/70 text-foreground/85 hover:border-primary/45',
-              ]"
-              @click="setSlideshowIdleSeconds(opt.value)"
-            >
-              {{ opt.label }}
-            </button>
-          </div>
-        </section>
-
-        <!-- 4. Opóźnienie odliczania (pole liczbowe + ±50 ms) -->
-        <section class="flex flex-col gap-3">
-          <div class="flex items-center justify-between">
-            <span class="text-base font-medium text-foreground">Opóźnienie migawki (ms)</span>
-            <span class="text-sm font-medium text-display-gold tabular-nums">
-              {{ countdownDelayMs }} ms
-            </span>
-          </div>
-
-          <div class="grid grid-cols-[auto_1fr_auto] items-center gap-4">
-            <Button
-              variant="secondary"
-              class="touch-target min-h-12 px-4 tabular-nums"
-              @click="adjustCountdownDelay(-COUNTDOWN_DELAY_STEP_MS)"
-            >
-              −50 ms
-            </Button>
-            <Input
-              v-model="delayInputValue"
-              type="number"
-              :min="MIN_COUNTDOWN_DELAY_MS"
-              :max="MAX_COUNTDOWN_DELAY_MS"
-              :step="COUNTDOWN_DELAY_STEP_MS"
-              class="min-h-12 bg-surface-deep text-center text-lg font-semibold text-display-gold tabular-nums"
-              aria-label="Opóźnienie odliczania w milisekundach"
-            />
-            <Button
-              variant="secondary"
-              class="touch-target min-h-12 px-4 tabular-nums"
-              @click="adjustCountdownDelay(COUNTDOWN_DELAY_STEP_MS)"
-            >
-              +50 ms
-            </Button>
-          </div>
-
-          <p class="text-xs text-text-meta">
-            Domyślnie 450 ms (Wariant Y: zamknięcie podglądu LV przed strzałem na 0). Zwiększ, jeśli zdjęcie wypada po zerze.
-          </p>
-        </section>
-
-        <Separator />
-
-        <!-- 5. Test światła, ostrości AF i druku + pełne flagi DS-RX1 -->
-        <section class="flex flex-col gap-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-base font-medium text-foreground">Test światła, ostrości i druku</span>
-            <div class="flex flex-wrap items-center gap-2">
-              <Badge :variant="isCameraConnected ? 'success' : 'destructive'">
-                Aparat: {{ isCameraConnected ? 'OK' : 'Brak' }}
-              </Badge>
-              <Badge :variant="isPrinterReady ? 'success' : 'destructive'">
-                DS-RX1: {{ isPrinterReady ? 'OK' : 'Sprawdź' }}
-              </Badge>
-            </div>
-          </div>
-
-          <!-- Jawne flagi sprzętowe drukarki DS-RX1 -->
-          <div
-            v-if="printerStatus"
-            class="flex flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3.5"
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-xs font-medium text-foreground">
-                Kolejka {{ printerStatus.queueName }}:
-              </span>
-              <span
-                v-for="flag in printerFlags"
-                :key="flag.label"
-                :class="
-                  flag.alert
-                    ? 'rounded-full border border-destructive/40 bg-destructive-bg px-2.5 py-0.5 text-xs font-medium text-[var(--destructive-text)]'
-                    : 'rounded-full border border-border bg-card px-2.5 py-0.5 text-xs text-muted-foreground tabular-nums'
-                "
-              >
-                {{ flag.label }}
-              </span>
-            </div>
-            <p
-              :class="
-                printerStatus.ready
-                  ? 'text-xs text-muted-foreground'
-                  : 'rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-2 text-xs font-medium text-[var(--destructive-text)]'
-              "
-            >
-              {{ printerStatus.detail }}
-            </p>
-          </div>
-
-          <!-- Telemetria ekspozycji i ostrości aparatu Canon -->
-          <div
-            v-if="cameraStatus?.connected && cameraTelemetryPills.length > 0"
-            data-testid="camera-telemetry-card"
-            class="flex flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3.5"
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-xs font-medium text-foreground">
-                {{ cameraStatus.model || 'Canon EOS' }}:
-              </span>
-              <span
-                v-for="pill in cameraTelemetryPills"
-                :key="pill.key"
-                :class="telemetryPillClass(pill.tone)"
-              >
-                {{ pill.label }}
-              </span>
-            </div>
-            <p class="text-[11px] leading-relaxed text-text-meta">
-              Stałe światło LED (bez lampy błyskowej): zalecane <strong class="text-foreground">Tv 1/80 s</strong> (min. 1/60 s), <strong class="text-foreground">ISO Auto</strong>, <strong class="text-foreground">High ISO NR: Standard</strong>.
-            </p>
-
-            <!-- Sterowanie Tv i ISO z aplikacji (aktywne w trybach Tv / M / Av / P) -->
-            <div class="mt-1 flex flex-col gap-2.5 border-t border-border/60 pt-2.5">
-              <p
-                v-if="cameraStatus.isBasicZone"
-                class="text-[11px] text-amber-200/90"
-              >
-                Przekręć górne pokrętło Canona z {{ cameraStatus.aeMode || 'Auto' }} na <strong class="text-foreground">Tv</strong> lub <strong class="text-foreground">M</strong>, aby zmieniać migawkę i ISO z aplikacji.
-              </p>
-
-              <div class="flex flex-col gap-1.5">
-                <span class="text-[11px] font-medium text-text-meta">
-                  Czas migawki (Tv) z aplikacji
-                </span>
-                <div class="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-                  <button
-                    v-for="tv in CAMERA_TV_OPTIONS"
-                    :key="tv"
-                    type="button"
-                    :disabled="isUpdatingExposure || cameraStatus.isBasicZone === true"
-                    :class="[
-                      'touch-target flex min-h-10 items-center justify-center rounded-lg border px-2 text-xs font-medium transition-colors tabular-nums disabled:cursor-not-allowed disabled:opacity-45',
-                      cameraStatus.shutterSpeed === tv
-                        ? 'border-primary bg-primary/15 text-display-gold'
-                        : 'border-border bg-card/70 text-foreground/85 hover:border-primary/45',
-                    ]"
-                    @click="applyCameraTv(tv)"
-                  >
-                    {{ tv }} s
-                  </button>
-                </div>
-              </div>
-
-              <div class="flex flex-col gap-1.5">
-                <span class="text-[11px] font-medium text-text-meta">
-                  Czułość ISO z aplikacji
-                </span>
-                <div class="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-                  <button
-                    v-for="opt in CAMERA_ISO_OPTIONS"
-                    :key="opt.value"
-                    type="button"
-                    :disabled="isUpdatingExposure || cameraStatus.isBasicZone === true"
-                    :class="[
-                      'touch-target flex min-h-10 items-center justify-center rounded-lg border px-2 text-xs font-medium transition-colors tabular-nums disabled:cursor-not-allowed disabled:opacity-45',
-                      (opt.value === 'auto' && cameraStatus.iso == null && !cameraStatus.isBasicZone) ||
-                      (opt.value !== 'auto' && String(cameraStatus.iso) === opt.value)
-                        ? 'border-primary bg-primary/15 text-display-gold'
-                        : 'border-border bg-card/70 text-foreground/85 hover:border-primary/45',
-                    ]"
-                    @click="applyCameraIso(opt.value)"
-                  >
-                    {{ opt.label }}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Odszumianie Auto ISO (ADR-0008) -->
-          <div class="flex flex-col gap-2">
-            <label
-              data-testid="toggle-auto-denoise"
-              class="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-surface-deep px-4 py-2.5 text-sm text-foreground"
-            >
-              <span>Odszumianie zdjęć Auto ISO</span>
-              <input
-                type="checkbox"
-                :checked="autoDenoiseEnabled"
-                class="size-5 shrink-0 accent-[#D6BA73]"
-                @change="(e) => setAutoDenoiseEnabled((e.target as HTMLInputElement).checked)"
-              />
-            </label>
-
-            <p class="px-1 text-[11px] leading-relaxed text-text-meta">
-              Menu aparatu (tryb Tv): ALO → Wyłącz, C.Fn-5 Redukcja zakł. High ISO → Standard
-            </p>
-          </div>
-
-          <!-- Strażnik ostrości i ekspozycji (Preflight Guard) -->
-          <div
-            v-if="cameraPreflightWarnings.length > 0"
-            data-testid="camera-preflight-guard"
-            :class="[
-              'flex flex-col gap-2.5 rounded-xl border p-3.5',
-              hasCameraPreflightError
-                ? 'border-destructive/50 bg-destructive-bg'
-                : 'border-amber-500/50 bg-amber-500/10',
-            ]"
-          >
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <TriangleAlertIcon
-                  :class="[
-                    'size-4 shrink-0',
-                    hasCameraPreflightError ? 'text-[var(--destructive-text)]' : 'text-amber-300',
-                  ]"
-                />
-                <span
-                  :class="[
-                    'text-xs font-semibold',
-                    hasCameraPreflightError ? 'text-[var(--destructive-text)]' : 'text-amber-200',
-                  ]"
-                >
-                  Strażnik ostrości i ekspozycji
-                </span>
-              </div>
-              <Badge :variant="hasCameraPreflightError ? 'destructive' : 'secondary'">
-                {{ formatWarningCountLabel(cameraPreflightWarnings.length) }}
-              </Badge>
-            </div>
-
-            <div class="flex flex-col gap-2">
-              <div
-                v-for="warning in cameraPreflightWarnings"
-                :key="warning.code"
-                :class="[
-                  'flex flex-col gap-1 rounded-lg border px-3 py-2',
-                  warning.severity === 'error'
-                    ? 'border-destructive/40 bg-card/55'
-                    : 'border-amber-500/35 bg-card/55',
-                ]"
-              >
-                <p
-                  :class="[
-                    'text-xs font-semibold',
-                    warning.severity === 'error'
-                      ? 'text-[var(--destructive-text)]'
-                      : 'text-amber-200',
-                  ]"
-                >
-                  {{ warning.message }}
-                </p>
-                <p class="text-xs leading-relaxed text-foreground/90">
-                  {{ warning.action }}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <!-- Sterowanie autofokusem Canon (3 tryby USB 0xD1BA) -->
-          <div class="flex flex-col gap-3 rounded-xl border border-border bg-surface-deep p-3.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-xs font-medium text-foreground">Tryb ostrości (Canon AF)</span>
-              <span class="text-[11px] text-text-meta">Sterowane po USB</span>
-            </div>
-
-            <div class="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Tryb autofokusu aparatu Canon">
-              <button
-                v-for="option in AF_MODE_OPTIONS"
-                :key="option.id"
-                type="button"
-                role="radio"
-                :aria-checked="afMode === option.id"
-                :class="[
-                  'touch-target flex min-h-12 cursor-pointer items-center justify-center rounded-lg border px-2 text-center text-xs font-semibold transition-colors',
-                  afMode === option.id
-                    ? 'border-primary bg-primary/15 text-foreground'
-                    : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
-                ]"
-                @click="setAfMode(option.id)"
-              >
-                {{ option.label }}
-              </button>
-            </div>
-
-            <div class="flex flex-wrap items-center justify-between gap-3">
-              <p class="min-w-0 flex-1 text-xs text-muted-foreground">
-                {{ activeAfModeDescription }}
-              </p>
-              <Button
-                variant="outline"
-                size="sm"
-                class="touch-target min-h-12 shrink-0 px-3.5 text-xs"
-                :disabled="isFocusingCamera"
-                @click="runCameraAutofocus"
-              >
-                <FocusIcon data-icon="inline-start" />
-                {{ isFocusingCamera ? 'Ostrzenie…' : 'Ustaw ostrość (AF)' }}
-              </Button>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-2 gap-4">
-            <Button
-              class="touch-target min-h-12 w-full px-3 text-xs sm:text-sm"
-              :disabled="isRunningTestShot"
-              @click="runStudioTestShot"
-            >
-              <CameraIcon data-icon="inline-start" />
-              {{ isRunningTestShot ? 'Robię zdjęcie…' : 'Próbne zdjęcie' }}
-            </Button>
-            <Button
-              variant="secondary"
-              class="touch-target min-h-12 w-full px-3 text-xs sm:text-sm"
-              :disabled="isRunningTestPrint"
-              @click="runStudioTestPrint"
-            >
-              <PrinterIcon data-icon="inline-start" />
-              {{ isRunningTestPrint ? 'Drukowanie…' : 'Wydruk próbny (1 szt.)' }}
-            </Button>
-          </div>
-
-          <p v-if="testShotInfo" class="text-xs text-muted-foreground tabular-nums">
-            {{ testShotInfo }}
-          </p>
-          <img
-            v-if="testShotPreviewUrl"
-            :src="testShotPreviewUrl"
-            alt="Podgląd próbnego zdjęcia"
-            class="max-h-56 w-full rounded-xl border border-primary/35 bg-surface-deep object-contain"
-          />
-        </section>
-
-        <Separator />
-
-        <!-- 6. Archiwum imprezy -->
+        <!-- 3. Nazwa imprezy, archiwum i pokaz slajdów -->
         <section class="flex flex-col gap-3">
           <div class="flex items-center gap-2">
             <FolderArchiveIcon class="size-4 text-primary" />
-            <span class="text-base font-medium text-foreground">Zapisy z fotobudki</span>
+            <span class="text-base font-medium text-foreground">3. Impreza, archiwum i pokaz slajdów</span>
           </div>
+
           <Input
             v-model="eventNameInput"
             placeholder="Opcjonalna nazwa imprezy (np. Wesele Ani i Tomka)"
             class="min-h-12 bg-surface-deep text-sm"
             aria-label="Nazwa imprezy do folderu archiwum"
+            @blur="commitEventName"
+            @keydown.enter="commitEventName"
           />
           <p class="break-all text-xs text-text-meta tabular-nums">
             Folder: {{ archivePaths?.eventDir ?? 'C:\\Zapisy z fotobudki\\<data>' }} (podfoldery RAW i Wydruki)
           </p>
+
+          <div class="flex flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-medium text-foreground">
+                Pokaz slajdów RAW (wygaszacz na bezczynności)
+              </span>
+              <Badge :variant="slideshowIdleSeconds > 0 ? 'success' : 'secondary'">
+                {{ slideshowIdleSeconds > 0 ? `Po ${slideshowIdleSeconds} s` : 'Wyłączony' }}
+              </Badge>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="Czas bezczynności do pokazu slajdów RAW"
+              class="grid grid-cols-2 gap-3 sm:grid-cols-4"
+            >
+              <button
+                v-for="opt in SLIDESHOW_IDLE_OPTIONS"
+                :key="opt.value"
+                type="button"
+                role="radio"
+                :aria-checked="slideshowIdleSeconds === opt.value"
+                :class="[
+                  'touch-target flex min-h-11 items-center justify-center rounded-xl border px-3 text-sm font-medium transition-colors tabular-nums',
+                  slideshowIdleSeconds === opt.value
+                    ? 'border-primary bg-primary/15 text-display-gold'
+                    : 'border-border bg-card/70 text-foreground/85 hover:border-primary/45',
+                ]"
+                @click="setSlideshowIdleSeconds(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
         </section>
 
         <Separator />
 
-        <!-- 7. Instrukcja Canon Auto Power Off + miękki restart + Autostart -->
-        <section class="flex flex-col gap-3">
-          <CanonAutoPowerOffGuide />
-
-          <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border border-border bg-surface-deep px-4 py-2.5 text-sm text-foreground">
-            <input
-              type="checkbox"
-              :checked="autoPowerOffConfirmed"
-              class="size-5 shrink-0 accent-[#D6BA73]"
-              @change="(e) => setAutoPowerOffConfirmed((e.target as HTMLInputElement).checked)"
-            />
-            <span>Potwierdzam: wyłączyłem Auto Power Off w aparacie Canon</span>
-          </label>
-
-          <label class="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-surface-deep px-4 py-2.5 text-sm text-foreground">
-            <span>Uruchamiaj MagicPhotobooth przy starcie Windowsa</span>
-            <input
-              type="checkbox"
-              :checked="autostartEnabled"
-              class="size-5 shrink-0 accent-[#D6BA73]"
-              @change="(e) => toggleAutostart((e.target as HTMLInputElement).checked)"
-            />
-          </label>
-
-          <Button
-            variant="secondary"
-            class="touch-target min-h-12"
-            :disabled="isRestartingCamera"
-            @click="softRestartCamera"
-          >
-            <RefreshCwIcon data-icon="inline-start" />
-            {{ isRestartingCamera ? 'Restartowanie aparatu…' : 'Miękki restart połączenia z aparatem' }}
-          </Button>
-        </section>
-
-        <Separator />
-
-        <!-- 8. Centrum Powiadomień i Historii Błędów -->
+        <!-- 4. Powiadomienia i Zaawansowane (zwinięte domyślnie) -->
         <section class="flex flex-col gap-3 pb-2">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
               <BellIcon class="size-4 text-primary" />
-              <span class="text-base font-medium text-foreground">Powiadomienia i błędy</span>
+              <span class="text-base font-medium text-foreground">4. Powiadomienia i serwis</span>
             </div>
             <Badge :variant="activeNotifications.length > 0 ? 'destructive' : 'success'">
-              Aktywne: {{ activeNotifications.length }}
+              Aktywne alerty: {{ activeNotifications.length }}
             </Badge>
           </div>
 
@@ -1869,23 +1338,323 @@ async function handleExitToDesktop(): Promise<void> {
             Brak aktywnych alertów — wszystkie systemy sprawne.
           </p>
 
-          <div v-if="archivedNotifications.length > 0" class="flex flex-col gap-1.5 pt-1">
-            <span class="text-xs font-medium text-text-meta">Wykonane / Archiwum</span>
-            <div
-              v-for="item in archivedNotifications"
-              :key="item.id"
-              class="rounded-lg border border-border/60 bg-surface-deep/60 px-3 py-2 text-xs text-muted-foreground"
+          <!-- Zwijana sekcja: Zaawansowane i serwis -->
+          <div class="flex flex-col gap-3 rounded-xl border border-border bg-surface-deep/80 p-3.5">
+            <button
+              type="button"
+              class="touch-target flex min-h-12 w-full cursor-pointer items-center justify-between gap-2 text-left text-sm font-medium text-display-gold"
+              :aria-expanded="showAdvanced"
+              @click="showAdvanced = !showAdvanced"
             >
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  <span class="font-medium text-status-ok">✓ Wykonane</span>
-                  · <span>[{{ item.source }}]</span>
-                </span>
-                <span class="text-[11px] text-text-meta tabular-nums">
-                  {{ formatNotificationTimestamp(item.timestampMs) }}
-                </span>
+              <span class="flex items-center gap-2">
+                <SlidersHorizontalIcon class="size-4 shrink-0 text-primary" />
+                <span>Zaawansowane i serwis (kalibracja, Canon, autostart)</span>
+              </span>
+              <ChevronUpIcon v-if="showAdvanced" class="size-4 shrink-0 text-muted-foreground" />
+              <ChevronDownIcon v-else class="size-4 shrink-0 text-muted-foreground" />
+            </button>
+
+            <div v-if="showAdvanced" class="flex flex-col gap-4 border-t border-border/60 pt-3">
+              <!-- Kalibracja opóźnienia migawki -->
+              <div class="flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-xs font-medium text-foreground">Opóźnienie migawki (ms)</span>
+                  <span class="text-xs font-medium text-display-gold tabular-nums">
+                    {{ countdownDelayMs }} ms
+                  </span>
+                </div>
+                <div class="grid grid-cols-[auto_1fr_auto] items-center gap-3">
+                  <Button
+                    variant="secondary"
+                    class="touch-target min-h-12 px-4 tabular-nums"
+                    @click="adjustCountdownDelay(-COUNTDOWN_DELAY_STEP_MS)"
+                  >
+                    −50 ms
+                  </Button>
+                  <Input
+                    v-model="delayInputValue"
+                    type="number"
+                    :min="MIN_COUNTDOWN_DELAY_MS"
+                    :max="MAX_COUNTDOWN_DELAY_MS"
+                    :step="COUNTDOWN_DELAY_STEP_MS"
+                    class="min-h-12 bg-card text-center text-base font-semibold text-display-gold tabular-nums"
+                    aria-label="Opóźnienie odliczania w milisekundach"
+                  />
+                  <Button
+                    variant="secondary"
+                    class="touch-target min-h-12 px-4 tabular-nums"
+                    @click="adjustCountdownDelay(COUNTDOWN_DELAY_STEP_MS)"
+                  >
+                    +50 ms
+                  </Button>
+                </div>
+                <p class="text-[11px] text-text-meta">
+                  Domyślnie 450 ms (Wariant Y). Zwiększ, jeśli zdjęcie wypada po zerze.
+                </p>
               </div>
-              <p class="mt-0.5">{{ item.message }}</p>
+
+              <CanonAutoPowerOffGuide compact />
+
+              <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border border-border bg-card/70 px-4 py-2.5 text-xs sm:text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  :checked="autoPowerOffConfirmed"
+                  class="size-5 shrink-0 accent-[#D6BA73]"
+                  @change="(e) => setAutoPowerOffConfirmed((e.target as HTMLInputElement).checked)"
+                />
+                <span>Potwierdzam: wyłączyłem Auto Power Off w aparacie Canon</span>
+              </label>
+
+              <label class="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-card/70 px-4 py-2.5 text-xs sm:text-sm text-foreground">
+                <span>Uruchamiaj MagicPhotobooth przy starcie Windowsa</span>
+                <input
+                  type="checkbox"
+                  :checked="autostartEnabled"
+                  class="size-5 shrink-0 accent-[#D6BA73]"
+                  @change="(e) => toggleAutostart((e.target as HTMLInputElement).checked)"
+                />
+              </label>
+
+              <Button
+                variant="secondary"
+                class="touch-target min-h-12"
+                :disabled="isRestartingCamera"
+                @click="softRestartCamera"
+              >
+                <RefreshCwIcon data-icon="inline-start" />
+                {{ isRestartingCamera ? 'Restartowanie aparatu…' : 'Miękki restart połączenia z aparatem' }}
+              </Button>
+
+              <div v-if="archivedNotifications.length > 0" class="flex flex-col gap-1.5">
+                <span class="text-xs font-medium text-text-meta">Historia powiadomień</span>
+                <div
+                  v-for="item in archivedNotifications"
+                  :key="item.id"
+                  class="rounded-lg border border-border/60 bg-card/60 px-3 py-2 text-xs text-muted-foreground"
+                >
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      <span class="font-medium text-status-ok">✓ Wykonane</span>
+                      · <span>[{{ item.source }}]</span>
+                    </span>
+                    <span class="text-[11px] text-text-meta tabular-nums">
+                      {{ formatNotificationTimestamp(item.timestampMs) }}
+                    </span>
+                  </div>
+                  <p class="mt-0.5">{{ item.message }}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Zwijana sekcja: Pilot na telefon i Hotspot (odłożone do kolejnego etapu) -->
+          <div class="flex flex-col gap-3 rounded-xl border border-border/75 bg-surface-deep/60 p-3.5">
+            <button
+              type="button"
+              class="touch-target flex min-h-12 w-full cursor-pointer items-center justify-between gap-2 text-left text-xs font-medium text-muted-foreground"
+              :aria-expanded="showPilotSection"
+              @click="showPilotSection = !showPilotSection"
+            >
+              <span class="flex items-center gap-2">
+                <WifiIcon class="size-4 shrink-0 text-primary/80" />
+                <span>Pilot na telefon i Hotspot Wi-Fi (opcjonalne)</span>
+              </span>
+              <ChevronUpIcon v-if="showPilotSection" class="size-4 shrink-0 text-muted-foreground" />
+              <ChevronDownIcon v-else class="size-4 shrink-0 text-muted-foreground" />
+            </button>
+
+            <div v-if="showPilotSection" class="flex flex-col gap-4 border-t border-border/60 pt-3">
+              <div class="flex flex-wrap items-center justify-between gap-4 sm:flex-nowrap">
+                <div class="flex min-w-0 flex-1 flex-col gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <Badge :variant="remoteInfo?.active && remoteInfo?.lanAvailable ? 'success' : 'secondary'">
+                      {{ remoteInfo?.active && remoteInfo?.lanAvailable ? 'Gotowy w Wi-Fi' : 'Brak sieci Wi-Fi' }}
+                    </Badge>
+                    <Badge v-if="remoteInfo?.httpsActive" variant="success">
+                      <ShieldCheckIcon data-icon="inline-start" />
+                      HTTPS :{{ remoteInfo.httpsPort }}
+                    </Badge>
+                  </div>
+
+                  <div class="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Tryb adresu QR pilota operatora">
+                    <button
+                      type="button"
+                      role="radio"
+                      :disabled="!remoteInfo?.httpsActive || !remoteInfo?.mdnsActive"
+                      :aria-checked="effectivePilotQrMode === 'https_mdns'"
+                      :class="[
+                        'touch-target flex min-h-11 cursor-pointer items-center justify-center rounded-lg border px-2 text-center text-[11px] font-semibold transition-colors disabled:opacity-40',
+                        effectivePilotQrMode === 'https_mdns'
+                          ? 'border-primary bg-primary/15 text-foreground'
+                          : 'border-border bg-card text-muted-foreground',
+                      ]"
+                      @click="pilotQrMode = 'https_mdns'"
+                    >
+                      fotobudka.local
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      :disabled="!remoteInfo?.httpsActive"
+                      :aria-checked="effectivePilotQrMode === 'https_ip'"
+                      :class="[
+                        'touch-target flex min-h-11 cursor-pointer items-center justify-center rounded-lg border px-2 text-center text-[11px] font-semibold transition-colors disabled:opacity-40',
+                        effectivePilotQrMode === 'https_ip'
+                          ? 'border-primary bg-primary/15 text-foreground'
+                          : 'border-border bg-card text-muted-foreground',
+                      ]"
+                      @click="pilotQrMode = 'https_ip'"
+                    >
+                      IP (HTTPS)
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      :aria-checked="effectivePilotQrMode === 'http'"
+                      :class="[
+                        'touch-target flex min-h-11 cursor-pointer items-center justify-center rounded-lg border px-2 text-center text-[11px] font-semibold transition-colors',
+                        effectivePilotQrMode === 'http'
+                          ? 'border-primary bg-primary/15 text-foreground'
+                          : 'border-border bg-card text-muted-foreground',
+                      ]"
+                      @click="pilotQrMode = 'http'"
+                    >
+                      HTTP :3000
+                    </button>
+                  </div>
+
+                  <span class="truncate text-xs text-text-meta tabular-nums">
+                    {{ activePilotDisplayUrl }}
+                  </span>
+
+                  <div class="flex flex-wrap gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      class="touch-target min-h-11 px-3.5 text-xs"
+                      @click="regeneratePilotQr"
+                    >
+                      <RefreshCwIcon data-icon="inline-start" />
+                      Nowy QR
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      class="touch-target min-h-11 px-3.5 text-xs"
+                      @click="showCaInstallCard = !showCaInstallCard"
+                    >
+                      <ShieldCheckIcon data-icon="inline-start" />
+                      Certyfikat CA
+                    </Button>
+                  </div>
+                </div>
+
+                <div
+                  v-if="qrDataUrl"
+                  class="flex size-[140px] shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-[#F7F5EF] p-2"
+                >
+                  <img :src="qrDataUrl" alt="Kod QR pilota operatora" class="size-full object-contain" />
+                </div>
+              </div>
+
+              <div
+                v-if="showCaInstallCard"
+                class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/70 p-3 sm:flex-nowrap"
+              >
+                <div class="flex min-w-0 flex-1 flex-col gap-1">
+                  <p class="break-all font-mono text-xs text-primary tabular-nums">
+                    {{ remoteInfo?.caSetupUrl || 'http://127.0.0.1:3000/setup' }}
+                  </p>
+                  <p class="text-[11px] text-muted-foreground">
+                    Jednorazowa instalacja certyfikatu CA odblokowuje PWA po HTTPS.
+                  </p>
+                </div>
+                <div
+                  v-if="caSetupQrDataUrl"
+                  class="flex size-[104px] shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-[#F7F5EF] p-1.5"
+                >
+                  <img :src="caSetupQrDataUrl" alt="Kod QR instalacji CA" class="size-full object-contain" />
+                </div>
+              </div>
+
+              <!-- Hotspot laptopa -->
+              <div class="flex flex-col gap-2.5 border-t border-border/60 pt-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="flex items-center gap-2 text-xs font-medium text-foreground">
+                    <RadioIcon class="size-4 text-primary" />
+                    Hotspot Wi-Fi z laptopa
+                  </span>
+                  <Badge :variant="hotspotStatus?.active ? 'success' : 'secondary'">
+                    {{ hotspotStatus?.active ? 'Aktywny' : 'Wyłączony' }}
+                  </Badge>
+                </div>
+                <p class="text-xs text-muted-foreground tabular-nums">{{ hotspotStateLabel }}</p>
+
+                <div class="flex flex-wrap items-center gap-3">
+                  <Button
+                    :variant="hotspotStatus?.active ? 'secondary' : 'default'"
+                    size="sm"
+                    class="touch-target min-h-11 flex-1 text-xs"
+                    :disabled="isTogglingHotspot || hotspotStatus?.state === 'unsupported'"
+                    @click="toggleHotspot(!hotspotStatus?.active)"
+                  >
+                    <RadioIcon data-icon="inline-start" />
+                    {{ hotspotStatus?.active ? 'Wyłącz hotspot' : 'Włącz hotspot laptopa' }}
+                  </Button>
+                  <Button
+                    v-if="!hotspotStatus?.active && hotspotStatus"
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="touch-target min-h-11 px-3 text-xs"
+                    @click="showHotspotDetails = !showHotspotDetails"
+                  >
+                    {{ showHotspotDetails ? 'Ukryj dane' : 'Dane Wi-Fi' }}
+                  </Button>
+                </div>
+
+                <label class="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-card/60 px-3 py-2 text-xs text-foreground">
+                  <span>Autostart hotspota przy starcie</span>
+                  <input
+                    type="checkbox"
+                    :checked="hotspotStatus?.autoStart ?? false"
+                    :disabled="hotspotStatus?.state === 'unsupported'"
+                    class="size-4 shrink-0 accent-[#D6BA73]"
+                    @change="(e) => toggleHotspotAutoStart((e.target as HTMLInputElement).checked)"
+                  />
+                </label>
+
+                <div
+                  v-if="hotspotStatus && (hotspotStatus.active || showHotspotDetails)"
+                  class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card/70 p-3 sm:flex-nowrap"
+                >
+                  <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <span class="truncate font-mono text-xs font-semibold text-display-gold">
+                      {{ hotspotStatus.ssid }}
+                    </span>
+                    <span class="truncate font-mono text-xs text-foreground tabular-nums">
+                      Hasło: {{ hotspotStatus.passphrase || '—' }}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      class="touch-target min-h-10 self-start px-3 text-xs"
+                      :disabled="isTogglingHotspot || hotspotStatus?.state === 'unsupported'"
+                      @click="regenerateHotspotPassphrase"
+                    >
+                      <KeyRoundIcon data-icon="inline-start" />
+                      Nowe hasło
+                    </Button>
+                  </div>
+                  <div
+                    v-if="wifiQrDataUrl"
+                    class="flex size-[120px] shrink-0 items-center justify-center rounded-xl border border-primary/35 bg-[#F7F5EF] p-1.5"
+                  >
+                    <img :src="wifiQrDataUrl" alt="Kod QR Wi-Fi hotspota" class="size-full object-contain" />
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </section>

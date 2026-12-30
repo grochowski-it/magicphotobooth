@@ -19,7 +19,7 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * 22
 const sessionStore = useSessionStore()
 const settingsStore = useSettingsStore()
 
-const { state, remoteDrawerDismissTick } = storeToRefs(sessionStore)
+const { state, isChromeHidden, remoteDrawerDismissTick } = storeToRefs(sessionStore)
 const { diagnosticLogs, slideshowIdleSeconds } = storeToRefs(settingsStore)
 const { initRemoteTriggerListener, disposeRemoteTriggerListener } = sessionStore
 const { hydrateBackendConfig, refreshHardwareStatus, refreshDiagnostics } = settingsStore
@@ -118,17 +118,28 @@ function handleGlobalUserActivity(): void {
 watch(
   [() => state.value.kind, remoteDrawerDismissTick],
   ([nextKind, nextTick], [, prevTick]) => {
-    if (nextKind === 'countdown' || nextTick !== prevTick) {
+    const tickChanged = nextTick !== prevTick
+    if (nextKind === 'countdown' || tickChanged) {
       isOperatorOpen.value = false
     }
-    if (nextKind !== 'idle' || nextTick !== prevTick) {
+    if (nextKind !== 'idle') {
       dismissSlideshowImmediately()
       clearSlideshowIdleTimer()
+    } else if (tickChanged) {
+      // Remote test shot/print dismissed slideshow while idle -> re-arm idle timer instead of leaving it dead.
+      dismissSlideshowImmediately()
+      armSlideshowIdleTimer()
     } else {
       armSlideshowIdleTimer()
     }
   },
 )
+
+watch(isChromeHidden, (hidden) => {
+  if (hidden && isHoldingOperator.value) {
+    stopOperatorHold(false)
+  }
+})
 
 watch([isOperatorOpen, isHoldingOperator, slideshowIdleSeconds], () => {
   if (isOperatorOpen.value || isHoldingOperator.value || slideshowIdleSeconds.value <= 0) {
@@ -309,8 +320,9 @@ onUnmounted(() => {
   <SessionView v-else-if="activeScreen === 'session'" />
   <PrintView v-else />
 
-  <!-- Global discreet 3-second hold operator trigger: safe >= 24px from IR bezel & bottom-right in portrait -->
+  <!-- Global discreet 3-second hold operator trigger: hidden during active countdown/capture (Ctrl+Shift+O always active) -->
   <div
+    v-if="!isChromeHidden"
     class="fixed top-[var(--kiosk-edge)] right-[var(--kiosk-edge)] portrait-stack:top-auto portrait-stack:bottom-[var(--kiosk-edge)] portrait-stack:right-[var(--kiosk-edge)] z-40 flex items-center gap-3"
   >
     <span

@@ -20,9 +20,19 @@ const sessionStore = useSessionStore()
 const settingsStore = useSettingsStore()
 
 const { state, composedSheet, isComposing, inactivitySecondsRemaining } = storeToRefs(sessionStore)
-const { printCurrentSheet, cancelSession, restartSeries } = sessionStore
+const { printCurrentSheet, cancelSession, restartSeries, resetInactivityTimer } = sessionStore
 const { copies } = storeToRefs(settingsStore)
 const { incrementCopies, decrementCopies } = settingsStore
+
+function handleIncrementCopies(): void {
+  resetInactivityTimer()
+  incrementCopies()
+}
+
+function handleDecrementCopies(): void {
+  resetInactivityTimer()
+  decrementCopies()
+}
 
 const layoutSpec = computed(() => {
   if (state.value.kind === 'idle') return getLayoutSpec('strips_2x6')
@@ -63,6 +73,7 @@ const copiesSummaryText = computed(() => {
   <!-- Ekran podsumowania i druku: 100% WYSIWYG container queries + ergonomia dotyku IR -->
   <div
     class="grid h-dvh w-screen grid-cols-[minmax(0,1fr)_clamp(21.5rem,42%,36rem)] portrait-stack:grid-cols-1 portrait-stack:grid-rows-[minmax(0,1fr)_auto] overflow-hidden bg-background text-foreground select-none"
+    @pointerdown="resetInactivityTimer"
   >
     <section
       class="relative flex min-h-0 flex-col items-center justify-center bg-surface-deep p-[var(--kiosk-edge)]"
@@ -122,6 +133,7 @@ const copiesSummaryText = computed(() => {
         <div class="flex flex-col gap-[var(--gap-safe)]">
           <Button
             size="lg"
+            :disabled="isComposing"
             class="touch-target min-h-[var(--cta-h)] w-full rounded-full px-5 text-[length:var(--text-cta)] font-semibold"
             @click="printCurrentSheet"
           >
@@ -176,6 +188,15 @@ const copiesSummaryText = computed(() => {
         <p class="text-[length:var(--text-lead)] text-muted-foreground tabular-nums">
           {{ copiesSummaryText }}
         </p>
+        <Button
+          variant="secondary"
+          size="lg"
+          class="touch-target mt-2 min-h-[var(--btn-h)] w-full rounded-full px-5 text-[length:var(--text-body)]"
+          @click="cancelSession"
+        >
+          <HomeIcon class="size-5" data-icon="inline-start" />
+          Anuluj i wróć na start
+        </Button>
       </div>
 
       <div v-else class="flex flex-col gap-[var(--gap-fluid)]">
@@ -207,7 +228,7 @@ const copiesSummaryText = computed(() => {
               class="touch-target min-h-[clamp(3.25rem,5.8vmin,3.75rem)] min-w-[clamp(3.25rem,5.8vmin,3.75rem)] rounded-full"
               :disabled="copies <= MIN_COPIES"
               aria-label="Zmniejsz liczbę kopii"
-              @click="decrementCopies"
+              @click="handleDecrementCopies"
             >
               <MinusIcon class="size-6" />
             </Button>
@@ -220,7 +241,7 @@ const copiesSummaryText = computed(() => {
               class="touch-target min-h-[clamp(3.25rem,5.8vmin,3.75rem)] min-w-[clamp(3.25rem,5.8vmin,3.75rem)] rounded-full"
               :disabled="copies >= MAX_COPIES"
               aria-label="Zwiększ liczbę kopii"
-              @click="incrementCopies"
+              @click="handleIncrementCopies"
             >
               <PlusIcon class="size-6" />
             </Button>
@@ -258,6 +279,12 @@ const copiesSummaryText = computed(() => {
               Ekran startowy
             </Button>
           </div>
+          <p
+            v-if="inactivitySecondsRemaining !== null && inactivitySecondsRemaining <= 20"
+            class="text-center text-[length:var(--text-meta)] text-text-meta tabular-nums"
+          >
+            Powrót na ekran powitalny za {{ inactivitySecondsRemaining }} s
+          </p>
         </div>
       </div>
     </aside>

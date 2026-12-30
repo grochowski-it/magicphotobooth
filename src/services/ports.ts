@@ -37,8 +37,11 @@ export interface CameraStatus {
   readonly afApplyError?: string | null
   readonly lastAfInFocus?: boolean | null
   readonly lastAfElapsedMs?: number | null
+  readonly lastError?: string | null
   readonly warnings?: readonly CameraPreflightWarning[]
 }
+
+export type CustomFrameSlot = '4x6' | '2x6'
 
 export interface DirectPrinterStatus {
   readonly queueName: string
@@ -186,10 +189,7 @@ export interface CameraPort {
   readonly setIso: (iso: CameraIsoOption) => Promise<Result<string, BackendError>>
   readonly getLastCaptured: () => Promise<Result<string, BackendError>>
   readonly fetchPreviewImage: () => Promise<Result<ArrayBuffer, BackendError>>
-  readonly fetchCapturedImage: (
-    filename: string,
-    autoDenoise?: boolean,
-  ) => Promise<Result<ArrayBuffer, BackendError>>
+  readonly fetchCapturedImage: (filename: string) => Promise<Result<ArrayBuffer, BackendError>>
   readonly minimizeWindows: () => Promise<Result<void, BackendError>>
 }
 
@@ -215,6 +215,16 @@ export interface PrinterPort {
     filename: string,
     pngBytes: Uint8Array,
   ) => Promise<Result<string, BackendError>>
+  readonly saveCustomFrame: (
+    slot: CustomFrameSlot,
+    pngBase64: string,
+  ) => Promise<Result<string, BackendError>>
+  readonly loadCustomFrame: (
+    slot: CustomFrameSlot,
+  ) => Promise<Result<string | null, BackendError>>
+  readonly deleteCustomFrame: (
+    slot: CustomFrameSlot,
+  ) => Promise<Result<void, BackendError>>
 }
 
 export interface OrchestratorPort {

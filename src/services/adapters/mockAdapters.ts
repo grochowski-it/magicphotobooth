@@ -22,6 +22,7 @@ import type {
   BackendHealth,
   CameraPort,
   CameraStatus,
+  CustomFrameSlot,
   DiagnosticEntry,
   DiagnosticLevel,
   DirectPrinterStatus,
@@ -776,6 +777,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
   let folder2x6 = DEFAULT_HFP_2X6_DIR
   let archiveEventName = ''
   let autostartEnabled = false
+  const mockCustomFrames = new Map<CustomFrameSlot, string>()
 
   let tokenSeq = 1
   let remoteToken = generateMockToken(tokenSeq)
@@ -1191,7 +1193,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
         }
       }
       return null
-    })(async (filename: string, _autoDenoise?: boolean) => {
+    })(async (filename: string) => {
       if (getFault().archiveFault === 'write_failed') {
         diagnostics.push(
           'error',
@@ -1410,6 +1412,42 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
         }
       }
       return ok(filename)
+    },
+
+    async saveCustomFrame(
+      slot: CustomFrameSlot,
+      pngBase64: string,
+    ): Promise<Result<string, BackendError>> {
+      if (getFault().archiveFault === 'write_failed') {
+        return err({
+          kind: 'archive_io',
+          message: 'Nie udało się zapisać ramki PNG na dysku (symulacja błędu zapisu)',
+        })
+      }
+      const trimmed = pngBase64.trim()
+      if (trimmed.length === 0) {
+        return err({
+          kind: 'archive_invalid_input',
+          message: 'Plik ramki PNG jest pusty',
+        })
+      }
+      mockCustomFrames.set(slot, trimmed)
+      return ok(`mock-frames/frame-${slot}.png`)
+    },
+
+    async loadCustomFrame(slot: CustomFrameSlot): Promise<Result<string | null, BackendError>> {
+      return ok(mockCustomFrames.get(slot) ?? null)
+    },
+
+    async deleteCustomFrame(slot: CustomFrameSlot): Promise<Result<void, BackendError>> {
+      if (getFault().archiveFault === 'write_failed') {
+        return err({
+          kind: 'archive_io',
+          message: 'Nie udało się usunąć ramki PNG (symulacja błędu zapisu)',
+        })
+      }
+      mockCustomFrames.delete(slot)
+      return ok(undefined)
     },
   }
 

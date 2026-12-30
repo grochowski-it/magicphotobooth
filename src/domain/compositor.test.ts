@@ -132,10 +132,10 @@ describe('compositor geometry (DNP DS-RX1HS 300 DPI + asymmetric outer bleed com
       expect(firstTop + lastBottom).toBe(SHEET_HEIGHT_PX)
       expect(left[1]!.dest.y + left[1]!.dest.height / 2).toBe(SHEET_HEIGHT_PX / 2)
       expect(centerPlan.value.freeZones).toEqual([
-        { x: 56, y: 56, width: 532, height: 219 },
-        { x: 56, y: 1569, width: 532, height: 219 },
-        { x: 652, y: 56, width: 532, height: 219 },
-        { x: 652, y: 1569, width: 532, height: 219 },
+        { x: 56, y: 56, width: 532, height: 199 },
+        { x: 56, y: 1589, width: 532, height: 199 },
+        { x: 652, y: 56, width: 532, height: 199 },
+        { x: 652, y: 1589, width: 532, height: 199 },
       ])
     }
 

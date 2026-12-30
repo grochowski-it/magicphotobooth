@@ -54,9 +54,8 @@ export function fetchCameraPreviewImage(): Promise<Result<ArrayBuffer, BackendEr
 
 export function fetchCameraCapturedImage(
   filename: string,
-  autoDenoise?: boolean,
 ): Promise<Result<ArrayBuffer, BackendError>> {
-  return getHardwarePorts().camera.fetchCapturedImage(filename, autoDenoise)
+  return getHardwarePorts().camera.fetchCapturedImage(filename)
 }
 
 export function minimizeCameraWindows(): Promise<Result<void, BackendError>> {

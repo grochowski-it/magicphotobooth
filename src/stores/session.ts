@@ -46,6 +46,7 @@ const IMAGE_DUPLICATE_RETRY_MS = 250
 const INACTIVITY_PRINTED_SECONDS = 20
 const INACTIVITY_REVIEW_SUMMARY_SECONDS = 90
 const INACTIVITY_ERROR_SECONDS = 30
+const PRINT_FAILSAFE_TIMEOUT_MS = 45_000
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -88,6 +89,9 @@ export const useSessionStore = defineStore('session', () => {
   let afTriggerTimerId: number | null = null
   let liveViewTimerId: number | null = null
   let inactivityIntervalId: number | null = null
+  let printFailsafeTimerId: number | null = null
+  let printSeq = 0
+  let activePrintId: number | null = null
   let liveViewBusy = false
   let liveViewInFlightPromise: Promise<boolean> | null = null
   let pendingStopLvPromise: Promise<void> | null = null
@@ -165,6 +169,19 @@ export const useSessionStore = defineStore('session', () => {
       }
       inactivitySecondsRemaining.value -= 1
     }, 1000)
+  }
+
+  function clearPrintFailsafeTimer(): void {
+    if (printFailsafeTimerId !== null) {
+      window.clearTimeout(printFailsafeTimerId)
+      printFailsafeTimerId = null
+    }
+  }
+
+  function resetInactivityTimer(): void {
+    if (state.value.kind === 'review' || state.value.kind === 'summary') {
+      armInactivityTimer(INACTIVITY_REVIEW_SUMMARY_SECONDS)
+    }
   }
 
   function syncInactivityTimer(nextState: SessionState): void {
@@ -245,12 +262,24 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  function requestCameraLiveViewStop(): void {
+  function requestCameraLiveViewStop(
+    inFlightCapture: Promise<ResultCaptureOutcome> | null = null,
+  ): void {
     const prev = pendingStopLvPromise
     const inFlightLv = liveViewInFlightPromise
     const next = (async (): Promise<void> => {
       if (prev) {
         await prev
+      }
+      if (inFlightCapture) {
+        try {
+          const settled = await inFlightCapture
+          if (settled.ok) {
+            URL.revokeObjectURL(settled.shot.previewUrl)
+          }
+        } catch {
+          // Ignore aborted in-flight capture when cancelling session.
+        }
       }
       if (inFlightLv) {
         try {
@@ -450,7 +479,7 @@ export const useSessionStore = defineStore('session', () => {
     let lastError = 'Nie udało się pobrać pliku zdjęcia z aparatu'
 
     for (let attempt = 0; attempt <= IMAGE_DUPLICATE_RETRY_COUNT; attempt++) {
-      const imageRes = await fetchCameraCapturedImage(capturedName, settings.autoDenoiseEnabled)
+      const imageRes = await fetchCameraCapturedImage(capturedName)
       if (token !== runToken) {
         return { ok: false, message: 'Sesja została anulowana' }
       }
@@ -684,50 +713,92 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   async function printCurrentSheet(): Promise<void> {
+    if (activePrintId !== null || isComposing.value) return
     if (state.value.kind === 'error' && state.value.returnTo === 'summary') {
       applyEvent({ type: 'dismiss_error' })
     }
     if (state.value.kind !== 'summary' && state.value.kind !== 'printed') return
 
-    if (!composedSheet.value) {
-      await composeCurrentSummary()
+    const token = runToken
+    const myPrintId = ++printSeq
+    activePrintId = myPrintId
+    try {
+      if (!composedSheet.value) {
+        await composeCurrentSummary()
+      }
+      if (token !== runToken || activePrintId !== myPrintId) return
+
+      const sheet = composedSheet.value
+      if (!sheet) return
+
+      const requestedCopies = settings.copies
+      if (!applyEvent({ type: 'start_printing', copies: requestedCopies })) return
+
+      clearPrintFailsafeTimer()
+      let timedOut = false
+      printFailsafeTimerId = window.setTimeout(() => {
+        printFailsafeTimerId = null
+        if (token !== runToken || activePrintId !== myPrintId || state.value.kind !== 'printing') {
+          return
+        }
+        timedOut = true
+        activePrintId = null
+        const timeoutMsg = 'Przekroczono czas oczekiwania na drukarkę DS-RX1 (45 s) — sprawdź papier i połączenie USB'
+        void pushDiagnosticLog('error', 'printer', timeoutMsg)
+        applyEvent({ type: 'print_failed', message: timeoutMsg })
+      }, PRINT_FAILSAFE_TIMEOUT_MS)
+
+      const res = await submitPrintSheet({
+        layout: sheet.layout,
+        copies: requestedCopies,
+        sheetJpegBase64: sheet.jpegBase64,
+      })
+
+      if (activePrintId === myPrintId) {
+        clearPrintFailsafeTimer()
+      }
+
+      if (timedOut || token !== runToken || activePrintId !== myPrintId || state.value.kind !== 'printing') {
+        return
+      }
+
+      if (!res.ok) {
+        void pushDiagnosticLog('error', 'printer', res.error.message)
+        applyEvent({ type: 'print_failed', message: res.error.message })
+        return
+      }
+
+      applyEvent({
+        type: 'print_succeeded',
+        copiesPrinted: res.value.copiesWritten,
+        targetFolder: res.value.targetFolder,
+      })
+    } finally {
+      if (activePrintId === myPrintId) {
+        clearPrintFailsafeTimer()
+        activePrintId = null
+      }
     }
-    const sheet = composedSheet.value
-    if (!sheet) return
-
-    const requestedCopies = settings.copies
-    if (!applyEvent({ type: 'start_printing', copies: requestedCopies })) return
-
-    const res = await submitPrintSheet({
-      layout: sheet.layout,
-      copies: requestedCopies,
-      sheetJpegBase64: sheet.jpegBase64,
-    })
-
-    if (!res.ok) {
-      void pushDiagnosticLog('error', 'printer', res.error.message)
-      applyEvent({ type: 'print_failed', message: res.error.message })
-      return
-    }
-
-    applyEvent({
-      type: 'print_succeeded',
-      copiesPrinted: res.value.copiesWritten,
-      targetFolder: res.value.targetFolder,
-    })
   }
 
   function dismissError(): void {
+    const prev = state.value
+    if (prev.kind === 'error' && prev.returnTo === 'idle') {
+      revokeStateAssets(prev)
+    }
     applyEvent({ type: 'dismiss_error' })
   }
 
   function cancelSession(): void {
     runToken += 1
+    activePrintId = null
     clearTimers()
     clearInactivityTimer()
+    clearPrintFailsafeTimer()
+    const inFlightCapture = pendingCapturePromise
     pendingCapturePromise = null
     clearLiveViewFrame()
-    requestCameraLiveViewStop()
+    requestCameraLiveViewStop(inFlightCapture)
     revokeStateAssets(state.value)
     settings.setCopies(DEFAULT_COPIES)
     applyEvent({ type: 'cancel_session' })
@@ -774,12 +845,16 @@ export const useSessionStore = defineStore('session', () => {
         if (deltaMs !== null) settings.setCountdownDelayMs(deltaMs)
         break
       case 'test_shot':
-        remoteDrawerDismissTick.value += 1
-        await settings.runStudioTestShot()
+        if (state.value.kind === 'idle') {
+          remoteDrawerDismissTick.value += 1
+          await settings.runStudioTestShot()
+        }
         break
       case 'test_print':
-        remoteDrawerDismissTick.value += 1
-        await settings.runStudioTestPrint()
+        if (state.value.kind === 'idle') {
+          remoteDrawerDismissTick.value += 1
+          await settings.runStudioTestPrint()
+        }
         break
       case 'soft_restart_camera':
         cancelSession()
@@ -821,9 +896,21 @@ export const useSessionStore = defineStore('session', () => {
 
   function disposeRemoteTriggerListener(): void {
     runToken += 1
+    activePrintId = null
     clearTimers()
-    pauseLiveViewLoop()
     clearInactivityTimer()
+    clearPrintFailsafeTimer()
+    const inFlightCapture = pendingCapturePromise
+    pendingCapturePromise = null
+    clearLiveViewFrame()
+    if (inFlightCapture) {
+      void inFlightCapture.then((settled) => {
+        if (settled.ok) {
+          URL.revokeObjectURL(settled.shot.previewUrl)
+        }
+      })
+    }
+    revokeStateAssets(state.value)
     if (unlistenRemoteTrigger) {
       unlistenRemoteTrigger()
       unlistenRemoteTrigger = null
@@ -849,6 +936,7 @@ export const useSessionStore = defineStore('session', () => {
     retakeCurrentShot,
     restartSeries,
     printCurrentSheet,
+    resetInactivityTimer,
     dismissError,
     cancelSession,
     initRemoteTriggerListener,
