@@ -1,6 +1,6 @@
 # SESSION_HANDOFF.md — Pełne przejęcie projektu MagicPhotobooth dla kolejnego agenta
 
-> **Data synchronizacji (`ZAPIS`):** `2026-12-30 16:27 CET` · **Gałąź:** `main` (`f822f2e`, 18 lokalnych commitów przed `origin/main`, drzewo robocze 100% czyste, brak `.env`) · **Tagi rollbacku:** `snapshot-adr0008-templates-2026-12-30` (`f822f2e`, bieżący), `snapshot-pre-af-guard-2026-12-28` (`7e6f02f`) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`) · **Zbudowany instalator:** `src-tauri/target/release/bundle/msi/MagicPhotobooth_0.1.0_x64_pl-PL.msi` (`289,49 MiB`, `offlineInstaller`).
+> **Data synchronizacji:** `2026-12-30` · **Gałąź:** `main` (Pakiety A + B + C + D ukończone i zweryfikowane, drzewo czyste) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`) · **Instalator:** `src-tauri/target/release/bundle/msi/MagicPhotobooth_0.1.0_x64_pl-PL.msi` (`offlineInstaller`).
 
 ---
 
@@ -8,51 +8,42 @@
 - **Imię agenta:** przedstawiaj się i pracuj jako **Darek** (język polski, konkretnie, partnersko).
 - **Zasada ZERO przeprosin:** NIGDY nie przepraszaj. Podaj wprost fakt i konkretne rozwiązanie.
 - **Zasada ostrzegania przed ruchem sprzętu (KRYTYCZNA):** ZAWSZE uprzedź Mateusza przed jakimkolwiek fizycznym ruchem na aparacie **Canon EOS 1300D** (wyzwolenie migawki, ruch AF) lub drukarce **DNP DS-RX1HS** (wysłanie zadania druku).
-- **Prawo subagentów do sporu i podwójna weryfikacja:** subagenci otwarcie kwestionują założenia; przy istotnych zmianach każda ścieżka ma wykonawcę + niezależnego weryfikatora (`APPROVE` / `REQUEST CHANGES`).
-- **Zakaz kombinacji z ekranem:** Mateusz jednoznacznie odrzucił ekranowe „softboxy” / białe tło — jakość obrazu ogarniamy wyłącznie po stronie aparatu (ekspozycja/optyka/PTP) i czystego przetwarzania zdjęć (ciemny styl *Editorial Atelier* pozostaje nienaruszony).
+- **Priorytety produktu:** jakość zdjęć z aparatu (nietknięty JPEG bez stratnego post-processingu), jakość wydruków DNP `DS-RX1`, customowe ramki weselne PNG + ich pozycjonowanie (`top`/`center`/`bottom`) oraz czysty, nieprzeładowany Panel Operatora.
+- **Pilot PWA / SoftAP / WiX Firewall:** odroczone świadomie na później — pełna lista rzeczy do poprawy leży w [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).
 
 ---
 
-## 2. Aktualna architektura (`ADR-0001`–`ADR-0008`, commit `f822f2e`)
+## 2. Aktualna architektura po stabilizacji (Pakiety A–D)
 
-### A. Aparat Canon EOS 1300D — NativeAOT WPD Sidecar (`ADR-0005` + `ADR-0008`, ZERO `digiCamControl`)
-- **Kod i binarium:** `camera-cli/Program.cs` → `pnpm run build:camera` (`scripts/build-camera-sidecar.ps1`, bramka Zero-LGPL `0 LibUsb`) → `src-tauri/binaries/magicphotobooth-camera-x86_64-pc-windows-msvc.exe` (`3 123 712 B`, `externalBin` w `.msi`).
-- **Deterministyczna maszyna stanów PTP (Wariant Y + zimny start Bug #1):**
-  - `StartLiveViewAsync`: `DrainEventsAsync` po połączeniu, do 3 prób przy `DeviceBusy (0x2019)` (`200 ms`), `LiveViewStartTimeoutMs = 4000` (`LIVEVIEW_START_TIMEOUT = 10 s` w `src-tauri/src/camera.rs`), obowiązkowe `CancelAfAndStopLiveViewLockedAsync` przy `!gotFrame`.
-  - Zakaz `Auto-StartLiveView` na `/liveview.jpg` (`503` gdy LV nieaktywne), `0 ms` fast-path no-op w `StopLiveViewAsync`, natywny OVF AF `0x9128(1,0) → 0x9129(1)` bez otwierania LV dla `Test zdjęcia`, **Wariant Y** w `CaptureAsync` (zamknięcie LV przed `0x9128(3,1)`, migawka 100% zamknięta od 1. ms po ekspozycji, `DEFAULT_COUNTDOWN_DELAY_MS = 450`, `localStorage v6`).
-  - Frontend (`src/stores/session.ts`, `src/views/SessionView.vue`): 3× retry `startCameraLiveView()` (`250 ms`, guard anulowania, pomijanie pętli `503` przy porażce) + `isCountdownTicking` (pierścień `4-3-2-1` zawsze widoczny niezależnie od `liveViewUrl`).
-- **Sterowanie USB (`0xD102`/`0xD103`/`0xD110`/`0xD1BA`) + odkrycie EXIF z `30.12`:**
-  - `/?CMD=SetTv` (`1/40`–`1/125 s`) i `/?CMD=SetIso` (`Auto`, `400`–`6400`) sterowane z Sekcji 5 `OperatorDrawer.vue` (zablokowane z jasnym komunikatem w `Flash Off`).
-  - Warunkowe `PictureStyle (0xD110) = Portrait (0x82)` wyłącznie gdy `!_isBasicZone`, `0x82` dozwolone i obecne `0xD110 == 0x87 (Auto)`.
-  - **Kluczowe odkrycie EXIF (`19–30.12`):** `digiCamControl` i WPD pobierają identyczny JPEG z aparatu; 30.12 aparat w `Tv` pamiętał w NVRAM stare **`1/125 s`** (`2,5×` mniej światła niż `1/50 s` z `Flash Off` 20.12 i `1/60 s ISO 800` z trybu **`P`** 28.12). W ciemnym pokoju ustawić `Tv 1/60 s` (lub `1/50 s`) + `ISO Auto` albo pokrętło na **`P`** (plus jednorazowo w menu aparatu: `ALO → Wyłącz`, `C.Fn-5 High ISO NR → Standard`).
-  - 3-trybowy AF (`quick` 2200 ms / `live_face` / `manual`), Preflight Guard pod stałe światło LED (`Flash Off` → `Warn`, `<= 1/60 s` OK, `1/50–1/40 s` `Warn`, `<= 1/30 s` `Error`) oraz auto-zwijanie `OperatorDrawer` na starcie sesji i zdalnym wyzwalaczu.
+### A. Aparat Canon EOS 1300D — NativeAOT WPD Sidecar (`ADR-0005`, ZERO `digiCamControl`, ZERO `denoise.rs`)
+- **Kod i binarium:** `camera-cli/Program.cs` → `pnpm run build:camera` (`scripts/build-camera-sidecar.ps1`, fail-closed bramka Zero-LGPL `0 LibUsb`) → `src-tauri/binaries/magicphotobooth-camera-x86_64-pc-windows-msvc.exe` (`externalBin` w `.msi`).
+- **Twardy cykl życia i PTP (Wariant Y):**
+  - Bindowanie `TcpListener(127.0.0.1:5513)` przed otwarciem WPD USB, bounded shutdown z `TaskCompletionSource` (`1.5 s`), per-request async timeouty (`10 s`/`20 s`), `404` przy braku pliku w cache zamiast `_lastCapturedBytes`.
+  - Automatyczna konfiguracja w Creative Zone: `ISO Auto (0x00)` (jeśli zostało stare stałe ISO) + warunkowy `PictureStyle = Portrait (0x82)` + szybki 9-pkt `Quick AF` + `DEFAULT_COUNTDOWN_DELAY_MS = 450`.
+  - Oryginalny, nietknięty JPEG `5184×3456` sRGB prosto z aparatu jest zapisywany w `RAW/` i zwracany bezpośrednio do UI/kompozytora (`src-tauri/src/denoise.rs` usunięty w Pakiecie A).
+  - `src-tauri/src/orchestrator.rs`: single-flight `SidecarSupervisor`, logi sidecara w `camera-sidecar.log`, łagodny `/shutdown` w `RunEvent::Exit`; rotacyjne logi aplikacji `tauri-plugin-log` włączone również w release (`2 MB`, 5 plików).
 
-### B. Pure-Rust ISO-adaptive YCbCr Denoise (`src-tauri/src/denoise.rs`, `ADR-0008`)
-- Zależności pure-Rust MIT/Apache-2.0 (`zune-jpeg = "0.5"`, `jpeg-encoder = "0.6"`, `[profile.dev.package.*]` zawężone tylko do tych 2 crate'ów).
-- W `camera_captured_image` (`src-tauri/src/lib.rs`): `tokio::join!` zapisuje równolegle **nietknięty oryginał `5184×3456` do `RAW/`** i uruchamia `spawn_blocking(denoise_jpeg_bytes)` (`~287 ms` w `--release`, EXIF ISO + fizyczna normalizacja Orientation `1..=8`, 2×2 oversampling `2592×1728`, `f64` chroma blur, Fast Guided Filter Anti-Wax `eps <= 0.0032`, shadow lift + coring USM, Q94 300 DPI, fallback na oryginał). Przełącznik A/B `Odszumianie zdjęć Auto ISO` w Sekcji 5 `OperatorDrawer.vue` (domyślnie `ON`).
+### B. Drukarka DNP DS-RX1HS — 100% natywny Win32 FFI w Ruście (`ADR-0004`, ZERO `powershell.exe`/`csc.exe`)
+- **`src-tauri/src/printer.rs`:** natywne Win32 (`OpenPrinterW`/`GetPrinterW`, `PTOpenProvider`/`PTGetPrintCapabilities` z dynamicznym parserem OEM XML, `PTConvertPrintTicketToDevMode` z `kPrinterDefaultDevmode`, twarda walidacja `TFSM+0x78` od `DEVMODEW.dmSize`, WIC dekodowanie JPEG w pamięci z limitem 256 MiB / `u32`, GDI `CreateDCW`/`StartDocW`/`StretchDIBits`/`EndPage`/`EndDoc`/`AbortDoc` z RAII `Drop` i timeoutami `5 s`/`30 s`).
+- **`src-tauri/src/lib.rs`:** równoległy zapis archiwum `Wydruki/` i druk `DS-RX1` przez `tokio::join!`.
+- **`src-tauri/src/archive.rs`:** prawdziwy lokalny czas Win32 `GetLocalTime()` + przypięta data sesji `ArchiveSession` (zero rozbijania folderu wesela o północy), atomowe pliki ramek PNG w `<app_local_data_dir>/frames/` (`archive_{save,load,delete}_custom_frame`).
 
-### C. Drukarka DNP DS-RX1HS (`ADR-0004`), Ramki DTP 3+1 i Pobierane Wzorce PNG 300 DPI
-- Bezpośredni druk Win32 `DS-RX1` (`CreateDCW` + `PTConvertPrintTicketToDevMode` + flaga gilotyny `TFSM+0x78`).
-- **`portrait_4x6`:** poziome `1844×1240 px` @ 300 DPI (`PC`, `TFSM+0x78 = 0`).
-- **`strips_2x6`:** `1240×1844 px` @ 300 DPI (`PR_4x6`, `OUTER_BLEED = 24 px`, `VISIBLE_MARGIN = 32 px`, `SAFE_MARGIN = 56 px`, gilotyna `x = 620 px`, przesunięcie prawego paska `+596 px`, środki `322`/`918`, sloty `532×418 px`, `gap = 20 px`, `footers: []`, 3 justowania `top`/`center`/`bottom`, `TFSM+0x78 = 1`).
-- **WYSIWYG Live View:** lustrzana progowana matówka (`alpha >= 128`) w czasie odliczania + nieodbita kolorowa ramka na Review.
-- **Pobierane szablony PNG 300 DPI (`src/services/frameTemplateGenerator.ts`, `archive_save_frame_template` w `archive.rs`/`lib.rs`):** przyciski **`Szablon PNG`** na obu kartach ramek w `OperatorDrawer.vue` (zapis atomowy do `C:\Zapisy z fotobudki\Szablony ramek\`, chunk `pHYs = 11811 px/m`, zielone granice cięcia `#22C55E` + gilotyna `x = 620 px`); gotowe 4 wzorce również w `docs/design/templates/`.
+### C. Skalowanie wydruku, Ramki PNG, Jedna Geometria i Czysty Panel Operatora
+- **`src/services/sheetRenderer.ts`:** wielostopniowy downscaling 50% (`drawImageStepped`) eliminujący aliasing/moiré + `createImageBitmap({ imageOrientation: 'from-image' })` + `Promise.allSettled` i pełne zerowanie `Canvas`/`ImageBitmap` w `finally`.
+- **Jedno źródło geometrii (`src/domain/compositor.ts`):** `buildSheetPlan()` definiuje wszystkie okna i `freeZones` (dla `strips_2x6`: `532×418 px`, `gap = 20 px`, `top`/`bottom` `418 px`, `center` `199 px` z 20 px odstępu) — `frameTemplateGenerator.ts`, `StartView.vue` i `OperatorDrawer.vue` wyliczają współrzędne wyłącznie z niego.
+- **Przechowywanie ramek (`src/stores/settings.ts`):** ramki PNG leżą jako pliki na dysku (serializowana kolejka zapisu per slot), a `localStorage` (`v7`) trzyma tylko lekkie metadane; bezpieczna migracja `v6/v5/v4 → v7`, debounced `eventName` (`700 ms` + blur/Enter), koalescencja `refreshHardwareStatus`.
+- **Kiosk i Panel Operatora:** odchudzony 4-sekcyjny `OperatorDrawer.vue` bez ręcznych suwaków `Tv`/`ISO`/`AF`/`Denoise`, `CanonAutoPowerOffGuide.vue` z `Obiektyw: AF`, `touch-target` `inset: -4px`, przycisk `Spróbuj ponownie` na ekranie błędu ujęcia, reset timera bezczynności, `activePrintId` + `45 s` failsafe/anulowanie w `PrintView`, bezpieczne `cancelSession` oraz tree-shaken mocki wycięte z produkcyjnego bundle'a (`factories.ts`, `main.ts`, `OperatorDrawer.vue`).
 
-### D. Fullscreen Slideshow `RAW`, Pilot PWA HTTPS/mDNS (`ADR-0006`), SoftAP (`ADR-0007`) i WiX Firewall
-- **Fullscreen Slideshow (`FullscreenSlideshow.vue`, `archive.rs`):** wygaszacz z folderu `RAW` (`z-[45]`, zero GUI, `60 s` default, `Wyłączony / 30 s / 60 s / 120 s`, tarcza anty-ghost-click od `pointerup`, wakeup przez Pilot PWA).
-- **Pilot PWA:** dual HTTP `:3000` + HTTPS `:3443` (wbudowany ECDSA P-256 Root CA `ring`-only + 366-dniowy leaf TLS), `mdns-sd` `fotobudka.local.` (IPv4-only, bez `vEthernet`/WSL), offline WinRT Wi-Fi Direct SoftAP (`DIRECT-MM-Fotobudka` + `Arc<Notify>` przy 1. telefonie), poprawnie zlinkowany WiX `InstallerHooksGroup` (`componentGroupRefs` w `tauri.conf.json`) zakładający 4 reguły Zapory Windows (`TCP 3000`, `TCP 3443`, `UDP 5353`, `MagicPhotobooth App`, `profile=any`).
-
-### E. Zmienne środowiskowe MSVC (wymagane przed `cargo` / `pnpm run build:camera` / `pnpm tauri build`)
+### D. Zmienne środowiskowe MSVC (wymagane przed `cargo` / `pnpm run build:camera` / `pnpm tauri build`)
 ```powershell
 $env:PATH = "C:\Users\mateu\.cargo\bin;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64;C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64;" + $env:PATH
 $env:LIB = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\lib\x64;C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\ucrt\x64;C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\um\x64"
 $env:INCLUDE = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\include;C:\Program Files (x86)\Windows Kits\10\Include\10.0.26100.0\ucrt;C:\Program Files (x86)\Windows Kits\10\Include\10.0.26100.0\um;C:\Program Files (x86)\Windows Kits\10\Include\10.0.26100.0\shared"
 ```
-- **Playwright na tej maszynie:** `C:/mgrochowski/upominki-shop-sklep/node_modules/playwright-core`.
 
 ---
 
-## 3. Następny konkretny krok dla nowej sesji
-1. Zainstalować zbudowany instalator **`src-tauri/target/release/bundle/msi/MagicPhotobooth_0.1.0_x64_pl-PL.msi`** (czysty build `f822f2e` bez Screen Softboxa, z naprawą Bug #1, `denoise.rs` i przyciskami `Szablon PNG`).
-2. Wykonać próbny strzał w ciemnym pokoju z **`Tv = 1/60 s`** (lub `1/50 s`) przy `ISO Auto` albo na pokrętle **`P`** (zamiast starego `1/125 s` w NVRAM) oraz sprawdzić przyciski `Szablon PNG`.
-3. Za wyraźną zgodą Mateusza uruchomić bramkę **`PR Reviewer`** (`.agents/skills/pr-reviewer/SKILL.md`) i wypchnąć `main` + tag `snapshot-adr0008-templates-2026-12-30` na `origin`.
+## 3. Następny konkretny krok
+1. Opcjonalnie zainstalować nowy **`src-tauri/target/release/bundle/msi/MagicPhotobooth_0.1.0_x64_pl-PL.msi`** i (po uprzednim ostrzeżeniu Mateusza o ruchu sprzętu) wykonać 1 próbny strzał Canon EOS 1300D + 1 próbny wydruk `2×6` na `DS-RX1` dla fizycznego potwierdzenia natywnego Win32 FFI (`TFSM+0x78`) i wielostopniowego skalowania.
+2. Po jawnym potwierdzeniu Mateusza wypchnąć `main` na `origin` (`PR Reviewer` przeszedł z werdyktem `APPROVE`).
+3. W kolejnej turze wrócić do odroczonej listy Pilota PWA z [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).

@@ -1,17 +1,12 @@
 import { isTauri } from '@tauri-apps/api/core'
 import { err, type Result } from '@/domain/result'
-import type { BackendError } from '@/services/ipc'
-import type { HardwarePorts } from '@/services/ports'
+import type { MockFaultState } from '@/services/adapters/mockFaults'
 import {
   createTauriHardwarePorts,
   createTauriOrchestratorPort,
 } from '@/services/adapters/tauriAdapters'
-import { createMockHardwarePorts } from '@/services/adapters/mockAdapters'
-import {
-  getMockFaultState,
-  installMockWindowBridge,
-  type MockFaultState,
-} from '@/services/adapters/mockFaults'
+import type { BackendError } from '@/services/ipc'
+import type { HardwarePorts } from '@/services/ports'
 
 export function isMockHardwareEnabled(): boolean {
   return import.meta.env.VITE_MOCK_HARDWARE === 'true'
@@ -42,41 +37,57 @@ export const withMockFault =
   }
 
 /**
- * Curried Dependency-Inversion factory selecting either mock or real Tauri adapters,
- * while allowing surgical per-port overrides for tests or incremental hardware swaps.
+ * Curried Dependency-Inversion helper applying surgical per-port overrides
+ * over a base `HardwarePorts` implementation.
  */
 export const createHardwarePorts =
-  (isMockEnabled: boolean) =>
-  (overrides?: Partial<HardwarePorts>): HardwarePorts => {
-    const base: HardwarePorts = isMockEnabled
-      ? createMockHardwarePorts({
-          getFault: getMockFaultState,
-          withFault: withMockFault,
-          onExitDesktop: isTauriRuntime()
-            ? () => createTauriOrchestratorPort().exitToDesktop()
-            : undefined,
-        })
-      : createTauriHardwarePorts()
-
-    return {
-      health: overrides?.health ?? base.health,
-      camera: overrides?.camera ?? base.camera,
-      printer: overrides?.printer ?? base.printer,
-      orchestrator: overrides?.orchestrator ?? base.orchestrator,
-      remote: overrides?.remote ?? base.remote,
-      hotspot: overrides?.hotspot ?? base.hotspot,
-    }
-  }
+  (base: HardwarePorts) =>
+  (overrides?: Partial<HardwarePorts>): HardwarePorts => ({
+    health: overrides?.health ?? base.health,
+    camera: overrides?.camera ?? base.camera,
+    printer: overrides?.printer ?? base.printer,
+    orchestrator: overrides?.orchestrator ?? base.orchestrator,
+    remote: overrides?.remote ?? base.remote,
+    hotspot: overrides?.hotspot ?? base.hotspot,
+  })
 
 let activePorts: HardwarePorts | null = null
 
+/**
+ * Initializes active hardware ports before mounting the Vue app.
+ * Uses a compile-time `import.meta.env.VITE_MOCK_HARDWARE === 'true'` guard so Vite/Rollup
+ * tree-shakes `mockAdapters.ts` and `mockFaults.ts` completely out of production `.msi` builds.
+ */
+export async function initHardwarePorts(): Promise<HardwarePorts> {
+  if (activePorts !== null) {
+    return activePorts
+  }
+
+  if (import.meta.env.VITE_MOCK_HARDWARE === 'true') {
+    const [{ createMockHardwarePorts }, { getMockFaultState, installMockWindowBridge }] =
+      await Promise.all([
+        import('@/services/adapters/mockAdapters'),
+        import('@/services/adapters/mockFaults'),
+      ])
+
+    activePorts = createMockHardwarePorts({
+      getFault: getMockFaultState,
+      withFault: withMockFault,
+      onExitDesktop: isTauriRuntime()
+        ? () => createTauriOrchestratorPort().exitToDesktop()
+        : undefined,
+    })
+    installMockWindowBridge()
+    return activePorts
+  }
+
+  activePorts = createTauriHardwarePorts()
+  return activePorts
+}
+
 export function getHardwarePorts(): HardwarePorts {
   if (activePorts === null) {
-    const mockEnabled = isMockHardwareEnabled()
-    activePorts = createHardwarePorts(mockEnabled)()
-    if (mockEnabled) {
-      installMockWindowBridge()
-    }
+    activePorts = createTauriHardwarePorts()
   }
   return activePorts
 }

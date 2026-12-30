@@ -14,7 +14,6 @@ import {
   subscribeMockFaultState,
   type MockFaultState,
 } from '@/services/adapters/mockFaults'
-import { checkBackendHealth } from '@/services/health'
 import {
   getHotspotStatus,
   regenerateHotspotPassphrase,
@@ -66,17 +65,18 @@ describe('SOLID factories & curried fault injection (src/services/factories.ts)'
     expect(calls).toBe(1)
   })
 
-  it('createHardwarePorts(true) applies per-port overrides and integrates with service facades', async () => {
+  it('createHardwarePorts applies per-port overrides and integrates with service facades', async () => {
     const customHealth: HealthPort = {
       async checkBackendHealth() {
         return ok({ status: 'ready', appVersion: '9.9.9-override' })
       },
     }
 
-    const ports = createHardwarePorts(true)({ health: customHealth })
+    const base = createMockHardwarePorts({ printDelayMs: 0, enableWebcam: false })
+    const ports = createHardwarePorts(base)({ health: customHealth })
     setHardwarePortsForTests(ports)
 
-    const healthRes = await checkBackendHealth()
+    const healthRes = await getHardwarePorts().health.checkBackendHealth()
     expect(healthRes).toEqual({
       ok: true,
       value: { status: 'ready', appVersion: '9.9.9-override' },

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import QRCode from 'qrcode'
 import {
@@ -28,7 +28,6 @@ import {
   WifiIcon,
 } from '@lucide/vue'
 import CanonAutoPowerOffGuide from '@/components/CanonAutoPowerOffGuide.vue'
-import MockHardwarePanel from '@/components/MockHardwarePanel.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -66,7 +65,6 @@ import {
   type SlideshowIdleSeconds,
   type StripVerticalAlign,
 } from '@/domain/types'
-import { isMockHardwareEnabled } from '@/services/factories'
 import {
   buildFrameTemplateFilename,
   renderFrameTemplatePng,
@@ -74,6 +72,11 @@ import {
 import { saveFrameTemplate } from '@/services/printer'
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
+
+const MockHardwarePanel =
+  import.meta.env.VITE_MOCK_HARDWARE === 'true'
+    ? defineAsyncComponent(() => import('@/components/MockHardwarePanel.vue'))
+    : null
 
 const MAX_UPLOAD_FRAME_BYTES = 25 * 1024 * 1024
 
@@ -101,8 +104,6 @@ const open = defineModel<boolean>('open', { required: true })
 
 const settingsStore = useSettingsStore()
 const sessionStore = useSessionStore()
-
-const isMockMode = isMockHardwareEnabled()
 
 const {
   selectedLayout,
@@ -669,7 +670,7 @@ async function handleExitToDesktop(): Promise<void> {
           {{ lastSettingsError }}
         </p>
 
-        <MockHardwarePanel v-if="isMockMode" />
+        <component :is="MockHardwarePanel" v-if="MockHardwarePanel" />
 
         <Separator />
 

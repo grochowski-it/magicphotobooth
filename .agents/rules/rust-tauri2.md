@@ -20,9 +20,10 @@ description: Tauri 2.0 backend safety, async Rust rules, and frozen hardware/LAN
    - **Camera (Canon EOS 1300D — NativeAOT WPD Sidecar `magicphotobooth-camera.exe` on `http://127.0.0.1:5513`, ZERO `digiCamControl`)**:
      - Bundled via Tauri `externalBin` (`src-tauri/binaries/magicphotobooth-camera-x86_64-pc-windows-msvc.exe`), built by `pnpm run build:camera` (`scripts/build-camera-sidecar.ps1`, `SharpAstro.Canon.SDK 6.0.1751` MIT, Zero-LGPL `dumpbin /symbols` gate).
      - Starts silently as headless daemon (`serve --port 5513`) over Windows `WPD (raw ioctl)`; shuts down cleanly in `RunEvent::Exit`.
-     - Deterministic event-driven PTP capture (`0xD1B7`/`0xC18B`, `DEFAULT_COUNTDOWN_DELAY_MS = 120`), 3-mode USB AF (`quick` 9-pt phase / `live_face` 2900 ms / `manual`) via `0xD1BA` with `_afSawBusy` guard, full `5184×3456` sRGB JPEG.
+     - Deterministic event-driven PTP capture (Wariant Y: closes LV before `0x9128(3,1)`, `DEFAULT_COUNTDOWN_DELAY_MS = 450`), automatic Creative-Zone `ISO Auto` + `PictureStyle = Portrait` + 9-pt phase `Quick AF`, untouched `5184×3456` sRGB JPEG (zero lossy denoise).
      - *(Legacy `digiCamControl` integration is archived on backup branch `feature-backup-working-copy`.)*
-   - **Printer (Direct Win32 `DS-RX1` via `CreateDCW` + `PTConvertPrintTicketToDevMode` + `TFSM+0x78`, ZERO `HotFolderPrint.exe`)**:
+   - **Printer (100% Native Win32 FFI in Rust for `DS-RX1`, ZERO `powershell.exe`/`csc.exe`/`HotFolderPrint.exe`)**:
+     - Native `OpenPrinterW`/`GetPrinterW`, `PTOpenProvider`/`PTGetPrintCapabilities`, `PTConvertPrintTicketToDevMode` (`kPrinterDefaultDevmode`), `TFSM+0x78` validation from `DEVMODEW.dmSize`, in-memory WIC JPEG decode, GDI `CreateDCW`/`StretchDIBits` with RAII `Drop` and 5 s / 30 s timeouts.
      - Scenario 1 (`photo_4x6`): full landscape `15×10 cm` (`1844 × 1240 px` @ 300 DPI, `PC`, `TFSM+0x78 = 0`, no cut).
      - Scenario 2 (`strips_2x6`): dual identical strips `5×15 cm` (`1240 × 1844 px` @ 300 DPI, `PR_4x6`, `OUTER_BLEED = 24 px`, `VISIBLE_MARGIN = 32 px`, `SAFE_MARGIN = 56 px`, `STRIP_GAP = 20 px`, slots `532×418`, 3 vertical alignments `top`/`center`/`bottom`, `+596 px` right shift, `TFSM+0x78 = 1`, automatic guillotine cut).
      - Emergency Plan B fallback: HFP folders (`C:\DNP\HotFolderPrint\Prints\s4x6` and `s6x2_2`).
