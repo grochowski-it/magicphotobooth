@@ -11,6 +11,11 @@ use crate::error::CommandError;
 /// Root archive folder directly on `C:\` per operator requirement (`Chmurka 5-2`).
 pub const DEFAULT_ARCHIVE_ROOT: &str = r"C:\Zapisy z fotobudki";
 
+/// Subdirectory under the archive root where downloaded PNG frame templates are stored.
+pub const FRAME_TEMPLATES_SUBDIR: &str = "Szablony ramek";
+
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
 /// Snapshot of the active event archive directory paths.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -302,6 +307,83 @@ pub async fn read_archive_jpeg(
     .map_err(|err| CommandError::Internal(format!("archive read task failed: {err}")))?
 }
 
+/// Validates that `filename` is a safe single-segment `.png` basename (`1..=120` chars)
+/// with no path traversal, drive/ADS colons, Windows reserved characters, or control chars.
+pub fn is_safe_frame_template_png_name(filename: &str) -> bool {
+    let char_len = filename.chars().count();
+    if !(1..=120).contains(&char_len) || filename.starts_with('.') || filename.contains("..") {
+        return false;
+    }
+    if filename.chars().any(|ch| {
+        matches!(ch, '/' | '\\' | ':' | '<' | '>' | '"' | '|' | '?' | '*') || ch.is_control()
+    }) {
+        return false;
+    }
+    let mut components = Path::new(filename).components();
+    if !matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    ) {
+        return false;
+    }
+
+    let lower = filename.to_ascii_lowercase();
+    lower.ends_with(".png") && lower.len() > 4
+}
+
+/// Atomically saves a validated PNG frame template into `<root>\Szablony ramek\<filename>`.
+pub async fn save_frame_template(
+    root: PathBuf,
+    filename: String,
+    png_bytes: Vec<u8>,
+) -> Result<String, CommandError> {
+    if !is_safe_frame_template_png_name(&filename) {
+        return Err(CommandError::PrinterInvalidInput(format!(
+            "invalid frame template PNG filename: {filename}"
+        )));
+    }
+    if png_bytes.len() < PNG_SIGNATURE.len() || !png_bytes.starts_with(&PNG_SIGNATURE) {
+        return Err(CommandError::PrinterInvalidInput(
+            "frame template payload is not a valid PNG".to_owned(),
+        ));
+    }
+
+    tokio::task::spawn_blocking(move || {
+        let target_dir = root.join(FRAME_TEMPLATES_SUBDIR);
+        fs::create_dir_all(&target_dir).map_err(|err| {
+            CommandError::PrinterIo(format!(
+                "cannot create frame templates directory {}: {err}",
+                target_dir.display()
+            ))
+        })?;
+
+        let temp_name = format!(".tmp_{}_{}.part", Uuid::new_v4().simple(), filename);
+        let temp_path = target_dir.join(temp_name);
+        let final_path = target_dir.join(&filename);
+
+        let res = (|| -> std::io::Result<()> {
+            let mut f = File::create(&temp_path)?;
+            f.write_all(&png_bytes)?;
+            f.sync_all()?;
+            drop(f);
+            fs::rename(&temp_path, &final_path)?;
+            Ok(())
+        })();
+
+        if let Err(err) = res {
+            let _ = fs::remove_file(&temp_path);
+            return Err(CommandError::PrinterIo(format!(
+                "failed saving frame template {}: {err}",
+                final_path.display()
+            )));
+        }
+
+        Ok(final_path.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|err| CommandError::Internal(format!("frame template write task failed: {err}")))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,5 +514,89 @@ mod tests {
         assert_eq!(bytes, MINIMAL_JPEG);
 
         let _ = fs::remove_dir_all(&temp_raw);
+    }
+
+    #[tokio::test]
+    async fn save_frame_template_writes_valid_png_atomically_and_overwrites() {
+        let temp_root = std::env::temp_dir().join(format!("mpb_tpl_{}", Uuid::new_v4()));
+        let png_v1 = [PNG_SIGNATURE.as_slice(), b"IHDR_V1"].concat();
+        let png_v2 = [PNG_SIGNATURE.as_slice(), b"IHDR_V2_UPDATED"].concat();
+
+        let saved_v1 = save_frame_template(
+            temp_root.clone(),
+            "szablon-paski-2x6.png".to_owned(),
+            png_v1.clone(),
+        )
+        .await
+        .expect("first PNG template save succeeds");
+
+        let expected_path = temp_root
+            .join(FRAME_TEMPLATES_SUBDIR)
+            .join("szablon-paski-2x6.png");
+        assert_eq!(PathBuf::from(&saved_v1), expected_path);
+        assert_eq!(fs::read(&expected_path).expect("read v1"), png_v1);
+
+        // Overwrite existing template atomically without leaving .tmp files behind.
+        let saved_v2 = save_frame_template(
+            temp_root.clone(),
+            "szablon-paski-2x6.png".to_owned(),
+            png_v2.clone(),
+        )
+        .await
+        .expect("second PNG template save overwrites cleanly");
+        assert_eq!(PathBuf::from(&saved_v2), expected_path);
+        assert_eq!(fs::read(&expected_path).expect("read v2"), png_v2);
+
+        let leftover_tmp = fs::read_dir(temp_root.join(FRAME_TEMPLATES_SUBDIR))
+            .expect("read templates dir")
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().starts_with(".tmp_"));
+        assert!(!leftover_tmp, "no leftover .tmp files should remain");
+
+        let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[tokio::test]
+    async fn save_frame_template_rejects_traversal_and_non_png_payloads() {
+        let temp_root = std::env::temp_dir().join(format!("mpb_tpl_bad_{}", Uuid::new_v4()));
+        let valid_png = [PNG_SIGNATURE.as_slice(), b"DATA"].concat();
+        let too_long_name = format!("{}.png", "a".repeat(120));
+
+        for bad_name in [
+            "",
+            "../evil.png",
+            "a/b.png",
+            r"a\b.png",
+            ".hidden.png",
+            "template.jpg",
+            "C:evil.png",
+            too_long_name.as_str(),
+        ] {
+            let err =
+                save_frame_template(temp_root.clone(), bad_name.to_owned(), valid_png.clone())
+                    .await
+                    .expect_err("unsafe template name must fail");
+            assert!(
+                matches!(err, CommandError::PrinterInvalidInput(_)),
+                "expected PrinterInvalidInput for {bad_name:?}, got {err:?}"
+            );
+        }
+
+        for bad_bytes in [
+            Vec::new(),
+            b"NOT_A_PNG".to_vec(),
+            MINIMAL_JPEG.to_vec(),
+            vec![0x89, b'P', b'N', b'G'],
+        ] {
+            let err = save_frame_template(temp_root.clone(), "ok.png".to_owned(), bad_bytes)
+                .await
+                .expect_err("non-PNG payload must fail");
+            assert!(matches!(err, CommandError::PrinterInvalidInput(_)));
+        }
+
+        assert!(
+            !temp_root.exists(),
+            "rejected calls must not create archive directory"
+        );
     }
 }

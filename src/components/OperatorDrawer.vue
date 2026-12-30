@@ -9,6 +9,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   Columns2Icon,
+  DownloadIcon,
   FocusIcon,
   FolderArchiveIcon,
   ImageIcon,
@@ -66,6 +67,11 @@ import {
   type StripVerticalAlign,
 } from '@/domain/types'
 import { isMockHardwareEnabled } from '@/services/factories'
+import {
+  buildFrameTemplateFilename,
+  renderFrameTemplatePng,
+} from '@/services/frameTemplateGenerator'
+import { saveFrameTemplate } from '@/services/printer'
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -113,7 +119,6 @@ const {
   autoPowerOffConfirmed,
   afMode,
   autoDenoiseEnabled,
-  screenSoftboxEnabled,
   frame4x6DataUrl,
   frame2x6DataUrl,
   cameraStatus,
@@ -145,7 +150,6 @@ const {
   setAutoPowerOffConfirmed,
   setAfMode,
   setAutoDenoiseEnabled,
-  setScreenSoftboxEnabled,
   applyCameraTv,
   applyCameraIso,
   runCameraAutofocus,
@@ -183,6 +187,7 @@ const showHotspotDetails = shallowRef<boolean>(false)
 const showPngSpecs = shallowRef<boolean>(false)
 const frameNotice = shallowRef<string | null>(null)
 const frameWarning = shallowRef<string | null>(null)
+const downloadingTemplateLayout = shallowRef<PrintLayout | null>(null)
 const exitArmed = shallowRef(false)
 let exitTimer: number | null = null
 
@@ -558,6 +563,30 @@ async function handleLoadMockFrame(layout: PrintLayout): Promise<void> {
   }
 }
 
+async function handleDownloadFrameTemplate(layout: PrintLayout): Promise<void> {
+  if (downloadingTemplateLayout.value !== null) return
+  downloadingTemplateLayout.value = layout
+  frameWarning.value = null
+  frameNotice.value = null
+  try {
+    const filename = buildFrameTemplateFilename(layout, stripVerticalAlign.value)
+    const pngBytes = await renderFrameTemplatePng(layout, stripVerticalAlign.value)
+    const res = await saveFrameTemplate(filename, pngBytes)
+    if (!res.ok) {
+      frameWarning.value = res.error
+      return
+    }
+    frameNotice.value = `Zapisano szablon 300 DPI: ${res.value}`
+  } catch (cause: unknown) {
+    frameWarning.value =
+      cause instanceof Error
+        ? cause.message
+        : 'Nie udało się wygenerować szablonu ramki PNG 300 DPI.'
+  } finally {
+    downloadingTemplateLayout.value = null
+  }
+}
+
 function handleFrameFileChange(layout: PrintLayout, event: Event): void {
   const input = event.target as HTMLInputElement | null
   const file = input?.files?.[0]
@@ -783,6 +812,22 @@ async function handleExitToDesktop(): Promise<void> {
                   Mock
                 </Button>
                 <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="download-template-4x6"
+                  :disabled="downloadingTemplateLayout !== null"
+                  class="touch-target min-h-12 w-full px-3.5 text-xs"
+                  @click="handleDownloadFrameTemplate('portrait_4x6')"
+                >
+                  <DownloadIcon data-icon="inline-start" />
+                  {{
+                    downloadingTemplateLayout === 'portrait_4x6'
+                      ? 'Generuję szablon 300 DPI…'
+                      : 'Szablon PNG'
+                  }}
+                </Button>
+                <Button
                   v-if="frame4x6DataUrl"
                   type="button"
                   variant="destructive"
@@ -867,6 +912,22 @@ async function handleExitToDesktop(): Promise<void> {
                 >
                   <SparklesIcon data-icon="inline-start" />
                   Mock
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="download-template-2x6"
+                  :disabled="downloadingTemplateLayout !== null"
+                  class="touch-target min-h-12 w-full px-3.5 text-xs"
+                  @click="handleDownloadFrameTemplate('strips_2x6')"
+                >
+                  <DownloadIcon data-icon="inline-start" />
+                  {{
+                    downloadingTemplateLayout === 'strips_2x6'
+                      ? 'Generuję szablon 300 DPI…'
+                      : 'Szablon PNG'
+                  }}
                 </Button>
                 <Button
                   v-if="frame2x6DataUrl"
@@ -1552,21 +1613,8 @@ async function handleExitToDesktop(): Promise<void> {
             </div>
           </div>
 
-          <!-- Doświetlenie ekranem (Softbox) i Odszumianie Auto ISO (ADR-0008) -->
+          <!-- Odszumianie Auto ISO (ADR-0008) -->
           <div class="flex flex-col gap-2">
-            <label
-              data-testid="toggle-screen-softbox"
-              class="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-surface-deep px-4 py-2.5 text-sm text-foreground"
-            >
-              <span>Doświetlenie ekranem (Softbox)</span>
-              <input
-                type="checkbox"
-                :checked="screenSoftboxEnabled"
-                class="size-5 shrink-0 accent-[#D6BA73]"
-                @change="(e) => setScreenSoftboxEnabled((e.target as HTMLInputElement).checked)"
-              />
-            </label>
-
             <label
               data-testid="toggle-auto-denoise"
               class="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-surface-deep px-4 py-2.5 text-sm text-foreground"

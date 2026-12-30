@@ -1,4 +1,4 @@
-import type { Result } from '@/domain/result'
+import { err, ok, type Result } from '@/domain/result'
 import type { PrintLayout } from '@/domain/types'
 import { getHardwarePorts } from '@/services/factories'
 import type { BackendError } from '@/services/ipc'
@@ -47,6 +47,17 @@ export function readRawArchivePhoto(
   filename: string,
 ): Promise<Result<ArrayBuffer, BackendError>> {
   return getHardwarePorts().printer.readRawArchivePhoto(filename)
+}
+
+export async function saveFrameTemplate(
+  filename: string,
+  pngBytes: Uint8Array,
+): Promise<Result<string, string>> {
+  const res = await getHardwarePorts().printer.saveFrameTemplate(filename, pngBytes)
+  if (!res.ok) {
+    return err(res.error.message)
+  }
+  return ok(res.value)
 }
 
 export function getHfpFolders(): Promise<Result<HfpFolderStatus, BackendError>> {

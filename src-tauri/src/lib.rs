@@ -21,7 +21,7 @@ use tokio::sync::{Mutex, Notify};
 
 use crate::archive::{
     ArchivePaths, DEFAULT_ARCHIVE_ROOT, ensure_archive_dirs, list_archive_jpegs, read_archive_jpeg,
-    resolve_archive_paths, save_archive_jpeg, today_date_prefix,
+    resolve_archive_paths, save_archive_jpeg, save_frame_template, today_date_prefix,
 };
 use crate::camera::{
     CameraClient, CameraPreflightSeverity, CameraPreflightWarning, CameraStatus,
@@ -660,6 +660,22 @@ async fn archive_read_raw_photo(
     Ok(Response::new(bytes))
 }
 
+#[tauri::command]
+async fn archive_save_frame_template(
+    diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
+    filename: String,
+    png_bytes: Vec<u8>,
+) -> Result<String, CommandError> {
+    let saved_path =
+        save_frame_template(PathBuf::from(DEFAULT_ARCHIVE_ROOT), filename, png_bytes).await?;
+    diagnostics.lock().await.push(
+        DiagnosticLevel::Info,
+        "archive",
+        format!("Zapisano szablon ramki PNG: {saved_path}"),
+    );
+    Ok(saved_path)
+}
+
 async fn sync_hotspot_into_remote(
     hotspot: &HotspotController,
     remote_state: &Arc<Mutex<RemoteState>>,
@@ -978,6 +994,7 @@ pub fn run() {
             archive_set_event_name,
             archive_list_raw_photos,
             archive_read_raw_photo,
+            archive_save_frame_template,
             orchestrator_exit_to_desktop,
         ]);
 

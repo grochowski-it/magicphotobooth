@@ -1381,6 +1381,36 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
       }
       return ok(entry.bytes.slice(0))
     },
+
+    async saveFrameTemplate(
+      filename: string,
+      pngBytes: Uint8Array,
+    ): Promise<Result<string, BackendError>> {
+      if (getFault().archiveFault === 'write_failed') {
+        return err({
+          kind: 'printer_io',
+          message: 'Nie udało się zapisać szablonu ramki PNG (symulacja błędu zapisu)',
+        })
+      }
+      if (typeof document !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        const copy = new Uint8Array(pngBytes.byteLength)
+        copy.set(pngBytes)
+        const blob = new Blob([copy], { type: 'image/png' })
+        const url = URL.createObjectURL(blob)
+        try {
+          const anchor = document.createElement('a')
+          anchor.href = url
+          anchor.download = filename
+          anchor.style.display = 'none'
+          document.body.appendChild(anchor)
+          anchor.click()
+          document.body.removeChild(anchor)
+        } finally {
+          globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000)
+        }
+      }
+      return ok(filename)
+    },
   }
 
   const orchestrator: OrchestratorPort = {

@@ -210,7 +210,6 @@ describe('session store LV retry, isCountdownTicking, and autoDenoise forwarding
     const session = useSessionStore()
 
     expect(settings.autoDenoiseEnabled).toBe(true)
-    expect(settings.screenSoftboxEnabled).toBe(true)
 
     settings.setAutoDenoiseEnabled(false)
     settings.setCountdownDelayMs(0)

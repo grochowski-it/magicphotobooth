@@ -211,6 +211,10 @@ export interface PrinterPort {
   readonly setArchiveEventName: (eventName: string) => Promise<Result<ArchivePaths, BackendError>>
   readonly listRawArchivePhotos: () => Promise<Result<readonly string[], BackendError>>
   readonly readRawArchivePhoto: (filename: string) => Promise<Result<ArrayBuffer, BackendError>>
+  readonly saveFrameTemplate: (
+    filename: string,
+    pngBytes: Uint8Array,
+  ) => Promise<Result<string, BackendError>>
 }
 
 export interface OrchestratorPort {

@@ -228,6 +228,16 @@ export function createTauriPrinterPort(): PrinterPort {
         'Nie udało się odczytać zdjęcia z folderu RAW',
       )
     },
+    saveFrameTemplate(
+      filename: string,
+      pngBytes: Uint8Array,
+    ): Promise<Result<string, BackendError>> {
+      return invokeResult<string>(
+        'archive_save_frame_template',
+        { filename, pngBytes: Array.from(pngBytes) },
+        'Nie udało się zapisać szablonu ramki PNG',
+      )
+    },
   }
 }
 
