@@ -3,6 +3,195 @@ export type PrintLayout = 'portrait_4x6' | 'strips_2x6'
 export type StripVerticalAlign = 'top' | 'center' | 'bottom'
 export const DEFAULT_STRIP_VERTICAL_ALIGN: StripVerticalAlign = 'top'
 
+export type PhotoAspectRatio = 'auto' | '16:9' | '3:2' | '4:3' | '5:4' | '1:1'
+
+export interface PhotoAspectRatioOption {
+  readonly id: PhotoAspectRatio
+  readonly label: string
+  readonly numericRatio: number | null
+}
+
+export const PHOTO_ASPECT_RATIO_OPTIONS: readonly PhotoAspectRatioOption[] = [
+  { id: 'auto', label: 'Auto', numericRatio: null },
+  { id: '16:9', label: '16:9', numericRatio: 16 / 9 },
+  { id: '3:2', label: '3:2', numericRatio: 3 / 2 },
+  { id: '4:3', label: '4:3', numericRatio: 4 / 3 },
+  { id: '5:4', label: '5:4', numericRatio: 5 / 4 },
+  { id: '1:1', label: '1:1', numericRatio: 1 },
+] as const
+
+export type LandscapePhotoAlign = 'center' | 'top' | 'bottom' | 'left' | 'right'
+export const DEFAULT_LANDSCAPE_PHOTO_ALIGN: LandscapePhotoAlign = 'center'
+
+export interface StripGeometryConfig {
+  readonly aspectRatio: PhotoAspectRatio
+  readonly marginX: number
+  readonly marginY: number
+  readonly gap: number
+  readonly verticalAlign: StripVerticalAlign
+}
+
+export interface LandscapeGeometryConfig {
+  readonly aspectRatio: PhotoAspectRatio
+  readonly marginX: number
+  readonly marginY: number
+  readonly extraBottomMargin: number
+  readonly photoAlign: LandscapePhotoAlign
+}
+
+export interface SheetGeometryConfig {
+  readonly strip: StripGeometryConfig
+  readonly landscape: LandscapeGeometryConfig
+}
+
+export const STRIP_MARGIN_X_MIN_PX = 0
+export const STRIP_MARGIN_X_MAX_PX = 100
+export const STRIP_MARGIN_Y_MIN_PX = 0
+export const STRIP_MARGIN_Y_MAX_PX = 120
+export const STRIP_GAP_MIN_PX = 0
+export const STRIP_GAP_MAX_PX = 80
+
+export const LANDSCAPE_MARGIN_X_MIN_PX = 0
+export const LANDSCAPE_MARGIN_X_MAX_PX = 220
+export const LANDSCAPE_MARGIN_Y_MIN_PX = 0
+export const LANDSCAPE_MARGIN_Y_MAX_PX = 220
+export const LANDSCAPE_EXTRA_BOTTOM_MIN_PX = 0
+export const LANDSCAPE_EXTRA_BOTTOM_MAX_PX = 360
+
+export const DEFAULT_STRIP_GEOMETRY: StripGeometryConfig = {
+  aspectRatio: 'auto',
+  marginX: 32,
+  marginY: 32,
+  gap: 20,
+  verticalAlign: DEFAULT_STRIP_VERTICAL_ALIGN,
+}
+
+export const DEFAULT_LANDSCAPE_GEOMETRY: LandscapeGeometryConfig = {
+  aspectRatio: 'auto',
+  marginX: 0,
+  marginY: 0,
+  extraBottomMargin: 0,
+  photoAlign: DEFAULT_LANDSCAPE_PHOTO_ALIGN,
+}
+
+export const DEFAULT_SHEET_GEOMETRY: SheetGeometryConfig = {
+  strip: DEFAULT_STRIP_GEOMETRY,
+  landscape: DEFAULT_LANDSCAPE_GEOMETRY,
+}
+
+export function isPhotoAspectRatio(value: unknown): value is PhotoAspectRatio {
+  return (
+    value === 'auto' ||
+    value === '16:9' ||
+    value === '3:2' ||
+    value === '4:3' ||
+    value === '5:4' ||
+    value === '1:1'
+  )
+}
+
+export function isStripVerticalAlign(value: unknown): value is StripVerticalAlign {
+  return value === 'top' || value === 'center' || value === 'bottom'
+}
+
+export function isLandscapePhotoAlign(value: unknown): value is LandscapePhotoAlign {
+  return (
+    value === 'center' ||
+    value === 'top' ||
+    value === 'bottom' ||
+    value === 'left' ||
+    value === 'right'
+  )
+}
+
+export function getNumericAspectRatio(ratio: PhotoAspectRatio): number | null {
+  switch (ratio) {
+    case 'auto':
+      return null
+    case '16:9':
+      return 16 / 9
+    case '3:2':
+      return 3 / 2
+    case '4:3':
+      return 4 / 3
+    case '5:4':
+      return 5 / 4
+    case '1:1':
+      return 1
+  }
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback
+  }
+  const rounded = Math.round(value)
+  return Math.min(max, Math.max(min, rounded))
+}
+
+export function normalizeStripGeometry(
+  partial?: Partial<StripGeometryConfig>,
+): StripGeometryConfig {
+  if (!partial) {
+    return { ...DEFAULT_STRIP_GEOMETRY }
+  }
+  return {
+    aspectRatio: isPhotoAspectRatio(partial.aspectRatio)
+      ? partial.aspectRatio
+      : DEFAULT_STRIP_GEOMETRY.aspectRatio,
+    marginX: clampInt(
+      partial.marginX,
+      STRIP_MARGIN_X_MIN_PX,
+      STRIP_MARGIN_X_MAX_PX,
+      DEFAULT_STRIP_GEOMETRY.marginX,
+    ),
+    marginY: clampInt(
+      partial.marginY,
+      STRIP_MARGIN_Y_MIN_PX,
+      STRIP_MARGIN_Y_MAX_PX,
+      DEFAULT_STRIP_GEOMETRY.marginY,
+    ),
+    gap: clampInt(partial.gap, STRIP_GAP_MIN_PX, STRIP_GAP_MAX_PX, DEFAULT_STRIP_GEOMETRY.gap),
+    verticalAlign: isStripVerticalAlign(partial.verticalAlign)
+      ? partial.verticalAlign
+      : DEFAULT_STRIP_GEOMETRY.verticalAlign,
+  }
+}
+
+export function normalizeLandscapeGeometry(
+  partial?: Partial<LandscapeGeometryConfig>,
+): LandscapeGeometryConfig {
+  if (!partial) {
+    return { ...DEFAULT_LANDSCAPE_GEOMETRY }
+  }
+  return {
+    aspectRatio: isPhotoAspectRatio(partial.aspectRatio)
+      ? partial.aspectRatio
+      : DEFAULT_LANDSCAPE_GEOMETRY.aspectRatio,
+    marginX: clampInt(
+      partial.marginX,
+      LANDSCAPE_MARGIN_X_MIN_PX,
+      LANDSCAPE_MARGIN_X_MAX_PX,
+      DEFAULT_LANDSCAPE_GEOMETRY.marginX,
+    ),
+    marginY: clampInt(
+      partial.marginY,
+      LANDSCAPE_MARGIN_Y_MIN_PX,
+      LANDSCAPE_MARGIN_Y_MAX_PX,
+      DEFAULT_LANDSCAPE_GEOMETRY.marginY,
+    ),
+    extraBottomMargin: clampInt(
+      partial.extraBottomMargin,
+      LANDSCAPE_EXTRA_BOTTOM_MIN_PX,
+      LANDSCAPE_EXTRA_BOTTOM_MAX_PX,
+      DEFAULT_LANDSCAPE_GEOMETRY.extraBottomMargin,
+    ),
+    photoAlign: isLandscapePhotoAlign(partial.photoAlign)
+      ? partial.photoAlign
+      : DEFAULT_LANDSCAPE_GEOMETRY.photoAlign,
+  }
+}
+
 export type SlideshowIdleSeconds = 0 | 30 | 60 | 120
 export const DEFAULT_SLIDESHOW_IDLE_SECONDS: SlideshowIdleSeconds = 60
 

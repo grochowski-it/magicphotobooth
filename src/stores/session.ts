@@ -630,7 +630,7 @@ export const useSessionStore = defineStore('session', () => {
       state.value.layout,
       photoUrls,
       frameOverlay,
-      settings.stripVerticalAlign,
+      settings.sheetGeometryOptions,
     )
     if (token !== runToken || state.value.kind !== 'summary') {
       isComposing.value = false

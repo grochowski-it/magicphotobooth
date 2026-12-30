@@ -1,8 +1,16 @@
 import { err, ok, type Result } from './result'
 import {
-  DEFAULT_STRIP_VERTICAL_ALIGN,
+  DEFAULT_LANDSCAPE_GEOMETRY,
+  DEFAULT_STRIP_GEOMETRY,
   getLayoutSpec,
+  getNumericAspectRatio,
+  normalizeLandscapeGeometry,
+  normalizeStripGeometry,
+  type LandscapeGeometryConfig,
+  type LandscapePhotoAlign,
+  type PhotoAspectRatio,
   type PrintLayout,
+  type StripGeometryConfig,
   type StripVerticalAlign,
 } from './types'
 
@@ -18,26 +26,27 @@ export const SHEET_DPI = 300
  * DNP DS-RX1HS physical borderless overbleed trimmed off the 4 OUTER sheet edges (~2.0 mm @ 300 DPI).
  * The center guillotine cut (`x = 620 px`) removes 0 px, so outer edges require `+24 px` bleed
  * compensation to keep cut 5×15 strips visually symmetrical on left, right, top and bottom.
+ * Hardware-fixed constant — cannot be reduced by margin sliders.
  */
 export const OUTER_BLEED_X_PX = 24
 export const OUTER_BLEED_Y_PX = 24
 
-/** Identical visible border (~2.7 mm @ 300 DPI) around all 4 edges of every cut 5×15 strip. */
+/** Default visible border (~2.7 mm @ 300 DPI) around all 4 edges of every cut 5×15 strip. */
 export const VISIBLE_MARGIN_PX = 32
 
-/** Outer safe distance from raw raster edge (`OUTER_BLEED + VISIBLE_MARGIN = 56 px`). */
+/** Default outer safe distance from raw raster edge (`OUTER_BLEED + VISIBLE_MARGIN = 56 px`). */
 export const SAFE_MARGIN_PX = OUTER_BLEED_X_PX + VISIBLE_MARGIN_PX
 
 /** Exact center guillotine line for 2x6 Default (DriverCut). */
 export const STRIP_CUT_X_PX = 620
 
-/** Vertical spacing between 3 shots inside each 5x15 strip (4*418 + 3*20 = 1732 px exact). */
+/** Default vertical spacing between 3 shots inside each 5x15 strip (4*418 + 3*20 = 1732 px exact). */
 export const STRIP_GAP_PX = 20
 
-/** Exact photo slot width inside each 5x15 strip (`620 - 24 - 2*32 = 532 px`). */
+/** Default photo slot width inside each 5x15 strip (`620 - 24 - 2*32 = 532 px`). */
 export const STRIP_SLOT_WIDTH_PX = 532
 
-/** Exact photo slot height inside each 5x15 strip (`4*418 + 3*20 = 1732 px`, 0 px remainder). */
+/** Default photo slot height inside each 5x15 strip (`4*418 + 3*20 = 1732 px`, 0 px remainder). */
 export const STRIP_SLOT_HEIGHT_PX = 418
 
 /** Left and right strip X origins and symmetry axes (right = left + 596 px). */
@@ -48,6 +57,16 @@ export const STRIP_VISIBLE_WIDTH_PX = STRIP_COPY_SHIFT_X_PX // 596 px (after 24 
 export const STRIP_VISIBLE_HEIGHT_PX = SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX * 2 // 1796 px (after 24 px top+bottom bleed)
 export const STRIP_LEFT_CENTER_X_PX = STRIP_LEFT_ORIGIN_X_PX + STRIP_SLOT_WIDTH_PX / 2 // 322 px
 export const STRIP_RIGHT_CENTER_X_PX = STRIP_RIGHT_ORIGIN_X_PX + STRIP_SLOT_WIDTH_PX / 2 // 918 px
+
+/** Visible 15×10 cm landscape dimensions after fixed 24 px outer bleed on all 4 edges. */
+export const LANDSCAPE_VISIBLE_WIDTH_PX = SHEET_LANDSCAPE_WIDTH_PX - OUTER_BLEED_X_PX * 2 // 1796 px
+export const LANDSCAPE_VISIBLE_HEIGHT_PX = SHEET_LANDSCAPE_HEIGHT_PX - OUTER_BLEED_Y_PX * 2 // 1192 px
+
+/** Minimum free graphic zone span (px) to expose as a usable graphic box (~3 mm @ 300 DPI). */
+export const MIN_FREE_ZONE_PX = 36
+
+/** Safety gap between landscape photo window and adjacent free graphic zones. */
+export const LANDSCAPE_FREE_ZONE_GAP_PX = 20
 
 /**
  * Aspect-ratio cutoff separating a single 5×15 cm strip PNG (~1:3, e.g. 555×1600, 596×1796, 620×1844)
@@ -82,15 +101,30 @@ export interface SheetTextAnchor {
   readonly y: number
 }
 
+export type SheetPlanOptions =
+  | StripVerticalAlign
+  | {
+      readonly strip?: Partial<StripGeometryConfig>
+      readonly landscape?: Partial<LandscapeGeometryConfig>
+    }
+
 export interface SheetPlan {
   readonly layout: PrintLayout
   readonly width: number
   readonly height: number
   readonly dpi: number
   readonly backgroundColor: string
+  readonly bleedX: number
+  readonly bleedY: number
+  readonly marginX: number
+  readonly marginY: number
+  readonly extraBottomMargin: number
+  readonly gap: number
   readonly safeMargin: number
+  readonly aspectRatio: PhotoAspectRatio
   readonly cutLineX: number | null
   readonly stripVerticalAlign: StripVerticalAlign
+  readonly landscapePhotoAlign: LandscapePhotoAlign
   readonly slots: readonly SheetPhotoSlot[]
   readonly freeZones: readonly Rect[]
   readonly footers: readonly SheetTextAnchor[]
@@ -152,20 +186,36 @@ export function computeCoverCrop(
   })
 }
 
+function resolveStripConfig(options?: SheetPlanOptions): StripGeometryConfig {
+  if (typeof options === 'string') {
+    return normalizeStripGeometry({ ...DEFAULT_STRIP_GEOMETRY, verticalAlign: options })
+  }
+  return normalizeStripGeometry(options?.strip)
+}
+
+function resolveLandscapeConfig(options?: SheetPlanOptions): LandscapeGeometryConfig {
+  if (typeof options === 'object' && options !== null && options.landscape) {
+    return normalizeLandscapeGeometry(options.landscape)
+  }
+  return { ...DEFAULT_LANDSCAPE_GEOMETRY }
+}
+
 /**
  * Builds an immutable placement plan for a 300 DPI DNP DS-RX1HS print sheet.
- * - `portrait_4x6`: 1 full-bleed landscape shot covering 1844 × 1240 px (no cut).
- * - `strips_2x6`: 3 shots arranged in left strip [56..588] and duplicated onto right strip
- *   [652..1184] (532 × 418 px slots, 20 px gap, 0 px vertical remainder inside [56..1788]).
- *   Every `freeZone` includes a 20 px (`STRIP_GAP_PX`) safety gap from adjacent photo slots:
- *   - `top`: slots y=56, 494, 932; free bottom 1370..1788 (418 px).
- *   - `center`: slots y=275, 713, 1151; free top 56..255 (199 px) & bottom 1589..1788 (199 px).
- *   - `bottom`: slots y=494, 932, 1370; free top 56..474 (418 px).
+ * Single source of truth for printing, WYSIWYG Live View/Review, previews, specs table,
+ * and dynamic 300 DPI PNG frame templates.
+ *
+ * - `portrait_4x6`: 1 landscape shot inside `1844 × 1240 px` (full-bleed by default when
+ *   margins = 0 & aspectRatio = 'auto'; otherwise respects fixed 24 px outer bleed, configurable
+ *   margins/Polaroid bottom band, aspect ratio, and generates non-overlapping `freeZones`).
+ * - `strips_2x6`: 3 shots arranged symmetrically in left strip `[24..620]` and duplicated onto
+ *   right strip `[620..1216]` (+596 px exact shift), respecting fixed 24 px outer bleed,
+ *   configurable `marginX`/`marginY`/`gap`/`aspectRatio`/`verticalAlign`, and exact integer rects.
  */
 export function buildSheetPlan(
   layout: PrintLayout,
   photoCount: number,
-  stripVerticalAlign: StripVerticalAlign = DEFAULT_STRIP_VERTICAL_ALIGN,
+  options?: SheetPlanOptions,
 ): Result<SheetPlan, CompositorError> {
   const spec = getLayoutSpec(layout)
   if (photoCount !== spec.shotCount) {
@@ -176,57 +226,211 @@ export function buildSheetPlan(
     })
   }
 
+  const stripCfg = resolveStripConfig(options)
+  const landscapeCfg = resolveLandscapeConfig(options)
+
   if (layout === 'portrait_4x6') {
+    const isFullBleedDefault =
+      landscapeCfg.aspectRatio === 'auto' &&
+      landscapeCfg.marginX === 0 &&
+      landscapeCfg.marginY === 0 &&
+      landscapeCfg.extraBottomMargin === 0
+
+    if (isFullBleedDefault) {
+      return ok({
+        layout,
+        width: SHEET_LANDSCAPE_WIDTH_PX,
+        height: SHEET_LANDSCAPE_HEIGHT_PX,
+        dpi: SHEET_DPI,
+        backgroundColor: SHEET_PAPER_COLOR,
+        bleedX: OUTER_BLEED_X_PX,
+        bleedY: OUTER_BLEED_Y_PX,
+        marginX: 0,
+        marginY: 0,
+        extraBottomMargin: 0,
+        gap: 0,
+        safeMargin: SAFE_MARGIN_PX,
+        aspectRatio: landscapeCfg.aspectRatio,
+        cutLineX: null,
+        stripVerticalAlign: stripCfg.verticalAlign,
+        landscapePhotoAlign: landscapeCfg.photoAlign,
+        slots: [
+          {
+            shotIndex: 0,
+            dest: {
+              x: 0,
+              y: 0,
+              width: SHEET_LANDSCAPE_WIDTH_PX,
+              height: SHEET_LANDSCAPE_HEIGHT_PX,
+            },
+          },
+        ],
+        freeZones: [],
+        footers: [],
+      })
+    }
+
+    const safeX = OUTER_BLEED_X_PX + landscapeCfg.marginX
+    const safeY = OUTER_BLEED_Y_PX + landscapeCfg.marginY
+    const safeW = LANDSCAPE_VISIBLE_WIDTH_PX - landscapeCfg.marginX * 2
+    const totalSafeH = LANDSCAPE_VISIBLE_HEIGHT_PX - landscapeCfg.marginY * 2
+    const photoBoxH = totalSafeH - landscapeCfg.extraBottomMargin
+
+    const numericRatio = getNumericAspectRatio(landscapeCfg.aspectRatio)
+    let slotW = safeW
+    let slotH = photoBoxH
+    if (numericRatio !== null) {
+      if (safeW / photoBoxH > numericRatio) {
+        slotH = photoBoxH
+        slotW = Math.min(safeW, Math.round(slotH * numericRatio))
+      } else {
+        slotW = safeW
+        slotH = Math.min(photoBoxH, Math.round(slotW / numericRatio))
+      }
+    }
+
+    let slotX: number
+    if (landscapeCfg.photoAlign === 'left') {
+      slotX = safeX
+    } else if (landscapeCfg.photoAlign === 'right') {
+      slotX = safeX + (safeW - slotW)
+    } else {
+      slotX = safeX + Math.floor((safeW - slotW) / 2)
+    }
+
+    let slotY: number
+    if (landscapeCfg.photoAlign === 'top') {
+      slotY = safeY
+    } else if (landscapeCfg.photoAlign === 'bottom') {
+      slotY = safeY + (photoBoxH - slotH)
+    } else {
+      slotY = safeY + Math.floor((photoBoxH - slotH) / 2)
+    }
+
+    const freeZones: Rect[] = []
+    const topEnd = slotY - LANDSCAPE_FREE_ZONE_GAP_PX
+    if (topEnd - safeY >= MIN_FREE_ZONE_PX) {
+      freeZones.push({
+        x: safeX,
+        y: safeY,
+        width: safeW,
+        height: topEnd - safeY,
+      })
+    }
+
+    const bottomStart = slotY + slotH + LANDSCAPE_FREE_ZONE_GAP_PX
+    const bottomEnd = safeY + totalSafeH
+    if (bottomEnd - bottomStart >= MIN_FREE_ZONE_PX) {
+      freeZones.push({
+        x: safeX,
+        y: bottomStart,
+        width: safeW,
+        height: bottomEnd - bottomStart,
+      })
+    }
+
+    const leftEnd = slotX - LANDSCAPE_FREE_ZONE_GAP_PX
+    if (leftEnd - safeX >= MIN_FREE_ZONE_PX) {
+      freeZones.push({
+        x: safeX,
+        y: slotY,
+        width: leftEnd - safeX,
+        height: slotH,
+      })
+    }
+
+    const rightStart = slotX + slotW + LANDSCAPE_FREE_ZONE_GAP_PX
+    const rightEnd = safeX + safeW
+    if (rightEnd - rightStart >= MIN_FREE_ZONE_PX) {
+      freeZones.push({
+        x: rightStart,
+        y: slotY,
+        width: rightEnd - rightStart,
+        height: slotH,
+      })
+    }
+
     return ok({
       layout,
       width: SHEET_LANDSCAPE_WIDTH_PX,
       height: SHEET_LANDSCAPE_HEIGHT_PX,
       dpi: SHEET_DPI,
       backgroundColor: SHEET_PAPER_COLOR,
-      safeMargin: SAFE_MARGIN_PX,
+      bleedX: OUTER_BLEED_X_PX,
+      bleedY: OUTER_BLEED_Y_PX,
+      marginX: landscapeCfg.marginX,
+      marginY: landscapeCfg.marginY,
+      extraBottomMargin: landscapeCfg.extraBottomMargin,
+      gap: LANDSCAPE_FREE_ZONE_GAP_PX,
+      safeMargin: OUTER_BLEED_X_PX + Math.max(landscapeCfg.marginX, landscapeCfg.marginY),
+      aspectRatio: landscapeCfg.aspectRatio,
       cutLineX: null,
-      stripVerticalAlign,
+      stripVerticalAlign: stripCfg.verticalAlign,
+      landscapePhotoAlign: landscapeCfg.photoAlign,
       slots: [
         {
           shotIndex: 0,
           dest: {
-            x: 0,
-            y: 0,
-            width: SHEET_LANDSCAPE_WIDTH_PX,
-            height: SHEET_LANDSCAPE_HEIGHT_PX,
+            x: slotX,
+            y: slotY,
+            width: slotW,
+            height: slotH,
           },
         },
       ],
-      freeZones: [],
+      freeZones,
       footers: [],
     })
   }
 
-  const leftOriginX = STRIP_LEFT_ORIGIN_X_PX // 56 px
-  const rightOriginX = STRIP_RIGHT_ORIGIN_X_PX // 652 px
-  const topOriginY = OUTER_BLEED_Y_PX + VISIBLE_MARGIN_PX // 56 px
-  const bottomLimitY = SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX - VISIBLE_MARGIN_PX // 1788 px
+  // `strips_2x6`: 2 identical cut strips flanking fixed guillotine x = 620 px
+  const leftStripInnerX = OUTER_BLEED_X_PX + stripCfg.marginX
+  const rightStripInnerX = STRIP_CUT_X_PX + stripCfg.marginX
+  const availW = STRIP_VISIBLE_WIDTH_PX - stripCfg.marginX * 2
+  const topOriginY = OUTER_BLEED_Y_PX + stripCfg.marginY
+  const bottomLimitY = SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX - stripCfg.marginY
+  const availH = bottomLimitY - topOriginY
 
-  const slotWidth = STRIP_SLOT_WIDTH_PX // 532 px
-  const slotHeight = STRIP_SLOT_HEIGHT_PX // 418 px
-  const stepY = slotHeight + STRIP_GAP_PX // 438 px
-  const shotsBlockHeight = slotHeight * 3 + STRIP_GAP_PX * 2 // 1294 px
-  const safeHeight = bottomLimitY - topOriginY // 1732 px
-  const freeTotalHeight = safeHeight - shotsBlockHeight // 438 px (418 + 20)
+  const maxSlotH = Math.floor((availH - stripCfg.gap * 2) / 3)
+  const numericRatio = getNumericAspectRatio(stripCfg.aspectRatio)
+
+  let slotWidth: number
+  let slotHeight: number
+  if (numericRatio === null) {
+    slotWidth = availW
+    slotHeight = Math.floor((availH - stripCfg.gap * 3) / 4)
+  } else {
+    const rawH = Math.round(availW / numericRatio)
+    if (rawH <= maxSlotH) {
+      slotWidth = availW
+      slotHeight = rawH
+    } else {
+      slotHeight = maxSlotH
+      slotWidth = Math.min(availW, Math.round(slotHeight * numericRatio))
+    }
+  }
+
+  const slotOffsetX = Math.floor((availW - slotWidth) / 2)
+  const leftSlotX = leftStripInnerX + slotOffsetX
+  const rightSlotX = rightStripInnerX + slotOffsetX
+
+  const stepY = slotHeight + stripCfg.gap
+  const shotsBlockHeight = slotHeight * 3 + stripCfg.gap * 2
+  const freeTotalHeight = availH - shotsBlockHeight
 
   let firstSlotY: number
-  if (stripVerticalAlign === 'center') {
-    firstSlotY = topOriginY + freeTotalHeight / 2 // 275 px
-  } else if (stripVerticalAlign === 'bottom') {
-    firstSlotY = topOriginY + freeTotalHeight // 494 px
+  if (stripCfg.verticalAlign === 'center') {
+    firstSlotY = topOriginY + Math.floor(freeTotalHeight / 2)
+  } else if (stripCfg.verticalAlign === 'bottom') {
+    firstSlotY = topOriginY + freeTotalHeight
   } else {
-    firstSlotY = topOriginY // 56 px
+    firstSlotY = topOriginY
   }
 
   const leftSlots: SheetPhotoSlot[] = [0, 1, 2].map((shotIndex) => ({
     shotIndex,
     dest: {
-      x: leftOriginX,
+      x: leftSlotX,
       y: firstSlotY + shotIndex * stepY,
       width: slotWidth,
       height: slotHeight,
@@ -236,50 +440,61 @@ export function buildSheetPlan(
   const rightSlots: SheetPhotoSlot[] = [0, 1, 2].map((shotIndex) => ({
     shotIndex,
     dest: {
-      x: rightOriginX,
+      x: rightSlotX,
       y: firstSlotY + shotIndex * stepY,
       width: slotWidth,
       height: slotHeight,
     },
   }))
 
-  const stripOrigins = [leftOriginX, rightOriginX] as const
+  const stripOrigins = [leftStripInnerX, rightStripInnerX] as const
   const freeZones: Rect[] = []
-  if (stripVerticalAlign === 'top') {
-    const freeY = firstSlotY + shotsBlockHeight + STRIP_GAP_PX // 1370 px
-    for (const originX of stripOrigins) {
-      freeZones.push({
-        x: originX,
-        y: freeY,
-        width: slotWidth,
-        height: bottomLimitY - freeY, // 418 px
-      })
+  if (stripCfg.verticalAlign === 'top') {
+    const freeY = firstSlotY + shotsBlockHeight + stripCfg.gap
+    const freeH = bottomLimitY - freeY
+    if (freeH >= MIN_FREE_ZONE_PX) {
+      for (const originX of stripOrigins) {
+        freeZones.push({
+          x: originX,
+          y: freeY,
+          width: availW,
+          height: freeH,
+        })
+      }
     }
-  } else if (stripVerticalAlign === 'center') {
-    const topFreeHeight = firstSlotY - STRIP_GAP_PX - topOriginY // 199 px (56..255)
-    const bottomFreeY = firstSlotY + shotsBlockHeight + STRIP_GAP_PX // 1589 px
+  } else if (stripCfg.verticalAlign === 'center') {
+    const topFreeH = firstSlotY - stripCfg.gap - topOriginY
+    const bottomFreeY = firstSlotY + shotsBlockHeight + stripCfg.gap
+    const bottomFreeH = bottomLimitY - bottomFreeY
     for (const originX of stripOrigins) {
-      freeZones.push({
-        x: originX,
-        y: topOriginY, // 56 px
-        width: slotWidth,
-        height: topFreeHeight, // 199 px
-      })
-      freeZones.push({
-        x: originX,
-        y: bottomFreeY, // 1589 px
-        width: slotWidth,
-        height: bottomLimitY - bottomFreeY, // 199 px
-      })
+      if (topFreeH >= MIN_FREE_ZONE_PX) {
+        freeZones.push({
+          x: originX,
+          y: topOriginY,
+          width: availW,
+          height: topFreeH,
+        })
+      }
+      if (bottomFreeH >= MIN_FREE_ZONE_PX) {
+        freeZones.push({
+          x: originX,
+          y: bottomFreeY,
+          width: availW,
+          height: bottomFreeH,
+        })
+      }
     }
   } else {
-    for (const originX of stripOrigins) {
-      freeZones.push({
-        x: originX,
-        y: topOriginY, // 56 px
-        width: slotWidth,
-        height: firstSlotY - STRIP_GAP_PX - topOriginY, // 418 px (56..474)
-      })
+    const topFreeH = firstSlotY - stripCfg.gap - topOriginY
+    if (topFreeH >= MIN_FREE_ZONE_PX) {
+      for (const originX of stripOrigins) {
+        freeZones.push({
+          x: originX,
+          y: topOriginY,
+          width: availW,
+          height: topFreeH,
+        })
+      }
     }
   }
 
@@ -289,9 +504,17 @@ export function buildSheetPlan(
     height: SHEET_HEIGHT_PX,
     dpi: SHEET_DPI,
     backgroundColor: SHEET_PAPER_COLOR,
-    safeMargin: SAFE_MARGIN_PX,
+    bleedX: OUTER_BLEED_X_PX,
+    bleedY: OUTER_BLEED_Y_PX,
+    marginX: stripCfg.marginX,
+    marginY: stripCfg.marginY,
+    extraBottomMargin: 0,
+    gap: stripCfg.gap,
+    safeMargin: OUTER_BLEED_X_PX + stripCfg.marginX,
+    aspectRatio: stripCfg.aspectRatio,
     cutLineX: STRIP_CUT_X_PX,
-    stripVerticalAlign,
+    stripVerticalAlign: stripCfg.verticalAlign,
+    landscapePhotoAlign: landscapeCfg.photoAlign,
     slots: [...leftSlots, ...rightSlots],
     freeZones,
     footers: [],

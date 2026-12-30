@@ -16,7 +16,10 @@ const { state, liveViewUrl, isCountdownTicking, isChromeHidden, inactivitySecond
 const { acceptCurrentShot, retakeCurrentShot, cancelSession, resetInactivityTimer } = sessionStore
 const {
   countdownSeconds,
+  stripSheetPlan,
+  landscapeSheetPlan,
   frame4x6DataUrl,
+  frame4x6SlotColorUrl,
   frame4x6VeilUrl,
   stripSlotColorUrls,
   stripSlotVeilUrls,
@@ -54,12 +57,19 @@ const ringDashOffset = computed(() => {
   return ringCircumference * (1 - fraction)
 })
 
-// Exact WYSIWYG container-query frame matching compositor.ts:
-// 15x10 cm landscape = 1844x1240 (1.487), 2x 5x15 strip slot = 532x418 (1.273).
-const activeWysiwygFrameClass = computed(() => {
-  if (state.value.kind === 'idle') return 'wysiwyg-2x6-slot'
-  return state.value.layout === 'portrait_4x6' ? 'wysiwyg-4x6' : 'wysiwyg-2x6-slot'
+// Exact WYSIWYG aspect ratio derived dynamically from buildSheetPlan() (single source of truth).
+const activeWysiwygRatio = computed<number>(() => {
+  if (state.value.kind !== 'idle' && state.value.layout === 'portrait_4x6') {
+    const slot = landscapeSheetPlan.value?.slots[0]?.dest
+    return slot && slot.height > 0 ? slot.width / slot.height : 1844 / 1240
+  }
+  const slot = stripSheetPlan.value?.slots[0]?.dest
+  return slot && slot.height > 0 ? slot.width / slot.height : 532 / 418
 })
+
+const activeWysiwygStyle = computed<Record<string, string>>(() => ({
+  '--wysiwyg-ratio': String(activeWysiwygRatio.value),
+}))
 
 const activeLiveViewVeilUrl = computed<string | null>(() => {
   const cur = state.value
@@ -77,18 +87,18 @@ const activeLiveViewVeilUrl = computed<string | null>(() => {
   return null
 })
 
-const showSafeMarginGuide4x6 = computed<boolean>(
-  () =>
-    state.value.kind !== 'idle' &&
-    state.value.layout === 'portrait_4x6' &&
-    !frame4x6DataUrl.value,
-)
+const showSafeMarginGuide4x6 = computed<boolean>(() => {
+  if (state.value.kind === 'idle' || state.value.layout !== 'portrait_4x6') return false
+  if (frame4x6DataUrl.value) return false
+  const plan = landscapeSheetPlan.value
+  return !plan || (plan.marginX === 0 && plan.marginY === 0 && plan.extraBottomMargin === 0)
+})
 
 const activeReviewFrameUrl = computed<string | null>(() => {
   const cur = state.value
   if (cur.kind !== 'review') return null
   if (cur.layout === 'portrait_4x6') {
-    return frame4x6DataUrl.value
+    return frame4x6SlotColorUrl.value ?? frame4x6DataUrl.value
   }
   return stripSlotColorUrls.value?.[cur.shotIndex] ?? null
 })
@@ -139,12 +149,8 @@ const activeReviewFrameUrl = computed<string | null>(() => {
       <ViewfinderCorners />
 
       <div
-        :class="
-          cn(
-            'relative flex items-center justify-center overflow-hidden rounded-xl border-2 border-primary/55 bg-background/30',
-            activeWysiwygFrameClass,
-          )
-        "
+        class="wysiwyg-dynamic relative flex items-center justify-center overflow-hidden rounded-xl border-2 border-primary/55 bg-background/30"
+        :style="activeWysiwygStyle"
       >
         <img
           v-if="liveViewUrl"
@@ -262,12 +268,8 @@ const activeReviewFrameUrl = computed<string | null>(() => {
         class="wysiwyg-stage relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden p-[clamp(0.25rem,1vmin,0.75rem)]"
       >
         <div
-          :class="
-            cn(
-              'relative flex items-center justify-center overflow-hidden rounded-xl border-2 border-primary/45',
-              activeWysiwygFrameClass,
-            )
-          "
+          class="wysiwyg-dynamic relative flex items-center justify-center overflow-hidden rounded-xl border-2 border-primary/45"
+          :style="activeWysiwygStyle"
         >
           <img
             :src="state.previewShot.previewUrl"

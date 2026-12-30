@@ -273,4 +273,64 @@ describe('settings store (frame disk storage, v6->v7 migration, debounce & guard
     expect(statusCalls).toBe(2)
     expect(settings.lastSettingsError).toBeNull()
   })
+
+  it('persists and rehydrates dynamic strip & landscape geometry in v7 storage and resets cleanly to defaults', () => {
+    const storage = createMemoryStorage()
+    installWindow(storage)
+    setHardwarePortsForTests(createMockHardwarePorts({ printDelayMs: 0, enableWebcam: false }))
+
+    const settings = useSettingsStore()
+    settings.updateStripGeometry({
+      aspectRatio: '16:9',
+      marginX: 44,
+      marginY: 40,
+      gap: 28,
+      verticalAlign: 'bottom',
+    })
+    settings.updateLandscapeGeometry({
+      aspectRatio: '4:3',
+      marginX: 48,
+      marginY: 36,
+      extraBottomMargin: 180,
+      photoAlign: 'left',
+    })
+
+    expect(settings.stripVerticalAlign).toBe('bottom')
+    expect(settings.stripSheetPlan?.slots[0]?.dest.width).toBe(508)
+    expect(settings.landscapeSheetPlan?.aspectRatio).toBe('4:3')
+    expect(settings.landscapeSheetPlan?.freeZones.length).toBeGreaterThan(0)
+
+    // Rehydrate on next launch
+    setActivePinia(createPinia())
+    const rebooted = useSettingsStore()
+    expect(rebooted.stripGeometry).toEqual({
+      aspectRatio: '16:9',
+      marginX: 44,
+      marginY: 40,
+      gap: 28,
+      verticalAlign: 'bottom',
+    })
+    expect(rebooted.landscapeGeometry).toEqual({
+      aspectRatio: '4:3',
+      marginX: 48,
+      marginY: 36,
+      extraBottomMargin: 180,
+      photoAlign: 'left',
+    })
+
+    rebooted.resetStripGeometry()
+    rebooted.resetLandscapeGeometry()
+    expect(rebooted.stripSheetPlan?.slots[0]?.dest).toEqual({
+      x: 56,
+      y: 56,
+      width: 532,
+      height: 418,
+    })
+    expect(rebooted.landscapeSheetPlan?.slots[0]?.dest).toEqual({
+      x: 0,
+      y: 0,
+      width: 1844,
+      height: 1240,
+    })
+  })
 })

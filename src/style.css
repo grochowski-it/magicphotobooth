@@ -69,6 +69,12 @@
   height: auto;
 }
 
+@utility wysiwyg-dynamic {
+  aspect-ratio: var(--wysiwyg-ratio, 1.2727);
+  width: min(100cqi, calc(100cqh * var(--wysiwyg-ratio, 1.2727)));
+  height: auto;
+}
+
 @theme inline {
   --font-sans: Lora, "Lora Fallback: Arial", sans-serif;
   --font-heading: var(--font-sans);

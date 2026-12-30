@@ -5,6 +5,12 @@ import { ApertureIcon, CameraIcon, CheckIcon, Columns2Icon, ImageIcon } from '@l
 import { cn } from 'cn'
 import ViewfinderCorners from '@/components/ViewfinderCorners.vue'
 import { Button } from '@/components/ui/button'
+import {
+  SHEET_HEIGHT_PX,
+  SHEET_LANDSCAPE_HEIGHT_PX,
+  SHEET_LANDSCAPE_WIDTH_PX,
+  SHEET_WIDTH_PX,
+} from '@/domain/compositor'
 import type { PrintLayout } from '@/domain/types'
 import { isMockHardwareEnabled } from '@/services/factories'
 import { useSessionStore } from '@/stores/session'
@@ -15,7 +21,8 @@ const sessionStore = useSessionStore()
 
 const {
   selectedLayout,
-  stripVerticalAlign,
+  stripSheetPlan,
+  landscapeSheetPlan,
   isCameraConnected,
   isPrinterReady,
   frame4x6DataUrl,
@@ -177,81 +184,98 @@ function handleStartSession(): void {
         <ViewfinderCorners />
 
         <div class="wysiwyg-stage flex min-h-0 w-full flex-1 items-center justify-center">
-          <!-- Podgląd poziomego zdjęcia 15x10 cm (1844 x 1240 px) -->
+          <!-- Podgląd poziomego zdjęcia 15x10 cm (1844 x 1240 px) z dynamiczną geometrią -->
           <div
             v-if="selectedLayout === 'portrait_4x6'"
             :class="
               cn(
-                'wysiwyg-4x6 relative flex flex-col overflow-hidden rounded-[8px] shadow-2xl',
-                frame4x6DataUrl ? 'bg-card' : 'bg-[#F7F5EF] p-[clamp(0.5rem,1.4vmin,1rem)]',
+                'wysiwyg-4x6 relative overflow-hidden rounded-[8px] shadow-2xl',
+                frame4x6DataUrl ? 'bg-card' : 'bg-[#F7F5EF]',
               )
             "
           >
-            <div class="flex flex-1 flex-col items-center justify-center rounded-[4px] bg-card px-4 text-center">
-              <ApertureIcon class="size-[clamp(2.25rem,5.5vmin,4rem)] text-primary/45" />
-              <span class="mt-3 text-[length:var(--text-body)] font-medium text-muted-foreground">
-                Pełne zdjęcie 15×10 cm (poziom)
-              </span>
-            </div>
+            <template v-if="landscapeSheetPlan">
+              <div
+                v-for="(slot, idx) in landscapeSheetPlan.slots"
+                :key="`land-slot-${idx}`"
+                class="absolute flex flex-col items-center justify-center rounded-[3px] bg-card px-4 text-center"
+                :style="{
+                  left: `${(slot.dest.x / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                  top: `${(slot.dest.y / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                  width: `${(slot.dest.width / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                  height: `${(slot.dest.height / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                }"
+              >
+                <ApertureIcon class="size-[clamp(2rem,5vmin,3.75rem)] text-primary/45" />
+                <span class="mt-2 text-[length:var(--text-body)] font-medium text-muted-foreground">
+                  Zdjęcie 15×10 cm
+                </span>
+              </div>
+              <div
+                v-for="(zone, zIdx) in landscapeSheetPlan.freeZones"
+                v-show="!frame4x6DataUrl"
+                :key="`land-zone-${zIdx}`"
+                class="absolute rounded-[3px] border border-dashed border-background/30"
+                :style="{
+                  left: `${(zone.x / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                  top: `${(zone.y / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                  width: `${(zone.width / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                  height: `${(zone.height / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                }"
+              />
+            </template>
             <img
               v-if="frame4x6DataUrl"
               :src="frame4x6DataUrl"
               alt="Podgląd wybranej ramki 15x10"
-              class="pointer-events-none absolute inset-0 h-full w-full object-fill"
+              class="pointer-events-none absolute inset-0 z-10 h-full w-full object-fill"
             />
           </div>
 
-          <!-- Podgląd dwóch pasków 5x15 cm (1240 x 1844 px) z linią cięcia gilotyny -->
+          <!-- Podgląd dwóch pasków 5x15 cm (1240 x 1844 px) z dynamiczną geometrią i linią cięcia -->
           <div
             v-else
             :class="
               cn(
-                'wysiwyg-2x6-sheet relative flex items-center justify-center overflow-hidden rounded-[8px] shadow-2xl',
-                frame2x6DataUrl ? 'bg-card' : 'bg-[#F7F5EF] p-[clamp(0.375rem,1.1vmin,0.75rem)]',
+                'wysiwyg-2x6-sheet relative overflow-hidden rounded-[8px] shadow-2xl',
+                frame2x6DataUrl ? 'bg-card' : 'bg-[#F7F5EF]',
               )
             "
           >
-            <div
-              v-if="!frame2x6DataUrl"
-              class="grid h-full w-full grid-cols-2 gap-[clamp(0.375rem,1vmin,0.75rem)]"
-            >
+            <template v-if="stripSheetPlan">
               <div
-                v-for="stripIdx in 2"
-                :key="stripIdx"
-                class="flex h-full flex-col gap-[clamp(0.2rem,0.55vmin,0.4rem)]"
-              >
-                <div
-                  v-if="stripVerticalAlign === 'bottom'"
-                  class="flex-[418] rounded-[3px] border border-dashed border-background/25"
-                />
-                <div
-                  v-else-if="stripVerticalAlign === 'center'"
-                  class="flex-[199] rounded-[3px] border border-dashed border-background/25"
-                />
-
-                <div class="flex-[418] rounded-[3px] bg-card" />
-                <div class="flex-[418] rounded-[3px] bg-card" />
-                <div class="flex-[418] rounded-[3px] bg-card" />
-
-                <div
-                  v-if="stripVerticalAlign === 'top'"
-                  class="flex-[418] rounded-[3px] border border-dashed border-background/25"
-                />
-                <div
-                  v-else-if="stripVerticalAlign === 'center'"
-                  class="flex-[199] rounded-[3px] border border-dashed border-background/25"
-                />
-              </div>
-            </div>
+                v-for="(slot, idx) in stripSheetPlan.slots"
+                :key="`strip-slot-${idx}`"
+                class="absolute rounded-[3px] bg-card"
+                :style="{
+                  left: `${(slot.dest.x / SHEET_WIDTH_PX) * 100}%`,
+                  top: `${(slot.dest.y / SHEET_HEIGHT_PX) * 100}%`,
+                  width: `${(slot.dest.width / SHEET_WIDTH_PX) * 100}%`,
+                  height: `${(slot.dest.height / SHEET_HEIGHT_PX) * 100}%`,
+                }"
+              />
+              <div
+                v-for="(zone, zIdx) in stripSheetPlan.freeZones"
+                v-show="!frame2x6DataUrl"
+                :key="`strip-zone-${zIdx}`"
+                class="absolute rounded-[3px] border border-dashed border-background/30"
+                :style="{
+                  left: `${(zone.x / SHEET_WIDTH_PX) * 100}%`,
+                  top: `${(zone.y / SHEET_HEIGHT_PX) * 100}%`,
+                  width: `${(zone.width / SHEET_WIDTH_PX) * 100}%`,
+                  height: `${(zone.height / SHEET_HEIGHT_PX) * 100}%`,
+                }"
+              />
+            </template>
             <img
               v-if="frame2x6DataUrl"
               :src="frame2x6DataUrl"
               alt="Podgląd wybranej ramki pasków"
-              class="pointer-events-none absolute inset-0 h-full w-full object-fill"
+              class="pointer-events-none absolute inset-0 z-10 h-full w-full object-fill"
             />
             <div
               aria-hidden="true"
-              class="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 border-l-2 border-dashed border-primary/65"
+              class="pointer-events-none absolute inset-y-0 left-1/2 z-20 -translate-x-1/2 border-l-2 border-dashed border-primary/65"
             />
           </div>
         </div>

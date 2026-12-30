@@ -1,6 +1,6 @@
 # SESSION_HANDOFF.md — Pełne przejęcie projektu MagicPhotobooth dla kolejnego agenta
 
-> **Data synchronizacji (`ZAPIS`):** `2026-12-30 19:54 CET` · **Gałąź:** `main` (fix po testach na żywo gotowy do lokalnego `pnpm tauri build` Mateusza) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`).
+> **Data synchronizacji:** `2026-12-30 21:16 CET` · **Gałąź:** `main` (po wdrożeniu Wariantu A — dynamiczne proporcje, marginesy i szablon PNG 300 DPI `alpha = 0`) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`).
 
 ---
 
@@ -44,5 +44,5 @@ $env:INCLUDE = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\V
 ---
 
 ## 3. Następny konkretny krok
-1. Mateusz wykonuje lokalnie `pnpm tauri build` (oszczędzając tokeny) i instaluje `.msi` — weryfikuje automatyczne powielenie wgranej ramki pojedynczego paska (`555×1600 → 1240×1844`), brak fałszywego alertu startowego `SetAfMode` oraz próbny wydruk pasków `2×6` z gilotyną `TFSM+0x78` (wydruk `15×10` w trybie **`P`** z natywnego Win32 FFI został już fizycznie potwierdzony jako idealny!).
-2. Po teście pasków `2×6` — opcjonalny `git push origin main` (po `PR Reviewer` + zgodzie Mateusza) i ewentualny powrót do [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).
+1. **Stan papieru i folii DNP DS-RX1HS w Panelu Operatora:** obecny `printer.rs` (`GetPrinterW`) zwraca tylko flagę binarną `isOutOfPaper`; w `System32` brak `CyStat64.dll`. Zaprojektować i zweryfikować na fizycznym `DS-RX1` (po uprzedzeniu Mateusza, bez drukowania) odczyt licznika pozostałych wydruków z RFID taśmy przez dwukierunkowe USBPRINT (`INFO MQTY` / `INFO MEDIA`, ewentualnie `CyStat64.dll` jeśli dostępny w `C:\DNP`), z blokadą odpytywania podczas aktywnego druku (`jobs > 0` / mutex druku) + czytelny pasek stanu w `OperatorDrawer.vue`.
+2. Po wdrożeniu (i lokalnym `pnpm tauri build` Mateusza) — weryfikacja fizyczna pasków `2×6` z gilotyną `TFSM+0x78` + dynamicznego szablonu PNG `alpha = 0`, opcjonalny `PR Reviewer` + `git push origin main` (za zgodą Mateusza) i ewentualny powrót do [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).

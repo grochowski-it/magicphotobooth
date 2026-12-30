@@ -18,7 +18,15 @@ import {
   STRIP_SLOT_WIDTH_PX,
   VISIBLE_MARGIN_PX,
 } from './compositor'
-import { clampCopies, clampCountdownDelayMs, type StripVerticalAlign } from './types'
+import {
+  clampCopies,
+  clampCountdownDelayMs,
+  normalizeLandscapeGeometry,
+  normalizeStripGeometry,
+  type LandscapePhotoAlign,
+  type PhotoAspectRatio,
+  type StripVerticalAlign,
+} from './types'
 
 describe('compositor geometry (DNP DS-RX1HS 300 DPI + asymmetric outer bleed compensation)', () => {
   it('builds full-bleed landscape 15x10 (1844x1240) portrait_4x6 plan for 1 shot without cut line', () => {
@@ -184,6 +192,148 @@ describe('compositor geometry (DNP DS-RX1HS 300 DPI + asymmetric outer bleed com
     expect(isSingleStripFrameDimensions(1844, 1240)).toBe(false)
     expect(isSingleStripFrameDimensions(0, 1844)).toBe(false)
     expect(isSingleStripFrameDimensions(600, 0)).toBe(false)
+  })
+
+  it('computes dynamic strips_2x6 slots and freeZones across aspect ratios and custom margins while preserving fixed 24 px bleed and +596 px shift', () => {
+    const ratios: readonly PhotoAspectRatio[] = ['16:9', '3:2', '4:3', '5:4', '1:1']
+    for (const aspectRatio of ratios) {
+      const res = buildSheetPlan('strips_2x6', 3, {
+        strip: { aspectRatio, marginX: 40, marginY: 48, gap: 24, verticalAlign: 'top' },
+      })
+      expect(res.ok).toBe(true)
+      if (!res.ok) continue
+
+      const plan = res.value
+      expect(plan.bleedX).toBe(OUTER_BLEED_X_PX)
+      expect(plan.bleedY).toBe(OUTER_BLEED_Y_PX)
+      expect(plan.marginX).toBe(40)
+      expect(plan.marginY).toBe(48)
+      expect(plan.gap).toBe(24)
+      expect(plan.aspectRatio).toBe(aspectRatio)
+
+      const left0 = plan.slots[0]!.dest
+      const right0 = plan.slots[3]!.dest
+      expect(right0.x).toBe(left0.x + 596)
+      expect(left0.x).toBeGreaterThanOrEqual(OUTER_BLEED_X_PX + 40)
+      expect(left0.y).toBe(OUTER_BLEED_Y_PX + 48)
+
+      for (const slot of plan.slots) {
+        expect(Number.isInteger(slot.dest.x)).toBe(true)
+        expect(Number.isInteger(slot.dest.y)).toBe(true)
+        expect(Number.isInteger(slot.dest.width)).toBe(true)
+        expect(Number.isInteger(slot.dest.height)).toBe(true)
+        expect(slot.dest.y + slot.dest.height).toBeLessThanOrEqual(
+          SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX - 48,
+        )
+      }
+    }
+
+    // 16:9 leaves a much larger graphic zone than default auto
+    const wideRes = buildSheetPlan('strips_2x6', 3, {
+      strip: { aspectRatio: '16:9', marginX: 32, marginY: 32, gap: 20, verticalAlign: 'top' },
+    })
+    expect(wideRes.ok).toBe(true)
+    if (wideRes.ok) {
+      const slot = wideRes.value.slots[0]!.dest
+      expect(slot.width).toBe(532)
+      expect(slot.height).toBe(299)
+      expect(wideRes.value.freeZones).toHaveLength(2)
+      expect(wideRes.value.freeZones[0]!.height).toBe(775)
+    }
+
+    // Clamping check: 1:1 with marginX=0 and huge gap=80 must stay strictly inside printable height
+    const clampedRes = buildSheetPlan('strips_2x6', 3, {
+      strip: { aspectRatio: '1:1', marginX: 0, marginY: 40, gap: 80, verticalAlign: 'center' },
+    })
+    expect(clampedRes.ok).toBe(true)
+    if (clampedRes.ok) {
+      const leftSlots = clampedRes.value.slots.slice(0, 3)
+      const last = leftSlots[2]!.dest
+      expect(leftSlots[0]!.dest.width).toBe(leftSlots[0]!.dest.height)
+      expect(last.y + last.height).toBeLessThanOrEqual(SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX - 40)
+      expect(clampedRes.value.slots[3]!.dest.x).toBe(leftSlots[0]!.dest.x + 596)
+    }
+  })
+
+  it('computes dynamic portrait_4x6 (15x10 landscape) with margins, Polaroid bottom band, aspect ratios, and non-overlapping freeZones', () => {
+    // Polaroid-style layout with extra bottom margin
+    const polaroidRes = buildSheetPlan('portrait_4x6', 1, {
+      landscape: {
+        aspectRatio: 'auto',
+        marginX: 40,
+        marginY: 40,
+        extraBottomMargin: 200,
+        photoAlign: 'center',
+      },
+    })
+    expect(polaroidRes.ok).toBe(true)
+    if (polaroidRes.ok) {
+      const plan = polaroidRes.value
+      expect(plan.slots[0]!.dest).toEqual({ x: 64, y: 64, width: 1716, height: 912 })
+      expect(plan.freeZones).toEqual([{ x: 64, y: 996, width: 1716, height: 180 }])
+    }
+
+    // Aspect ratio 1:1 across all 5 landscape alignments produces non-overlapping integer freeZones inside bleed
+    const aligns: readonly LandscapePhotoAlign[] = ['center', 'top', 'bottom', 'left', 'right']
+    for (const photoAlign of aligns) {
+      const res = buildSheetPlan('portrait_4x6', 1, {
+        landscape: {
+          aspectRatio: '1:1',
+          marginX: 32,
+          marginY: 32,
+          extraBottomMargin: 120,
+          photoAlign,
+        },
+      })
+      expect(res.ok).toBe(true)
+      if (!res.ok) continue
+
+      const slot = res.value.slots[0]!.dest
+      expect(slot.width).toBe(slot.height)
+      expect(slot.x).toBeGreaterThanOrEqual(OUTER_BLEED_X_PX + 32)
+      expect(slot.y).toBeGreaterThanOrEqual(OUTER_BLEED_Y_PX + 32)
+      expect(res.value.freeZones.length).toBeGreaterThan(0)
+
+      // Verify zero overlap between photo slot and any freeZone
+      for (const zone of res.value.freeZones) {
+        const overlapsX = zone.x < slot.x + slot.width && zone.x + zone.width > slot.x
+        const overlapsY = zone.y < slot.y + slot.height && zone.y + zone.height > slot.y
+        expect(overlapsX && overlapsY).toBe(false)
+      }
+    }
+  })
+
+  it('normalizes and clamps out-of-range strip & landscape geometry inputs safely', () => {
+    expect(
+      normalizeStripGeometry({
+        aspectRatio: 'bad' as unknown as PhotoAspectRatio,
+        marginX: -50,
+        marginY: 999,
+        gap: Number.NaN,
+      }),
+    ).toEqual({
+      aspectRatio: 'auto',
+      marginX: 0,
+      marginY: 120,
+      gap: 20,
+      verticalAlign: 'top',
+    })
+
+    expect(
+      normalizeLandscapeGeometry({
+        aspectRatio: '16:9',
+        marginX: 500,
+        marginY: -10,
+        extraBottomMargin: 999,
+        photoAlign: 'invalid' as unknown as LandscapePhotoAlign,
+      }),
+    ).toEqual({
+      aspectRatio: '16:9',
+      marginX: 220,
+      marginY: 0,
+      extraBottomMargin: 360,
+      photoAlign: 'center',
+    })
   })
 })
 

@@ -41,26 +41,34 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import {
-  buildSheetPlan,
   OUTER_BLEED_X_PX,
-  SAFE_MARGIN_PX,
+  OUTER_BLEED_Y_PX,
   SHEET_HEIGHT_PX,
   SHEET_LANDSCAPE_HEIGHT_PX,
   SHEET_LANDSCAPE_WIDTH_PX,
   SHEET_WIDTH_PX,
   STRIP_COPY_SHIFT_X_PX,
   STRIP_CUT_X_PX,
-  STRIP_GAP_PX,
-  STRIP_LEFT_ORIGIN_X_PX,
-  STRIP_RIGHT_ORIGIN_X_PX,
-  STRIP_SLOT_HEIGHT_PX,
-  STRIP_SLOT_WIDTH_PX,
-  VISIBLE_MARGIN_PX,
 } from '@/domain/compositor'
 import {
   COUNTDOWN_DELAY_STEP_MS,
+  LANDSCAPE_EXTRA_BOTTOM_MAX_PX,
+  LANDSCAPE_EXTRA_BOTTOM_MIN_PX,
+  LANDSCAPE_MARGIN_X_MAX_PX,
+  LANDSCAPE_MARGIN_X_MIN_PX,
+  LANDSCAPE_MARGIN_Y_MAX_PX,
+  LANDSCAPE_MARGIN_Y_MIN_PX,
   MAX_COUNTDOWN_DELAY_MS,
   MIN_COUNTDOWN_DELAY_MS,
+  PHOTO_ASPECT_RATIO_OPTIONS,
+  STRIP_GAP_MAX_PX,
+  STRIP_GAP_MIN_PX,
+  STRIP_MARGIN_X_MAX_PX,
+  STRIP_MARGIN_X_MIN_PX,
+  STRIP_MARGIN_Y_MAX_PX,
+  STRIP_MARGIN_Y_MIN_PX,
+  type LandscapePhotoAlign,
+  type PhotoAspectRatio,
   type PrintLayout,
   type SlideshowIdleSeconds,
   type StripVerticalAlign,
@@ -101,6 +109,17 @@ const STRIP_ALIGN_OPTIONS: readonly {
   { id: 'bottom', label: 'Zdjęcia dół', hint: 'miejsce u góry' },
 ]
 
+const LANDSCAPE_ALIGN_OPTIONS: readonly {
+  readonly id: LandscapePhotoAlign
+  readonly label: string
+}[] = [
+  { id: 'center', label: 'Środek' },
+  { id: 'top', label: 'Góra' },
+  { id: 'bottom', label: 'Dół' },
+  { id: 'left', label: 'Lewo' },
+  { id: 'right', label: 'Prawo' },
+]
+
 const open = defineModel<boolean>('open', { required: true })
 
 const settingsStore = useSettingsStore()
@@ -108,7 +127,12 @@ const sessionStore = useSessionStore()
 
 const {
   selectedLayout,
+  stripGeometry,
+  landscapeGeometry,
   stripVerticalAlign,
+  sheetGeometryOptions,
+  stripSheetPlan,
+  landscapeSheetPlan,
   slideshowIdleSeconds,
   countdownDelayMs,
   eventName,
@@ -136,6 +160,10 @@ const {
 const {
   setSelectedLayout,
   setStripVerticalAlign,
+  updateStripGeometry,
+  resetStripGeometry,
+  updateLandscapeGeometry,
+  resetLandscapeGeometry,
   setSlideshowIdleSeconds,
   setCountdownDelayMs,
   adjustCountdownDelay,
@@ -177,20 +205,34 @@ const showCaInstallCard = shallowRef<boolean>(false)
 const showHotspotDetails = shallowRef<boolean>(false)
 const frameNotice = shallowRef<string | null>(null)
 const frameWarning = shallowRef<string | null>(null)
+const geometryEditorLayout = shallowRef<PrintLayout>(selectedLayout.value)
 const downloadingTemplateLayout = shallowRef<PrintLayout | null>(null)
 const exitArmed = shallowRef(false)
 let exitTimer: number | null = null
 
+watch(selectedLayout, (nextLayout) => {
+  geometryEditorLayout.value = nextLayout
+})
+
 const isSessionIdle = computed(() => sessionState.value.kind === 'idle')
 
-const stripPreviewPlan = computed(() => {
-  const res = buildSheetPlan('strips_2x6', 3, stripVerticalAlign.value)
-  return res.ok ? res.value : null
-})
+const stripPreviewPlan = stripSheetPlan
+const landscapePreviewPlan = landscapeSheetPlan
 
 function pxToMm(px: number): string {
   return ((px / 300) * 25.4).toFixed(1)
 }
+
+function aspectRatioLabel(ratio: PhotoAspectRatio, layout: PrintLayout): string {
+  if (ratio === 'auto') {
+    return layout === 'portrait_4x6' ? 'Pełny / Auto' : 'Auto (3+1)'
+  }
+  return ratio
+}
+
+const activeStripSlot = computed(() => stripPreviewPlan.value?.slots[0]?.dest ?? null)
+const activeStripRightSlot = computed(() => stripPreviewPlan.value?.slots[3]?.dest ?? null)
+const activeLandscapeSlot = computed(() => landscapePreviewPlan.value?.slots[0]?.dest ?? null)
 
 /** Derived strictly from `buildSheetPlan()` so UI labels can never drift from compositor/templates. */
 const activeStripAlignCoordsSummary = computed(() => {
@@ -206,26 +248,44 @@ const activeStripAlignCoordsSummary = computed(() => {
   const slotsY = `${leftSlots.map((slot) => slot.dest.y).join(', ')} px`
   const leftFreeZones = plan.freeZones.filter((zone) => zone.x < STRIP_CUT_X_PX)
 
+  if (leftFreeZones.length === 0) {
+    return {
+      alignLabel,
+      slotsY,
+      freeLabel:
+        'Paski 2×6: brak dodatkowej strefy na grafikę (zdjęcia wypełniają całą dostępną wysokość paska).',
+    }
+  }
+
   if (stripVerticalAlign.value === 'center' && leftFreeZones.length >= 2) {
     const topZone = leftFreeZones[0]!
     const bottomZone = leftFreeZones[1]!
     return {
       alignLabel,
       slotsY,
-      freeLabel: `Bezpieczne pole na napisy (z odstępem ${STRIP_GAP_PX} px od zdjęć) — góra: y = ${topZone.y}–${topZone.y + topZone.height} px (${topZone.height} px / ${pxToMm(topZone.height)} mm) · dół: y = ${bottomZone.y}–${bottomZone.y + bottomZone.height} px (${bottomZone.height} px / ${pxToMm(bottomZone.height)} mm)`,
+      freeLabel: `Paski 2×6 — puste miejsca na grafiki (odstęp ${plan.gap} px): góra ${topZone.width}×${topZone.height} px (${pxToMm(topZone.width)}×${pxToMm(topZone.height)} mm, y=${topZone.y}..${topZone.y + topZone.height}) · dół ${bottomZone.width}×${bottomZone.height} px (${pxToMm(bottomZone.width)}×${pxToMm(bottomZone.height)} mm, y=${bottomZone.y}..${bottomZone.y + bottomZone.height})`,
     }
   }
 
-  const zone = leftFreeZones[0]
-  if (!zone) {
-    return { alignLabel, slotsY, freeLabel: '' }
-  }
+  const zone = leftFreeZones[0]!
   const zonePrefix = stripVerticalAlign.value === 'bottom' ? 'Wolna góra' : 'Wolny dół'
   return {
     alignLabel,
     slotsY,
-    freeLabel: `${zonePrefix}: y = ${zone.y}–${zone.y + zone.height} px (${zone.height} px / ${pxToMm(zone.height)} mm + ${STRIP_GAP_PX} px odstęp)`,
+    freeLabel: `Paski 2×6 — ${zonePrefix}: ${zone.width}×${zone.height} px (${pxToMm(zone.width)}×${pxToMm(zone.height)} mm, y=${zone.y}..${zone.y + zone.height} px, odstęp ${plan.gap} px)`,
   }
+})
+
+const activeLandscapeFreeZonesSummary = computed<string>(() => {
+  const plan = landscapePreviewPlan.value
+  if (!plan || plan.freeZones.length === 0) {
+    return 'Poziom 15×10: brak wydzielonej pustej strefy (zwiększ dolny pas Polaroid lub wybierz proporcję np. 4:3 / 1:1 / 16:9).'
+  }
+  const parts = plan.freeZones.map(
+    (z, idx) =>
+      `#${idx + 1}: ${z.width}×${z.height} px (${pxToMm(z.width)}×${pxToMm(z.height)} mm, x=${z.x}..${z.x + z.width}, y=${z.y}..${z.y + z.height})`,
+  )
+  return `Poziom 15×10 — puste miejsca na grafiki: ${parts.join(' · ')}`
 })
 
 const activeNotifications = computed(() =>
@@ -545,8 +605,8 @@ async function handleDownloadFrameTemplate(layout: PrintLayout): Promise<void> {
   frameWarning.value = null
   frameNotice.value = null
   try {
-    const filename = buildFrameTemplateFilename(layout, stripVerticalAlign.value)
-    const pngBytes = await renderFrameTemplatePng(layout, stripVerticalAlign.value)
+    const filename = buildFrameTemplateFilename(layout, sheetGeometryOptions.value)
+    const pngBytes = await renderFrameTemplatePng(layout, sheetGeometryOptions.value)
     const res = await saveFrameTemplate(filename, pngBytes)
     if (!res.ok) {
       frameWarning.value = res.error
@@ -952,12 +1012,64 @@ async function handleExitToDesktop(): Promise<void> {
                   {{ frame4x6DataUrl ? 'Wgrana' : 'Brak' }}
                 </Badge>
               </div>
-              <img
-                v-if="frame4x6DataUrl"
-                :src="frame4x6DataUrl"
-                alt="Ramka 15x10"
-                class="h-24 w-full rounded border border-border bg-card object-contain"
-              />
+
+              <!-- Żywy mini-podgląd poziomu 15×10 (stały czerwony spad + jasnozielona przestrzeń ramki + okno + wolne strefy) -->
+              <div
+                v-if="landscapePreviewPlan"
+                data-testid="landscape-frame-live-preview"
+                class="relative mx-auto aspect-[1844/1240] h-32 max-w-full overflow-hidden rounded border border-border bg-[#4A141C]"
+              >
+                <div
+                  class="absolute bg-[#BBF7D0]"
+                  :style="{
+                    left: `${(OUTER_BLEED_X_PX / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                    top: `${(OUTER_BLEED_Y_PX / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                    width: `${((SHEET_LANDSCAPE_WIDTH_PX - OUTER_BLEED_X_PX * 2) / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                    height: `${((SHEET_LANDSCAPE_HEIGHT_PX - OUTER_BLEED_Y_PX * 2) / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                  }"
+                />
+                <div
+                  v-for="(zone, zIdx) in landscapePreviewPlan.freeZones"
+                  :key="`land-preview-zone-${zIdx}`"
+                  class="absolute rounded-[2px] border border-dashed border-emerald-800/80 bg-white/80"
+                  :style="{
+                    left: `${(zone.x / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                    top: `${(zone.y / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                    width: `${(zone.width / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                    height: `${(zone.height / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                  }"
+                />
+                <div
+                  v-for="(slot, idx) in landscapePreviewPlan.slots"
+                  :key="`land-preview-slot-${idx}`"
+                  class="absolute flex items-center justify-center rounded-[2px] border border-background/85 bg-card/90 text-[10px] font-semibold text-display-gold tabular-nums"
+                  :style="{
+                    left: `${(slot.dest.x / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                    top: `${(slot.dest.y / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                    width: `${(slot.dest.width / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                    height: `${(slot.dest.height / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                  }"
+                >
+                  {{ slot.dest.width }}×{{ slot.dest.height }}
+                </div>
+                <div
+                  aria-hidden="true"
+                  class="pointer-events-none absolute z-[5] border border-dashed border-destructive/75"
+                  :style="{
+                    left: `${(OUTER_BLEED_X_PX / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                    top: `${(OUTER_BLEED_Y_PX / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                    width: `${((SHEET_LANDSCAPE_WIDTH_PX - OUTER_BLEED_X_PX * 2) / SHEET_LANDSCAPE_WIDTH_PX) * 100}%`,
+                    height: `${((SHEET_LANDSCAPE_HEIGHT_PX - OUTER_BLEED_Y_PX * 2) / SHEET_LANDSCAPE_HEIGHT_PX) * 100}%`,
+                  }"
+                />
+                <img
+                  v-if="frame4x6DataUrl"
+                  :src="frame4x6DataUrl"
+                  alt="Ramka 15x10"
+                  class="pointer-events-none absolute inset-0 z-10 h-full w-full object-fill"
+                />
+              </div>
+
               <div class="flex flex-wrap items-center gap-3">
                 <Button
                   type="button"
@@ -1018,16 +1130,36 @@ async function handleExitToDesktop(): Promise<void> {
                 </Badge>
               </div>
 
-              <!-- Żywy mini-podgląd 3 slotów pod aktywną ramką 2×6 PNG -->
+              <!-- Żywy mini-podgląd 3 slotów (stały czerwony spad + jasnozielona przestrzeń ramki paska + okna + strefy) -->
               <div
                 v-if="stripPreviewPlan"
                 data-testid="strip-frame-live-preview"
-                class="relative mx-auto aspect-[1240/1844] h-40 overflow-hidden rounded border border-border bg-[#F7F5EF]"
+                class="relative mx-auto aspect-[1240/1844] h-40 overflow-hidden rounded border border-border bg-[#4A141C]"
               >
+                <div
+                  class="absolute bg-[#BBF7D0]"
+                  :style="{
+                    left: `${(OUTER_BLEED_X_PX / SHEET_WIDTH_PX) * 100}%`,
+                    top: `${(OUTER_BLEED_Y_PX / SHEET_HEIGHT_PX) * 100}%`,
+                    width: `${((SHEET_WIDTH_PX - OUTER_BLEED_X_PX * 2) / SHEET_WIDTH_PX) * 100}%`,
+                    height: `${((SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX * 2) / SHEET_HEIGHT_PX) * 100}%`,
+                  }"
+                />
+                <div
+                  v-for="(zone, zIdx) in stripPreviewPlan.freeZones"
+                  :key="`zone-${zIdx}`"
+                  class="absolute rounded-[2px] border border-dashed border-emerald-800/80 bg-white/80"
+                  :style="{
+                    left: `${(zone.x / SHEET_WIDTH_PX) * 100}%`,
+                    top: `${(zone.y / SHEET_HEIGHT_PX) * 100}%`,
+                    width: `${(zone.width / SHEET_WIDTH_PX) * 100}%`,
+                    height: `${(zone.height / SHEET_HEIGHT_PX) * 100}%`,
+                  }"
+                />
                 <div
                   v-for="(slot, idx) in stripPreviewPlan.slots"
                   :key="`slot-${idx}`"
-                  class="absolute flex items-center justify-center rounded-[2px] border border-primary/50 bg-card/85 text-[9px] font-semibold text-display-gold tabular-nums"
+                  class="absolute flex items-center justify-center rounded-[2px] border border-background/85 bg-card/90 text-[9px] font-semibold text-display-gold tabular-nums"
                   :style="{
                     left: `${(slot.dest.x / SHEET_WIDTH_PX) * 100}%`,
                     top: `${(slot.dest.y / SHEET_HEIGHT_PX) * 100}%`,
@@ -1037,17 +1169,6 @@ async function handleExitToDesktop(): Promise<void> {
                 >
                   {{ slot.shotIndex + 1 }}
                 </div>
-                <div
-                  v-for="(zone, zIdx) in stripPreviewPlan.freeZones"
-                  :key="`zone-${zIdx}`"
-                  class="absolute rounded-[2px] border border-dashed border-background/35"
-                  :style="{
-                    left: `${(zone.x / SHEET_WIDTH_PX) * 100}%`,
-                    top: `${(zone.y / SHEET_HEIGHT_PX) * 100}%`,
-                    width: `${(zone.width / SHEET_WIDTH_PX) * 100}%`,
-                    height: `${(zone.height / SHEET_HEIGHT_PX) * 100}%`,
-                  }"
-                />
                 <img
                   v-if="frame2x6DataUrl"
                   :src="frame2x6DataUrl"
@@ -1056,7 +1177,7 @@ async function handleExitToDesktop(): Promise<void> {
                 />
                 <div
                   aria-hidden="true"
-                  class="pointer-events-none absolute inset-y-0 left-1/2 z-20 -translate-x-1/2 border-l border-dashed border-primary/70"
+                  class="pointer-events-none absolute inset-y-0 left-1/2 z-20 -translate-x-1/2 border-l border-dashed border-emerald-700"
                 />
               </div>
 
@@ -1113,72 +1234,339 @@ async function handleExitToDesktop(): Promise<void> {
             </div>
           </div>
 
-          <!-- Położenie 3 zdjęć na paskach 5×15 cm (góra / środek / dół) -->
-          <div class="flex flex-col gap-2.5 rounded-xl border border-border bg-surface-deep p-3.5">
+          <!-- Dynamiczne proporcje (aspect ratio) i marginesy (paski 5×15 + poziom 15×10) -->
+          <div class="flex flex-col gap-3 rounded-xl border border-border bg-surface-deep p-3.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="text-xs font-medium text-foreground">
-                Układ 3 zdjęć na paskach 5×15 cm
+                Proporcje zdjęć i marginesy (dynamiczny szablon)
               </span>
-              <span class="text-[11px] text-text-meta">
-                Okna {{ STRIP_SLOT_WIDTH_PX }}×{{ STRIP_SLOT_HEIGHT_PX }} px
+              <span class="rounded-full border border-destructive/40 bg-destructive-bg px-2.5 py-0.5 text-[10px] font-medium text-[var(--destructive-text)] tabular-nums">
+                Spad stały: {{ OUTER_BLEED_X_PX }} px ({{ pxToMm(OUTER_BLEED_X_PX) }} mm · DNP)
               </span>
             </div>
 
-            <div
-              class="grid grid-cols-3 gap-3"
-              role="radiogroup"
-              aria-label="Położenie pionowe 3 zdjęć na paskach 5×15 cm"
-            >
-              <button
-                v-for="opt in STRIP_ALIGN_OPTIONS"
-                :key="opt.id"
-                type="button"
-                role="radio"
-                :aria-checked="stripVerticalAlign === opt.id"
-                :class="[
-                  'touch-target flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors',
-                  stripVerticalAlign === opt.id
-                    ? 'border-primary bg-primary/15 text-foreground'
-                    : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
-                ]"
-                @click="setStripVerticalAlign(opt.id)"
-              >
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 18 30"
-                  class="h-7 w-4 shrink-0"
-                  fill="none"
+            <div class="flex items-center justify-between gap-2">
+              <div class="grid flex-1 grid-cols-2 gap-2" role="tablist" aria-label="Wybierz format do konfiguracji geometrii">
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="geometryEditorLayout === 'strips_2x6'"
+                  :class="[
+                    'touch-target min-h-10 cursor-pointer rounded-lg border px-2.5 text-xs font-medium transition-colors',
+                    geometryEditorLayout === 'strips_2x6'
+                      ? 'border-primary bg-primary/15 text-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                  ]"
+                  @click="geometryEditorLayout = 'strips_2x6'"
                 >
-                  <rect x="1" y="1" width="16" height="28" rx="2" stroke="currentColor" stroke-opacity="0.45" stroke-width="1" />
-                  <template v-if="opt.id === 'top'">
-                    <rect x="3" y="3" width="12" height="5" rx="0.8" fill="currentColor" />
-                    <rect x="3" y="9.5" width="12" height="5" rx="0.8" fill="currentColor" />
-                    <rect x="3" y="16" width="12" height="5" rx="0.8" fill="currentColor" />
-                    <rect x="3" y="22.5" width="12" height="4.5" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
-                  </template>
-                  <template v-else-if="opt.id === 'center'">
-                    <rect x="3" y="3" width="12" height="2.8" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
-                    <rect x="3" y="7" width="12" height="4.8" rx="0.8" fill="currentColor" />
-                    <rect x="3" y="12.8" width="12" height="4.8" rx="0.8" fill="currentColor" />
-                    <rect x="3" y="18.6" width="12" height="4.8" rx="0.8" fill="currentColor" />
-                    <rect x="3" y="24.4" width="12" height="2.6" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
-                  </template>
-                  <template v-else>
-                    <rect x="3" y="3" width="12" height="4.5" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
-                    <rect x="3" y="9" width="12" height="5" rx="0.8" fill="currentColor" />
-                    <rect x="3" y="15.5" width="12" height="5" rx="0.8" fill="currentColor" />
-                    <rect x="3" y="22" width="12" height="5" rx="0.8" fill="currentColor" />
-                  </template>
-                </svg>
-                <div class="flex min-w-0 flex-col">
-                  <span class="truncate text-xs font-semibold leading-tight">{{ opt.label }}</span>
-                  <span class="truncate text-[10px] leading-tight opacity-75">{{ opt.hint }}</span>
-                </div>
-              </button>
+                  Paski 2× 5×15
+                  <span v-if="activeStripSlot" class="ml-1 text-[10px] opacity-80 tabular-nums">
+                    ({{ activeStripSlot.width }}×{{ activeStripSlot.height }})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="geometryEditorLayout === 'portrait_4x6'"
+                  :class="[
+                    'touch-target min-h-10 cursor-pointer rounded-lg border px-2.5 text-xs font-medium transition-colors',
+                    geometryEditorLayout === 'portrait_4x6'
+                      ? 'border-primary bg-primary/15 text-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                  ]"
+                  @click="geometryEditorLayout = 'portrait_4x6'"
+                >
+                  Poziom 15×10
+                  <span v-if="activeLandscapeSlot" class="ml-1 text-[10px] opacity-80 tabular-nums">
+                    ({{ activeLandscapeSlot.width }}×{{ activeLandscapeSlot.height }})
+                  </span>
+                </button>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="touch-target min-h-10 px-2.5 text-[11px]"
+                @click="
+                  geometryEditorLayout === 'strips_2x6'
+                    ? resetStripGeometry()
+                    : resetLandscapeGeometry()
+                "
+              >
+                <RotateCcwIcon class="size-3.5" data-icon="inline-start" />
+                Domyślne
+              </Button>
             </div>
+
+            <!-- Sterowanie paskami 2× 5×15 -->
+            <template v-if="geometryEditorLayout === 'strips_2x6'">
+              <div class="flex flex-col gap-1.5">
+                <span class="text-[11px] font-medium text-muted-foreground">
+                  Proporcja okien zdjęć (paski)
+                </span>
+                <div
+                  class="grid grid-cols-3 gap-2 sm:grid-cols-6"
+                  role="radiogroup"
+                  aria-label="Proporcja zdjęć na paskach 5×15"
+                >
+                  <button
+                    v-for="opt in PHOTO_ASPECT_RATIO_OPTIONS"
+                    :key="`strip-ar-${opt.id}`"
+                    type="button"
+                    role="radio"
+                    :aria-checked="stripGeometry.aspectRatio === opt.id"
+                    :class="[
+                      'touch-target min-h-10 cursor-pointer rounded-lg border px-2 text-xs font-medium transition-colors tabular-nums',
+                      stripGeometry.aspectRatio === opt.id
+                        ? 'border-primary bg-primary/15 text-display-gold'
+                        : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                    ]"
+                    @click="updateStripGeometry({ aspectRatio: opt.id })"
+                  >
+                    {{ opt.label }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label class="flex flex-col gap-1">
+                  <div class="flex items-center justify-between text-[11px] tabular-nums">
+                    <span class="text-muted-foreground">Margines boczny</span>
+                    <span class="font-mono text-foreground">{{ stripGeometry.marginX }} px ({{ pxToMm(stripGeometry.marginX) }} mm)</span>
+                  </div>
+                  <input
+                    type="range"
+                    :min="STRIP_MARGIN_X_MIN_PX"
+                    :max="STRIP_MARGIN_X_MAX_PX"
+                    step="2"
+                    :value="stripGeometry.marginX"
+                    class="h-8 w-full cursor-pointer accent-primary"
+                    @input="
+                      updateStripGeometry({
+                        marginX: Number(($event.target as HTMLInputElement).value),
+                      })
+                    "
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1">
+                  <div class="flex items-center justify-between text-[11px] tabular-nums">
+                    <span class="text-muted-foreground">Margines góra/dół</span>
+                    <span class="font-mono text-foreground">{{ stripGeometry.marginY }} px ({{ pxToMm(stripGeometry.marginY) }} mm)</span>
+                  </div>
+                  <input
+                    type="range"
+                    :min="STRIP_MARGIN_Y_MIN_PX"
+                    :max="STRIP_MARGIN_Y_MAX_PX"
+                    step="2"
+                    :value="stripGeometry.marginY"
+                    class="h-8 w-full cursor-pointer accent-primary"
+                    @input="
+                      updateStripGeometry({
+                        marginY: Number(($event.target as HTMLInputElement).value),
+                      })
+                    "
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1">
+                  <div class="flex items-center justify-between text-[11px] tabular-nums">
+                    <span class="text-muted-foreground">Odstęp między zdj.</span>
+                    <span class="font-mono text-foreground">{{ stripGeometry.gap }} px ({{ pxToMm(stripGeometry.gap) }} mm)</span>
+                  </div>
+                  <input
+                    type="range"
+                    :min="STRIP_GAP_MIN_PX"
+                    :max="STRIP_GAP_MAX_PX"
+                    step="2"
+                    :value="stripGeometry.gap"
+                    class="h-8 w-full cursor-pointer accent-primary"
+                    @input="
+                      updateStripGeometry({
+                        gap: Number(($event.target as HTMLInputElement).value),
+                      })
+                    "
+                  />
+                </label>
+              </div>
+
+              <div
+                class="grid grid-cols-3 gap-3"
+                role="radiogroup"
+                aria-label="Położenie pionowe 3 zdjęć na paskach 5×15 cm"
+              >
+                <button
+                  v-for="opt in STRIP_ALIGN_OPTIONS"
+                  :key="opt.id"
+                  type="button"
+                  role="radio"
+                  :aria-checked="stripVerticalAlign === opt.id"
+                  :class="[
+                    'touch-target flex min-h-12 cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors',
+                    stripVerticalAlign === opt.id
+                      ? 'border-primary bg-primary/15 text-foreground'
+                      : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                  ]"
+                  @click="setStripVerticalAlign(opt.id)"
+                >
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 18 30"
+                    class="h-7 w-4 shrink-0"
+                    fill="none"
+                  >
+                    <rect x="1" y="1" width="16" height="28" rx="2" stroke="currentColor" stroke-opacity="0.45" stroke-width="1" />
+                    <template v-if="opt.id === 'top'">
+                      <rect x="3" y="3" width="12" height="5" rx="0.8" fill="currentColor" />
+                      <rect x="3" y="9.5" width="12" height="5" rx="0.8" fill="currentColor" />
+                      <rect x="3" y="16" width="12" height="5" rx="0.8" fill="currentColor" />
+                      <rect x="3" y="22.5" width="12" height="4.5" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
+                    </template>
+                    <template v-else-if="opt.id === 'center'">
+                      <rect x="3" y="3" width="12" height="2.8" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
+                      <rect x="3" y="7" width="12" height="4.8" rx="0.8" fill="currentColor" />
+                      <rect x="3" y="12.8" width="12" height="4.8" rx="0.8" fill="currentColor" />
+                      <rect x="3" y="18.6" width="12" height="4.8" rx="0.8" fill="currentColor" />
+                      <rect x="3" y="24.4" width="12" height="2.6" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
+                    </template>
+                    <template v-else>
+                      <rect x="3" y="3" width="12" height="4.5" rx="0.8" stroke="currentColor" stroke-opacity="0.45" stroke-dasharray="1.5 1.5" />
+                      <rect x="3" y="9" width="12" height="5" rx="0.8" fill="currentColor" />
+                      <rect x="3" y="15.5" width="12" height="5" rx="0.8" fill="currentColor" />
+                      <rect x="3" y="22" width="12" height="5" rx="0.8" fill="currentColor" />
+                    </template>
+                  </svg>
+                  <div class="flex min-w-0 flex-col">
+                    <span class="truncate text-xs font-semibold leading-tight">{{ opt.label }}</span>
+                    <span class="truncate text-[10px] leading-tight opacity-75">{{ opt.hint }}</span>
+                  </div>
+                </button>
+              </div>
+            </template>
+
+            <!-- Sterowanie poziomem 15×10 -->
+            <template v-else>
+              <div class="flex flex-col gap-1.5">
+                <span class="text-[11px] font-medium text-muted-foreground">
+                  Proporcja okna zdjęcia (poziom 15×10)
+                </span>
+                <div
+                  class="grid grid-cols-3 gap-2 sm:grid-cols-6"
+                  role="radiogroup"
+                  aria-label="Proporcja zdjęcia na poziomie 15×10"
+                >
+                  <button
+                    v-for="opt in PHOTO_ASPECT_RATIO_OPTIONS"
+                    :key="`land-ar-${opt.id}`"
+                    type="button"
+                    role="radio"
+                    :aria-checked="landscapeGeometry.aspectRatio === opt.id"
+                    :class="[
+                      'touch-target min-h-10 cursor-pointer rounded-lg border px-2 text-xs font-medium transition-colors tabular-nums',
+                      landscapeGeometry.aspectRatio === opt.id
+                        ? 'border-primary bg-primary/15 text-display-gold'
+                        : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                    ]"
+                    @click="updateLandscapeGeometry({ aspectRatio: opt.id })"
+                  >
+                    {{ opt.id === 'auto' ? 'Pełny' : opt.label }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <label class="flex flex-col gap-1">
+                  <div class="flex items-center justify-between text-[11px] tabular-nums">
+                    <span class="text-muted-foreground">Margines boczny</span>
+                    <span class="font-mono text-foreground">{{ landscapeGeometry.marginX }} px ({{ pxToMm(landscapeGeometry.marginX) }} mm)</span>
+                  </div>
+                  <input
+                    type="range"
+                    :min="LANDSCAPE_MARGIN_X_MIN_PX"
+                    :max="LANDSCAPE_MARGIN_X_MAX_PX"
+                    step="4"
+                    :value="landscapeGeometry.marginX"
+                    class="h-8 w-full cursor-pointer accent-primary"
+                    @input="
+                      updateLandscapeGeometry({
+                        marginX: Number(($event.target as HTMLInputElement).value),
+                      })
+                    "
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1">
+                  <div class="flex items-center justify-between text-[11px] tabular-nums">
+                    <span class="text-muted-foreground">Margines góra/dół</span>
+                    <span class="font-mono text-foreground">{{ landscapeGeometry.marginY }} px ({{ pxToMm(landscapeGeometry.marginY) }} mm)</span>
+                  </div>
+                  <input
+                    type="range"
+                    :min="LANDSCAPE_MARGIN_Y_MIN_PX"
+                    :max="LANDSCAPE_MARGIN_Y_MAX_PX"
+                    step="4"
+                    :value="landscapeGeometry.marginY"
+                    class="h-8 w-full cursor-pointer accent-primary"
+                    @input="
+                      updateLandscapeGeometry({
+                        marginY: Number(($event.target as HTMLInputElement).value),
+                      })
+                    "
+                  />
+                </label>
+
+                <label class="flex flex-col gap-1">
+                  <div class="flex items-center justify-between text-[11px] tabular-nums">
+                    <span class="text-muted-foreground">Pas dolny (Polaroid)</span>
+                    <span class="font-mono text-foreground">{{ landscapeGeometry.extraBottomMargin }} px ({{ pxToMm(landscapeGeometry.extraBottomMargin) }} mm)</span>
+                  </div>
+                  <input
+                    type="range"
+                    :min="LANDSCAPE_EXTRA_BOTTOM_MIN_PX"
+                    :max="LANDSCAPE_EXTRA_BOTTOM_MAX_PX"
+                    step="4"
+                    :value="landscapeGeometry.extraBottomMargin"
+                    class="h-8 w-full cursor-pointer accent-primary"
+                    @input="
+                      updateLandscapeGeometry({
+                        extraBottomMargin: Number(($event.target as HTMLInputElement).value),
+                      })
+                    "
+                  />
+                </label>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <span class="text-[11px] font-medium text-muted-foreground">
+                  Położenie zdjęcia (gdy proporcja zostawia wolne miejsce na grafikę)
+                </span>
+                <div
+                  class="grid grid-cols-5 gap-2"
+                  role="radiogroup"
+                  aria-label="Położenie zdjęcia w arkuszu 15×10"
+                >
+                  <button
+                    v-for="opt in LANDSCAPE_ALIGN_OPTIONS"
+                    :key="`land-align-${opt.id}`"
+                    type="button"
+                    role="radio"
+                    :aria-checked="landscapeGeometry.photoAlign === opt.id"
+                    :class="[
+                      'touch-target min-h-10 cursor-pointer rounded-lg border px-2 text-xs font-medium transition-colors',
+                      landscapeGeometry.photoAlign === opt.id
+                        ? 'border-primary bg-primary/15 text-display-gold'
+                        : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                    ]"
+                    @click="updateLandscapeGeometry({ photoAlign: opt.id })"
+                  >
+                    {{ opt.label }}
+                  </button>
+                </div>
+              </div>
+            </template>
           </div>
 
-          <!-- Zwijana specyfikacja wymiarów i stref bezpiecznych PNG dla grafika -->
+          <!-- Zwijana specyfikacja wymiarów i stref bezpiecznych PNG dla grafika (100% dynamiczna) -->
           <div class="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-surface-deep/75 p-3">
             <button
               type="button"
@@ -1197,7 +1585,7 @@ async function handleExitToDesktop(): Promise<void> {
               class="flex flex-col gap-2.5 border-t border-border/60 pt-3 text-xs text-muted-foreground"
             >
               <p class="rounded-lg border border-primary/35 bg-primary/10 px-3 py-2 text-xs text-foreground">
-                Okna na zdjęcia muszą być w 100% przezroczyste (<code class="font-mono text-display-gold">alpha = 0</code>).
+                Pobrany szablon PNG ma prawdziwe przezroczyste okna (<code class="font-mono text-display-gold">alpha = 0</code>), jasnozieloną przestrzeń ramki oraz czerwony pas stałego spadu {{ OUTER_BLEED_X_PX }} px (DNP).
               </p>
 
               <div class="overflow-x-auto">
@@ -1211,44 +1599,49 @@ async function handleExitToDesktop(): Promise<void> {
                   </thead>
                   <tbody class="divide-y divide-border/50">
                     <tr>
+                      <td class="py-1.5 pr-2 text-foreground">Spad zewnętrzny (stały DNP)</td>
+                      <td class="py-1.5 pr-2 font-mono">{{ OUTER_BLEED_X_PX }} px (wszystkie 4 krawędzie)</td>
+                      <td class="py-1.5">{{ pxToMm(OUTER_BLEED_X_PX) }} mm</td>
+                    </tr>
+                    <tr>
                       <td class="py-1.5 pr-2 text-foreground">Arkusz 2× 5×15 (pion)</td>
                       <td class="py-1.5 pr-2 font-mono">{{ SHEET_WIDTH_PX }} × {{ SHEET_HEIGHT_PX }} px</td>
                       <td class="py-1.5">{{ pxToMm(SHEET_WIDTH_PX) }} × {{ pxToMm(SHEET_HEIGHT_PX) }} mm</td>
                     </tr>
                     <tr>
                       <td class="py-1.5 pr-2 text-foreground">Linia cięcia gilotyny</td>
-                      <td class="py-1.5 pr-2 font-mono">x = {{ STRIP_CUT_X_PX }} px (przesunięcie +{{ STRIP_COPY_SHIFT_X_PX }} px)</td>
+                      <td class="py-1.5 pr-2 font-mono">x = {{ STRIP_CUT_X_PX }} px (kopia +{{ STRIP_COPY_SHIFT_X_PX }} px)</td>
                       <td class="py-1.5">{{ pxToMm(STRIP_CUT_X_PX) }} mm</td>
                     </tr>
-                    <tr>
-                      <td class="py-1.5 pr-2 text-foreground">Spad zewnętrzny / margines</td>
-                      <td class="py-1.5 pr-2 font-mono">{{ OUTER_BLEED_X_PX }} px / {{ VISIBLE_MARGIN_PX }} px (razem {{ SAFE_MARGIN_PX }} px)</td>
-                      <td class="py-1.5">{{ pxToMm(OUTER_BLEED_X_PX) }} / {{ pxToMm(VISIBLE_MARGIN_PX) }} mm</td>
+                    <tr v-if="activeStripSlot">
+                      <td class="py-1.5 pr-2 text-foreground">Okno zdjęcia 2×6 ({{ aspectRatioLabel(stripGeometry.aspectRatio, 'strips_2x6') }})</td>
+                      <td class="py-1.5 pr-2 font-mono">{{ activeStripSlot.width }} × {{ activeStripSlot.height }} px (odstęp {{ stripGeometry.gap }} px)</td>
+                      <td class="py-1.5">{{ pxToMm(activeStripSlot.width) }} × {{ pxToMm(activeStripSlot.height) }} mm</td>
                     </tr>
-                    <tr>
-                      <td class="py-1.5 pr-2 text-foreground">Okno zdjęcia 2×6 (×3)</td>
-                      <td class="py-1.5 pr-2 font-mono">{{ STRIP_SLOT_WIDTH_PX }} × {{ STRIP_SLOT_HEIGHT_PX }} px (odstęp {{ STRIP_GAP_PX }} px)</td>
-                      <td class="py-1.5">{{ pxToMm(STRIP_SLOT_WIDTH_PX) }} × {{ pxToMm(STRIP_SLOT_HEIGHT_PX) }} mm</td>
-                    </tr>
-                    <tr>
-                      <td class="py-1.5 pr-2 text-foreground">Pozycje X (lewy / prawy)</td>
-                      <td class="py-1.5 pr-2 font-mono">x = {{ STRIP_LEFT_ORIGIN_X_PX }} px / x = {{ STRIP_RIGHT_ORIGIN_X_PX }} px</td>
-                      <td class="py-1.5">{{ pxToMm(STRIP_LEFT_ORIGIN_X_PX) }} / {{ pxToMm(STRIP_RIGHT_ORIGIN_X_PX) }} mm</td>
+                    <tr v-if="activeStripSlot && activeStripRightSlot">
+                      <td class="py-1.5 pr-2 text-foreground">Pozycje X pasków (L / P)</td>
+                      <td class="py-1.5 pr-2 font-mono">x = {{ activeStripSlot.x }} / {{ activeStripRightSlot.x }} px (marg. {{ stripGeometry.marginX }}/{{ stripGeometry.marginY }})</td>
+                      <td class="py-1.5">{{ pxToMm(activeStripSlot.x) }} / {{ pxToMm(activeStripRightSlot.x) }} mm</td>
                     </tr>
                     <tr>
                       <td class="py-1.5 pr-2 text-foreground">Pozycje Y ({{ activeStripAlignCoordsSummary.alignLabel }})</td>
                       <td class="py-1.5 pr-2 font-mono">{{ activeStripAlignCoordsSummary.slotsY }}</td>
-                      <td class="py-1.5">0 px reszty</td>
+                      <td class="py-1.5">3 ujęcia</td>
                     </tr>
                     <tr>
                       <td class="py-1.5 pr-2 text-foreground">Arkusz 15×10 (poziom)</td>
                       <td class="py-1.5 pr-2 font-mono">{{ SHEET_LANDSCAPE_WIDTH_PX }} × {{ SHEET_LANDSCAPE_HEIGHT_PX }} px</td>
                       <td class="py-1.5">{{ pxToMm(SHEET_LANDSCAPE_WIDTH_PX) }} × {{ pxToMm(SHEET_LANDSCAPE_HEIGHT_PX) }} mm</td>
                     </tr>
+                    <tr v-if="activeLandscapeSlot">
+                      <td class="py-1.5 pr-2 text-foreground">Okno zdjęcia 15×10 ({{ aspectRatioLabel(landscapeGeometry.aspectRatio, 'portrait_4x6') }})</td>
+                      <td class="py-1.5 pr-2 font-mono">{{ activeLandscapeSlot.width }} × {{ activeLandscapeSlot.height }} px (x={{ activeLandscapeSlot.x }}, y={{ activeLandscapeSlot.y }})</td>
+                      <td class="py-1.5">{{ pxToMm(activeLandscapeSlot.width) }} × {{ pxToMm(activeLandscapeSlot.height) }} mm</td>
+                    </tr>
                     <tr>
-                      <td class="py-1.5 pr-2 text-foreground">Strefa bezpieczna 15×10</td>
-                      <td class="py-1.5 pr-2 font-mono">{{ SAFE_MARGIN_PX }} px od każdej krawędzi</td>
-                      <td class="py-1.5">{{ pxToMm(SAFE_MARGIN_PX) }} mm</td>
+                      <td class="py-1.5 pr-2 text-foreground">Marginesy 15×10 (L/P · G/D · dół)</td>
+                      <td class="py-1.5 pr-2 font-mono">{{ landscapeGeometry.marginX }} / {{ landscapeGeometry.marginY }} / +{{ landscapeGeometry.extraBottomMargin }} px</td>
+                      <td class="py-1.5">{{ pxToMm(landscapeGeometry.marginX) }} / {{ pxToMm(landscapeGeometry.marginY) }} / +{{ pxToMm(landscapeGeometry.extraBottomMargin) }} mm</td>
                     </tr>
                   </tbody>
                 </table>
@@ -1256,6 +1649,9 @@ async function handleExitToDesktop(): Promise<void> {
 
               <p class="text-[11px] leading-relaxed text-text-meta tabular-nums">
                 {{ activeStripAlignCoordsSummary.freeLabel }}
+              </p>
+              <p class="text-[11px] leading-relaxed text-text-meta tabular-nums">
+                {{ activeLandscapeFreeZonesSummary }}
               </p>
             </div>
           </div>

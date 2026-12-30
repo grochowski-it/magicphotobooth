@@ -1,16 +1,23 @@
 import { computed, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
+import { buildSheetPlan, type SheetPlan } from '@/domain/compositor'
 import {
   clampCopies,
   clampCountdownDelayMs,
   DEFAULT_AF_MODE,
   DEFAULT_CALIBRATION_SETTINGS,
+  DEFAULT_LANDSCAPE_GEOMETRY,
   DEFAULT_SLIDESHOW_IDLE_SECONDS,
-  DEFAULT_STRIP_VERTICAL_ALIGN,
+  DEFAULT_STRIP_GEOMETRY,
   getLayoutSpec,
+  normalizeLandscapeGeometry,
+  normalizeStripGeometry,
   type CameraAfMode,
+  type LandscapeGeometryConfig,
   type PrintLayout,
+  type SheetGeometryConfig,
   type SlideshowIdleSeconds,
+  type StripGeometryConfig,
   type StripVerticalAlign,
 } from '@/domain/types'
 import {
@@ -61,8 +68,8 @@ import {
   type RemoteServerInfo,
 } from '@/services/remote'
 import {
-  buildFrameVeilOverlay,
   bytesToBase64,
+  extractLandscapeSlotOverlay,
   extractStripSlotOverlays,
   normalizeStripFrameUpload,
   renderPrintSheet,
@@ -85,6 +92,8 @@ interface PersistedSettings {
   readonly countdownDelayMs?: number
   readonly selectedLayout?: PrintLayout
   readonly stripVerticalAlign?: StripVerticalAlign
+  readonly stripGeometry?: Partial<StripGeometryConfig>
+  readonly landscapeGeometry?: Partial<LandscapeGeometryConfig>
   readonly slideshowIdleSeconds?: SlideshowIdleSeconds
   readonly eventName?: string
   readonly autoPowerOffConfirmed?: boolean
@@ -110,6 +119,26 @@ function parsePersistedSlideshowIdleSeconds(value: unknown): SlideshowIdleSecond
   return value === 0 || value === 30 || value === 60 || value === 120 ? value : undefined
 }
 
+function parsePersistedStripGeometry(
+  value: unknown,
+  legacyAlign: StripVerticalAlign | undefined,
+): StripGeometryConfig | undefined {
+  if (typeof value === 'object' && value !== null) {
+    return normalizeStripGeometry(value as Partial<StripGeometryConfig>)
+  }
+  if (legacyAlign) {
+    return normalizeStripGeometry({ ...DEFAULT_STRIP_GEOMETRY, verticalAlign: legacyAlign })
+  }
+  return undefined
+}
+
+function parsePersistedLandscapeGeometry(value: unknown): LandscapeGeometryConfig | undefined {
+  if (typeof value === 'object' && value !== null) {
+    return normalizeLandscapeGeometry(value as Partial<LandscapeGeometryConfig>)
+  }
+  return undefined
+}
+
 function parsePersistedRecord(
   raw: string,
   includeDelay: boolean,
@@ -119,6 +148,9 @@ function parsePersistedRecord(
     return { settings: {}, legacyFrames: { frame4x6DataUrl: null, frame2x6DataUrl: null } }
   }
   const rec = parsed as Record<string, unknown>
+  const legacyAlign = parsePersistedStripVerticalAlign(rec.stripVerticalAlign)
+  const stripGeometry = parsePersistedStripGeometry(rec.stripGeometry, legacyAlign)
+  const landscapeGeometry = parsePersistedLandscapeGeometry(rec.landscapeGeometry)
   return {
     settings: {
       countdownDelayMs:
@@ -127,7 +159,9 @@ function parsePersistedRecord(
         rec.selectedLayout === 'portrait_4x6' || rec.selectedLayout === 'strips_2x6'
           ? rec.selectedLayout
           : undefined,
-      stripVerticalAlign: parsePersistedStripVerticalAlign(rec.stripVerticalAlign),
+      stripVerticalAlign: stripGeometry?.verticalAlign ?? legacyAlign,
+      stripGeometry,
+      landscapeGeometry,
       slideshowIdleSeconds: parsePersistedSlideshowIdleSeconds(rec.slideshowIdleSeconds),
       eventName: typeof rec.eventName === 'string' ? rec.eventName : undefined,
       autoPowerOffConfirmed:
@@ -314,9 +348,28 @@ export const useSettingsStore = defineStore('settings', () => {
   const selectedLayout = shallowRef<PrintLayout>(
     initial.selectedLayout ?? DEFAULT_CALIBRATION_SETTINGS.selectedLayout,
   )
-  const stripVerticalAlign = shallowRef<StripVerticalAlign>(
-    initial.stripVerticalAlign ?? DEFAULT_STRIP_VERTICAL_ALIGN,
+  const stripGeometry = shallowRef<StripGeometryConfig>(
+    normalizeStripGeometry(
+      initial.stripGeometry ??
+        (initial.stripVerticalAlign ? { verticalAlign: initial.stripVerticalAlign } : undefined),
+    ),
   )
+  const landscapeGeometry = shallowRef<LandscapeGeometryConfig>(
+    normalizeLandscapeGeometry(initial.landscapeGeometry),
+  )
+  const stripVerticalAlign = computed<StripVerticalAlign>(() => stripGeometry.value.verticalAlign)
+  const sheetGeometryOptions = computed<SheetGeometryConfig>(() => ({
+    strip: stripGeometry.value,
+    landscape: landscapeGeometry.value,
+  }))
+  const stripSheetPlan = computed<SheetPlan | null>(() => {
+    const res = buildSheetPlan('strips_2x6', 3, { strip: stripGeometry.value })
+    return res.ok ? res.value : null
+  })
+  const landscapeSheetPlan = computed<SheetPlan | null>(() => {
+    const res = buildSheetPlan('portrait_4x6', 1, { landscape: landscapeGeometry.value })
+    return res.ok ? res.value : null
+  })
   const slideshowIdleSeconds = shallowRef<SlideshowIdleSeconds>(
     initial.slideshowIdleSeconds ?? DEFAULT_SLIDESHOW_IDLE_SECONDS,
   )
@@ -334,6 +387,7 @@ export const useSettingsStore = defineStore('settings', () => {
     pendingLegacyFrames?.frame2x6DataUrl ?? null,
   )
   const frame2x6IsBuiltInMock = shallowRef<boolean>(initial.frame2x6IsBuiltInMock ?? false)
+  const frame4x6SlotColorUrl = shallowRef<string | null>(null)
   const frame4x6VeilUrl = shallowRef<string | null>(null)
   const stripSlotColorUrls = shallowRef<readonly [string, string, string] | null>(null)
   const stripSlotVeilUrls = shallowRef<
@@ -397,12 +451,14 @@ export const useSettingsStore = defineStore('settings', () => {
     const gen = ++frame4x6OverlayGen
     const url = frame4x6DataUrl.value
     if (!url) {
+      frame4x6SlotColorUrl.value = null
       frame4x6VeilUrl.value = null
       return
     }
-    const veil = await buildFrameVeilOverlay(url, 922, 620)
+    const overlay = await extractLandscapeSlotOverlay(url, { landscape: landscapeGeometry.value })
     if (gen !== frame4x6OverlayGen) return
-    frame4x6VeilUrl.value = veil
+    frame4x6SlotColorUrl.value = overlay?.colorUrl ?? url
+    frame4x6VeilUrl.value = overlay?.veilUrl ?? null
   }
 
   async function recomputeFrame2x6Overlays(): Promise<void> {
@@ -413,7 +469,7 @@ export const useSettingsStore = defineStore('settings', () => {
       stripSlotVeilUrls.value = null
       return
     }
-    const overlays = await extractStripSlotOverlays(url, stripVerticalAlign.value)
+    const overlays = await extractStripSlotOverlays(url, { strip: stripGeometry.value })
     if (gen !== frame2x6OverlayGen) return
     if (!overlays) {
       stripSlotColorUrls.value = null
@@ -449,7 +505,9 @@ export const useSettingsStore = defineStore('settings', () => {
     const res = writePersistedSettings({
       countdownDelayMs: countdownDelayMs.value,
       selectedLayout: selectedLayout.value,
-      stripVerticalAlign: stripVerticalAlign.value,
+      stripVerticalAlign: stripGeometry.value.verticalAlign,
+      stripGeometry: stripGeometry.value,
+      landscapeGeometry: landscapeGeometry.value,
       slideshowIdleSeconds: slideshowIdleSeconds.value,
       eventName: eventName.value,
       autoPowerOffConfirmed: autoPowerOffConfirmed.value,
@@ -492,15 +550,60 @@ export const useSettingsStore = defineStore('settings', () => {
     persist()
   }
 
-  function setStripVerticalAlign(align: StripVerticalAlign): void {
-    if (stripVerticalAlign.value === align) return
-    stripVerticalAlign.value = align
+  function updateStripGeometry(patch: Partial<StripGeometryConfig>): void {
+    const prev = stripGeometry.value
+    const next = normalizeStripGeometry({ ...prev, ...patch })
+    if (
+      prev.aspectRatio === next.aspectRatio &&
+      prev.marginX === next.marginX &&
+      prev.marginY === next.marginY &&
+      prev.gap === next.gap &&
+      prev.verticalAlign === next.verticalAlign
+    ) {
+      return
+    }
+    const alignOnlyChanged =
+      prev.verticalAlign !== next.verticalAlign &&
+      next.aspectRatio === DEFAULT_STRIP_GEOMETRY.aspectRatio &&
+      next.marginX === DEFAULT_STRIP_GEOMETRY.marginX &&
+      next.marginY === DEFAULT_STRIP_GEOMETRY.marginY &&
+      next.gap === DEFAULT_STRIP_GEOMETRY.gap
+    stripGeometry.value = next
     persist(true)
-    if (frame2x6IsBuiltInMock.value && frame2x6DataUrl.value) {
+    if (alignOnlyChanged && frame2x6IsBuiltInMock.value && frame2x6DataUrl.value) {
       void loadMockFrameForLayout('strips_2x6')
     } else {
       void recomputeFrame2x6Overlays()
     }
+  }
+
+  function resetStripGeometry(): void {
+    updateStripGeometry({ ...DEFAULT_STRIP_GEOMETRY })
+  }
+
+  function setStripVerticalAlign(align: StripVerticalAlign): void {
+    updateStripGeometry({ verticalAlign: align })
+  }
+
+  function updateLandscapeGeometry(patch: Partial<LandscapeGeometryConfig>): void {
+    const prev = landscapeGeometry.value
+    const next = normalizeLandscapeGeometry({ ...prev, ...patch })
+    if (
+      prev.aspectRatio === next.aspectRatio &&
+      prev.marginX === next.marginX &&
+      prev.marginY === next.marginY &&
+      prev.extraBottomMargin === next.extraBottomMargin &&
+      prev.photoAlign === next.photoAlign
+    ) {
+      return
+    }
+    landscapeGeometry.value = next
+    persist(true)
+    void recomputeFrame4x6Overlays()
+  }
+
+  function resetLandscapeGeometry(): void {
+    updateLandscapeGeometry({ ...DEFAULT_LANDSCAPE_GEOMETRY })
   }
 
   function setSlideshowIdleSeconds(seconds: SlideshowIdleSeconds): void {
@@ -1172,7 +1275,7 @@ export const useSettingsStore = defineStore('settings', () => {
         layout,
         urls,
         getFrameForLayout(layout),
-        stripVerticalAlign.value,
+        sheetGeometryOptions.value,
       )
       if (!composed.ok) {
         setSettingsError(composed.error)
@@ -1205,7 +1308,12 @@ export const useSettingsStore = defineStore('settings', () => {
     countdownSeconds,
     copies,
     selectedLayout,
+    stripGeometry,
+    landscapeGeometry,
     stripVerticalAlign,
+    sheetGeometryOptions,
+    stripSheetPlan,
+    landscapeSheetPlan,
     slideshowIdleSeconds,
     eventName,
     autoPowerOffConfirmed,
@@ -1213,6 +1321,7 @@ export const useSettingsStore = defineStore('settings', () => {
     useAutofocus,
     frame4x6DataUrl,
     frame2x6DataUrl,
+    frame4x6SlotColorUrl,
     frame4x6VeilUrl,
     stripSlotColorUrls,
     stripSlotVeilUrls,
@@ -1243,6 +1352,10 @@ export const useSettingsStore = defineStore('settings', () => {
     decrementCopies,
     setSelectedLayout,
     setStripVerticalAlign,
+    updateStripGeometry,
+    resetStripGeometry,
+    updateLandscapeGeometry,
+    resetLandscapeGeometry,
     setSlideshowIdleSeconds,
     setAutoPowerOffConfirmed,
     loadMockFrameForLayout,

@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { buildSheetPlan, OUTER_BLEED_X_PX, OUTER_BLEED_Y_PX } from '@/domain/compositor'
 import {
   buildFrameTemplateFilename,
+  drawFrameTemplateToContext,
   patchPngDpi,
+  TEMPLATE_FRAME_LIGHT_GREEN,
 } from '@/services/frameTemplateGenerator'
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
@@ -161,13 +164,18 @@ describe('frameTemplateGenerator (PNG pHYs 300 DPI & filenames)', () => {
     expect(Array.from(res)).toEqual(Array.from(nonPng))
   })
 
-  it('builds canonical Polish 300 DPI template filenames for all 4 layout/alignment variants', () => {
+  it('builds canonical Polish 300 DPI template filenames for default and custom aspect ratios', () => {
     expect(buildFrameTemplateFilename('portrait_4x6', 'top')).toBe(
       'szablon-ramki-15x10-300dpi.png',
     )
     expect(buildFrameTemplateFilename('portrait_4x6', 'center')).toBe(
       'szablon-ramki-15x10-300dpi.png',
     )
+    expect(
+      buildFrameTemplateFilename('portrait_4x6', {
+        landscape: { aspectRatio: '4:3', marginX: 32, marginY: 32, extraBottomMargin: 0, photoAlign: 'center' },
+      }),
+    ).toBe('szablon-ramki-15x10-4x3-300dpi.png')
     expect(buildFrameTemplateFilename('strips_2x6', 'top')).toBe(
       'szablon-ramki-2x6-gora-300dpi.png',
     )
@@ -177,5 +185,150 @@ describe('frameTemplateGenerator (PNG pHYs 300 DPI & filenames)', () => {
     expect(buildFrameTemplateFilename('strips_2x6', 'bottom')).toBe(
       'szablon-ramki-2x6-dol-300dpi.png',
     )
+    expect(
+      buildFrameTemplateFilename('strips_2x6', {
+        strip: { aspectRatio: '16:9', marginX: 32, marginY: 32, gap: 20, verticalAlign: 'bottom' },
+      }),
+    ).toBe('szablon-ramki-2x6-16x9-dol-300dpi.png')
+  })
+
+  it('draws light-green printable frame space and clears every photo slot LAST for true alpha=0 transparency', () => {
+    interface Op {
+      readonly kind: 'fillRect' | 'clearRect' | 'strokeRect' | 'fillText'
+      readonly x: number
+      readonly y: number
+      readonly w: number
+      readonly h: number
+      readonly fillStyle?: string
+    }
+
+    function createRecordingContext(): {
+      readonly ctx: CanvasRenderingContext2D
+      readonly ops: Op[]
+    } {
+      const ops: Op[] = []
+      const state = { fillStyle: '', strokeStyle: '', lineWidth: 1, font: '' }
+      const ctx = {
+        get fillStyle() {
+          return state.fillStyle
+        },
+        set fillStyle(val: string) {
+          state.fillStyle = val
+        },
+        get strokeStyle() {
+          return state.strokeStyle
+        },
+        set strokeStyle(val: string) {
+          state.strokeStyle = val
+        },
+        get lineWidth() {
+          return state.lineWidth
+        },
+        set lineWidth(val: number) {
+          state.lineWidth = val
+        },
+        get font() {
+          return state.font
+        },
+        set font(val: string) {
+          state.font = val
+        },
+        textAlign: 'left',
+        textBaseline: 'alphabetic',
+        save() {},
+        restore() {},
+        beginPath() {},
+        closePath() {},
+        moveTo() {},
+        lineTo() {},
+        quadraticCurveTo() {},
+        rect() {},
+        clip() {},
+        stroke() {},
+        fill() {},
+        setLineDash() {},
+        translate() {},
+        rotate() {},
+        measureText: (t: string) => ({ width: t.length * 8 }),
+        fillRect(x: number, y: number, w: number, h: number) {
+          ops.push({ kind: 'fillRect', x, y, w, h, fillStyle: state.fillStyle })
+        },
+        clearRect(x: number, y: number, w: number, h: number) {
+          ops.push({ kind: 'clearRect', x, y, w, h })
+        },
+        strokeRect(x: number, y: number, w: number, h: number) {
+          ops.push({ kind: 'strokeRect', x, y, w, h })
+        },
+        fillText(_text: string, x: number, y: number) {
+          ops.push({ kind: 'fillText', x, y, w: 0, h: 0 })
+        },
+      } as unknown as CanvasRenderingContext2D
+      return { ctx, ops }
+    }
+
+    // 1. Dynamic 2x6 strips (16:9)
+    const stripPlanRes = buildSheetPlan('strips_2x6', 3, {
+      strip: { aspectRatio: '16:9', marginX: 40, marginY: 36, gap: 24, verticalAlign: 'top' },
+    })
+    expect(stripPlanRes.ok).toBe(true)
+    if (stripPlanRes.ok) {
+      const { ctx, ops } = createRecordingContext()
+      drawFrameTemplateToContext(ctx, stripPlanRes.value)
+
+      const lightGreenFill = ops.find(
+        (op) => op.kind === 'fillRect' && op.fillStyle === TEMPLATE_FRAME_LIGHT_GREEN,
+      )
+      expect(lightGreenFill).toEqual({
+        kind: 'fillRect',
+        x: OUTER_BLEED_X_PX,
+        y: OUTER_BLEED_Y_PX,
+        w: stripPlanRes.value.width - OUTER_BLEED_X_PX * 2,
+        h: stripPlanRes.value.height - OUTER_BLEED_Y_PX * 2,
+        fillStyle: TEMPLATE_FRAME_LIGHT_GREEN,
+      })
+
+      // Final 6 operations MUST be the 6 exact photo-slot clearRect calls (zero pixels drawn on top!)
+      const trailingOps = ops.slice(-6)
+      expect(trailingOps.map((op) => ({ kind: op.kind, x: op.x, y: op.y, w: op.w, h: op.h }))).toEqual(
+        stripPlanRes.value.slots.map((s) => ({
+          kind: 'clearRect',
+          x: s.dest.x,
+          y: s.dest.y,
+          w: s.dest.width,
+          h: s.dest.height,
+        })),
+      )
+    }
+
+    // 2. Dynamic 15x10 landscape with Polaroid bottom band + 4:3 aspect ratio
+    const landPlanRes = buildSheetPlan('portrait_4x6', 1, {
+      landscape: {
+        aspectRatio: '4:3',
+        marginX: 36,
+        marginY: 36,
+        extraBottomMargin: 160,
+        photoAlign: 'center',
+      },
+    })
+    expect(landPlanRes.ok).toBe(true)
+    if (landPlanRes.ok) {
+      const { ctx, ops } = createRecordingContext()
+      drawFrameTemplateToContext(ctx, landPlanRes.value)
+
+      const lightGreenFill = ops.find(
+        (op) => op.kind === 'fillRect' && op.fillStyle === TEMPLATE_FRAME_LIGHT_GREEN,
+      )
+      expect(lightGreenFill).toBeDefined()
+
+      const lastOp = ops[ops.length - 1]
+      const slot = landPlanRes.value.slots[0]!.dest
+      expect(lastOp).toEqual({
+        kind: 'clearRect',
+        x: slot.x,
+        y: slot.y,
+        w: slot.width,
+        h: slot.height,
+      })
+    }
   })
 })

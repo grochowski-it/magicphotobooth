@@ -8,16 +8,14 @@ import {
   SHEET_HEIGHT_PX,
   SHEET_WIDTH_PX,
   STRIP_CUT_X_PX,
-  STRIP_SLOT_HEIGHT_PX,
-  STRIP_SLOT_WIDTH_PX,
   STRIP_VISIBLE_HEIGHT_PX,
   STRIP_VISIBLE_WIDTH_PX,
+  type SheetPlanOptions,
 } from '@/domain/compositor'
 import { err, ok, type Result } from '@/domain/result'
 import {
   DEFAULT_STRIP_VERTICAL_ALIGN,
   type PrintLayout,
-  type StripVerticalAlign,
 } from '@/domain/types'
 
 export interface ComposedSheet {
@@ -33,6 +31,11 @@ export interface ComposedSheet {
 export interface StripSlotOverlays {
   readonly colorUrls: readonly [string, string, string]
   readonly veilUrls: readonly [string | null, string | null, string | null]
+}
+
+export interface LandscapeSlotOverlay {
+  readonly colorUrl: string
+  readonly veilUrl: string | null
 }
 
 const JPEG_QUALITY = 0.95
@@ -448,27 +451,100 @@ export async function buildFrameVeilOverlay(
 }
 
 /**
+ * Crops the active photo window from a `portrait_4x6` (15×10 cm) PNG frame according to
+ * `buildSheetPlan()` so Live View (thresholded veil) and Review (full color) stay 100% WYSIWYG
+ * for both full-bleed and bordered / custom aspect-ratio landscape layouts.
+ */
+export async function extractLandscapeSlotOverlay(
+  frame4x6Url: string,
+  options?: SheetPlanOptions,
+): Promise<LandscapeSlotOverlay | null> {
+  if (typeof document === 'undefined') {
+    return null
+  }
+  const planRes = buildSheetPlan('portrait_4x6', 1, options)
+  if (!planRes.ok) {
+    return null
+  }
+  const plan = planRes.value
+  const slot = plan.slots[0]
+  if (!slot || slot.dest.width <= 0 || slot.dest.height <= 0) {
+    return null
+  }
+
+  let canvas: HTMLCanvasElement | null = null
+  try {
+    const img = await loadImage(frame4x6Url)
+    if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+      return null
+    }
+    const scaleX = img.naturalWidth / plan.width
+    const scaleY = img.naturalHeight / plan.height
+
+    const maxPreviewEdge = 960
+    const downscale = Math.min(1, maxPreviewEdge / Math.max(slot.dest.width, slot.dest.height))
+    const outW = Math.max(1, Math.round(slot.dest.width * downscale))
+    const outH = Math.max(1, Math.round(slot.dest.height * downscale))
+
+    canvas = document.createElement('canvas')
+    canvas.width = outW
+    canvas.height = outH
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      return null
+    }
+
+    ctx.clearRect(0, 0, outW, outH)
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    ctx.drawImage(
+      img,
+      slot.dest.x * scaleX,
+      slot.dest.y * scaleY,
+      slot.dest.width * scaleX,
+      slot.dest.height * scaleY,
+      0,
+      0,
+      outW,
+      outH,
+    )
+    const colorUrl = canvas.toDataURL('image/png')
+    const veilUrl = buildThresholdedFrameVeil(canvas)
+    return { colorUrl, veilUrl }
+  } catch {
+    return null
+  } finally {
+    if (canvas) {
+      canvas.width = 0
+      canvas.height = 0
+    }
+  }
+}
+
+/**
  * Crops the 3 photo slots of the left 5×15 strip from a full `1240 × 1844` 2×6 PNG frame
- * (proportionally to `img.naturalWidth/Height` using `buildSheetPlan`) into `532 × 418`
+ * (proportionally to `img.naturalWidth/Height` using `buildSheetPlan`) into dynamic slot-sized
  * full-color Review overlays AND thresholded Live View veil overlays.
  */
 export async function extractStripSlotOverlays(
   frame2x6Url: string,
-  align: StripVerticalAlign,
+  options: SheetPlanOptions = DEFAULT_STRIP_VERTICAL_ALIGN,
 ): Promise<StripSlotOverlays | null> {
   if (typeof document === 'undefined') {
     return null
   }
-  const planRes = buildSheetPlan('strips_2x6', 3, align)
+  const planRes = buildSheetPlan('strips_2x6', 3, options)
   if (!planRes.ok) {
     return null
   }
   const plan = planRes.value
   const leftSlots = plan.slots.slice(0, 3)
-  if (leftSlots.length !== 3) {
+  const firstSlot = leftSlots[0]
+  if (leftSlots.length !== 3 || !firstSlot) {
     return null
   }
 
+  let canvas: HTMLCanvasElement | null = null
   try {
     const img = await loadImage(frame2x6Url)
     if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
@@ -480,16 +556,18 @@ export async function extractStripSlotOverlays(
     const colorList: string[] = []
     const veilList: (string | null)[] = []
 
-    const canvas = document.createElement('canvas')
-    canvas.width = STRIP_SLOT_WIDTH_PX
-    canvas.height = STRIP_SLOT_HEIGHT_PX
+    const outW = Math.max(1, Math.round(firstSlot.dest.width))
+    const outH = Math.max(1, Math.round(firstSlot.dest.height))
+    canvas = document.createElement('canvas')
+    canvas.width = outW
+    canvas.height = outH
     const ctx = canvas.getContext('2d')
     if (!ctx) {
       return null
     }
 
     for (const slot of leftSlots) {
-      ctx.clearRect(0, 0, STRIP_SLOT_WIDTH_PX, STRIP_SLOT_HEIGHT_PX)
+      ctx.clearRect(0, 0, outW, outH)
       ctx.imageSmoothingEnabled = true
       ctx.imageSmoothingQuality = 'high'
       ctx.drawImage(
@@ -500,8 +578,8 @@ export async function extractStripSlotOverlays(
         slot.dest.height * scaleY,
         0,
         0,
-        STRIP_SLOT_WIDTH_PX,
-        STRIP_SLOT_HEIGHT_PX,
+        outW,
+        outH,
       )
       colorList.push(canvas.toDataURL('image/png'))
       veilList.push(buildThresholdedFrameVeil(canvas))
@@ -513,6 +591,11 @@ export async function extractStripSlotOverlays(
     }
   } catch {
     return null
+  } finally {
+    if (canvas) {
+      canvas.width = 0
+      canvas.height = 0
+    }
   }
 }
 
@@ -525,9 +608,9 @@ export async function renderPrintSheet(
   layout: PrintLayout,
   photoUrls: readonly string[],
   frameOverlayUrl?: string | null,
-  stripVerticalAlign: StripVerticalAlign = DEFAULT_STRIP_VERTICAL_ALIGN,
+  options: SheetPlanOptions = DEFAULT_STRIP_VERTICAL_ALIGN,
 ): Promise<Result<ComposedSheet, string>> {
-  const planResult = buildSheetPlan(layout, photoUrls.length, stripVerticalAlign)
+  const planResult = buildSheetPlan(layout, photoUrls.length, options)
   if (!planResult.ok) {
     return err(
       planResult.error.kind === 'shot_count_mismatch'
