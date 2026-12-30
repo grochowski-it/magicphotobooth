@@ -26,22 +26,46 @@ if ($msvcVer -and $sdkVer) {
 }
 
 $csproj = Join-Path $repoRoot "camera-cli\MagicPhotoboothCamera.csproj"
-& $dotnet restore $csproj --source https://api.nuget.org/v3/index.json -r win-x64
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$assetsPath = Join-Path $repoRoot "camera-cli\obj\project.assets.json"
+$restoreNeeded = -not (Test-Path $assetsPath)
 
-& $dotnet publish $csproj -c Release -r win-x64 --no-restore
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-# Hard Zero-LGPL verification gate: confirm NativeAOT tree-shaker stripped 100% of LibUsbDotNet
-$objPath = Join-Path $repoRoot "camera-cli\obj\Release\net10.0-windows\win-x64\native\magicphotobooth-camera.obj"
-if ($dumpbin -and (Test-Path $dumpbin) -and (Test-Path $objPath)) {
-    $lgplHits = & $dumpbin /symbols $objPath | Select-String -Pattern "LibUsb|libusb"
-    if ($lgplHits) {
-        Write-Error "ZERO-LGPL GATE FAILED: LibUsbDotNet symbols found in NativeAOT object!"
-        exit 1
+if (-not $restoreNeeded) {
+    & $dotnet publish $csproj -c Release -r win-x64 --no-restore
+    if ($LASTEXITCODE -ne 0) {
+        Write-Output "Cached publish failed; attempting online NuGet restore..."
+        $restoreNeeded = $true
     }
-    Write-Output "Zero-LGPL gate PASS: 0 LibUsb symbols linked in NativeAOT binary."
 }
+
+if ($restoreNeeded) {
+    & $dotnet restore $csproj --source https://api.nuget.org/v3/index.json -r win-x64
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    & $dotnet publish $csproj -c Release -r win-x64 --no-restore
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+# Hard fail-closed Zero-LGPL verification gate: confirm NativeAOT tree-shaker stripped 100% of LibUsbDotNet
+$objPath = Join-Path $repoRoot "camera-cli\obj\Release\net10.0-windows\win-x64\native\magicphotobooth-camera.obj"
+if (-not $dumpbin -or -not (Test-Path $dumpbin)) {
+    Write-Error "ZERO-LGPL GATE FAILED: dumpbin.exe not found (cannot verify absence of LGPL symbols)."
+    exit 1
+}
+if (-not (Test-Path $objPath)) {
+    Write-Error "ZERO-LGPL GATE FAILED: NativeAOT object file not found at $objPath."
+    exit 1
+}
+$dumpbinOut = & $dumpbin /symbols $objPath
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "ZERO-LGPL GATE FAILED: dumpbin.exe exited with code $LASTEXITCODE."
+    exit 1
+}
+$lgplHits = $dumpbinOut | Select-String -Pattern "LibUsb|libusb"
+if ($lgplHits) {
+    Write-Error "ZERO-LGPL GATE FAILED: LibUsbDotNet symbols found in NativeAOT object!"
+    exit 1
+}
+Write-Output "Zero-LGPL gate PASS: 0 LibUsb symbols linked in NativeAOT binary."
 
 $published = Join-Path $repoRoot "camera-cli\bin\Release\net10.0-windows\win-x64\publish\magicphotobooth-camera.exe"
 $destDir = Join-Path $repoRoot "src-tauri\binaries"

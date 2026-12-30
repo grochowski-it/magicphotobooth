@@ -1,6 +1,5 @@
 mod archive;
 mod camera;
-mod denoise;
 mod diagnostics;
 mod error;
 mod hotspot;
@@ -32,9 +31,7 @@ use crate::error::CommandError;
 use crate::hotspot::{HotspotController, HotspotStatus};
 use crate::mdns::MdnsAdvertiser;
 use crate::orchestrator::{
-    OrchestrationReport, ensure_camera_backend_ready, get_windows_autostart,
-    kill_camera_sidecar_sync, set_windows_autostart, shutdown_camera_backend,
-    soft_restart_camera_backend,
+    OrchestrationReport, SidecarSupervisor, get_windows_autostart, set_windows_autostart,
 };
 use crate::printer::{
     DEFAULT_PRINTER_QUEUE_NAME, DirectPrinterStatus, HfpFolderStatus, HfpFolders, PrintJobResult,
@@ -227,7 +224,7 @@ async fn camera_captured_image(
     archive_event: State<'_, ArchiveEventState>,
     diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
     filename: String,
-    auto_denoise: Option<bool>,
+    _auto_denoise: Option<bool>,
 ) -> Result<Response, CommandError> {
     let bytes = camera.fetch_captured_image(&filename).await?;
     let event_name = archive_event.0.lock().await.clone();
@@ -236,28 +233,14 @@ async fn camera_captured_image(
         &today_date_prefix(),
         &event_name,
     );
-    let should_denoise = auto_denoise.unwrap_or(true);
-    let raw_bytes_for_archive = bytes.clone();
-    let denoise_input = should_denoise.then(|| bytes.clone());
 
-    // Archive untouched 5184×3456 RAW JPEG and run ISO-adaptive denoise concurrently.
-    let (archive_res, denoise_res) = tokio::join!(
-        save_archive_jpeg(
-            PathBuf::from(paths.raw_dir),
-            "raw".to_owned(),
-            raw_bytes_for_archive,
-        ),
-        async move {
-            let input = denoise_input?;
-            let task_res =
-                tauri::async_runtime::spawn_blocking(move || denoise::denoise_jpeg_bytes(&input))
-                    .await;
-            Some(match task_res {
-                Ok(inner) => inner,
-                Err(err) => Err(format!("denoise worker task failed: {err}")),
-            })
-        }
-    );
+    // Archive untouched full-resolution 5184×3456 RAW JPEG directly without lossy re-encoding.
+    let archive_res = save_archive_jpeg(
+        PathBuf::from(paths.raw_dir),
+        "raw".to_owned(),
+        bytes.clone(),
+    )
+    .await;
 
     if let Err(err) = archive_res {
         diagnostics.lock().await.push(
@@ -267,30 +250,7 @@ async fn camera_captured_image(
         );
     }
 
-    let response_bytes = match denoise_res {
-        Some(Ok(outcome)) => {
-            log::info!(
-                "denoise: applied={} iso={:?} dims={}x{} elapsed={}ms",
-                outcome.applied,
-                outcome.iso,
-                outcome.width,
-                outcome.height,
-                outcome.elapsed_ms
-            );
-            outcome.bytes
-        }
-        Some(Err(err)) => {
-            diagnostics.lock().await.push(
-                DiagnosticLevel::Warn,
-                "denoise",
-                format!("Odszumianie Auto ISO pominięte (użyto oryginału): {err}"),
-            );
-            bytes
-        }
-        None => bytes,
-    };
-
-    Ok(Response::new(response_bytes))
+    Ok(Response::new(bytes))
 }
 
 #[tauri::command]
@@ -547,9 +507,10 @@ async fn diagnostics_resolve_entry(
 async fn orchestrator_ensure_camera(
     app: AppHandle,
     camera: State<'_, CameraClient>,
+    sidecar: State<'_, Arc<SidecarSupervisor>>,
     diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
 ) -> Result<OrchestrationReport, CommandError> {
-    let report = ensure_camera_backend_ready(&camera).await;
+    let report = sidecar.ensure_ready(&camera).await;
     diagnostics.lock().await.push(
         if report.dcc_reachable {
             DiagnosticLevel::Info
@@ -569,6 +530,7 @@ async fn orchestrator_ensure_camera(
 async fn orchestrator_soft_restart_camera(
     app: AppHandle,
     camera: State<'_, CameraClient>,
+    sidecar: State<'_, Arc<SidecarSupervisor>>,
     diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
 ) -> Result<OrchestrationReport, CommandError> {
     diagnostics.lock().await.push(
@@ -576,7 +538,7 @@ async fn orchestrator_soft_restart_camera(
         "orchestrator",
         "Operator uruchomił miękki restart aparatu (bezokienkowy demon WPD)".to_owned(),
     );
-    let report = soft_restart_camera_backend(&camera).await;
+    let report = sidecar.soft_restart(&camera).await;
     diagnostics.lock().await.push(
         if report.dcc_reachable {
             DiagnosticLevel::Info
@@ -802,10 +764,11 @@ async fn hotspot_regenerate_passphrase(
 async fn orchestrator_exit_to_desktop(
     app: AppHandle,
     camera: State<'_, CameraClient>,
+    sidecar: State<'_, Arc<SidecarSupervisor>>,
     hotspot: State<'_, Arc<HotspotController>>,
 ) -> Result<(), CommandError> {
     let _ = hotspot.stop().await;
-    shutdown_camera_backend(&camera).await;
+    sidecar.shutdown(&camera).await;
     app.exit(0);
     Ok(())
 }
@@ -857,18 +820,35 @@ pub fn run() {
         .manage(MdnsSlotState(mdns_slot))
         .manage(preflight_alerts)
         .setup(move |app| {
+            let mut log_builder = tauri_plugin_log::Builder::default()
+                .level(log::LevelFilter::Info)
+                .max_file_size(2_000_000)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(5))
+                .clear_targets()
+                .target(tauri_plugin_log::Target::new(
+                    tauri_plugin_log::TargetKind::LogDir {
+                        file_name: Some("magicphotobooth".to_owned()),
+                    },
+                ));
             if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
+                log_builder = log_builder.target(tauri_plugin_log::Target::new(
+                    tauri_plugin_log::TargetKind::Stdout,
+                ));
             }
+            app.handle().plugin(log_builder.build())?;
 
             let app_data_dir = app
                 .path()
                 .app_local_data_dir()
                 .unwrap_or_else(|_| fallback_app_data_dir());
+            let sidecar_log_dir = app
+                .path()
+                .app_log_dir()
+                .unwrap_or_else(|_| app_data_dir.join("logs"));
+            let sidecar_supervisor = Arc::new(SidecarSupervisor::new(Some(sidecar_log_dir)));
+            let sidecar_for_boot = Arc::clone(&sidecar_supervisor);
+            app.manage(sidecar_supervisor);
+
             let tls_dir = app_data_dir.join("tls");
             let hotspot_controller = Arc::new(HotspotController::new(
                 app_data_dir.join("hotspot.json"),
@@ -934,7 +914,7 @@ pub fn run() {
             // ZERO-GUI background boot: ensure headless WPD camera sidecar starts silently & keep focus.
             let boot_app_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let report = ensure_camera_backend_ready(&camera_for_boot).await;
+                let report = sidecar_for_boot.ensure_ready(&camera_for_boot).await;
                 diagnostics_for_boot.lock().await.push(
                     if report.dcc_reachable {
                         DiagnosticLevel::Info
@@ -1017,7 +997,9 @@ pub fn run() {
             {
                 adv.shutdown();
             }
-            kill_camera_sidecar_sync();
+            if let Some(sidecar) = app_handle.try_state::<Arc<SidecarSupervisor>>() {
+                sidecar.shutdown_sync();
+            }
         }
     });
 }

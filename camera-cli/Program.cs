@@ -357,13 +357,6 @@ internal static class Program
             cts.Cancel();
         };
 
-        await using var manager = new CameraSessionManager();
-        // Best-effort initial connect (daemon stays up and auto-reconnects if camera is plugged later).
-        _ = await manager.EnsureConnectedAsync(cts.Token);
-
-        // Background watchdog: auto-reconnect on USB replug & periodic keep-alive so body stays awake.
-        _ = Task.Run(() => manager.RunWatchdogLoopAsync(cts.Token), cts.Token);
-
         var listener = new TcpListener(IPAddress.Loopback, port);
         try
         {
@@ -374,6 +367,13 @@ internal static class Program
             Console.Error.WriteLine($"Failed to bind 127.0.0.1:{port}: {ex.Message}");
             return 1;
         }
+
+        await using var manager = new CameraSessionManager();
+        var activeClients = new ConcurrentDictionary<long, Task>();
+        long clientSeq = 0;
+
+        // Bind :5513 BEFORE opening WPD USB so callers immediately see /health instead of dual-spawning.
+        Task watchdogTask = Task.Run(() => manager.RunWatchdogLoopAsync(cts.Token));
 
         Console.WriteLine($"magicphotobooth-camera daemon listening on http://127.0.0.1:{port}");
         try
@@ -390,12 +390,39 @@ internal static class Program
                     break;
                 }
 
-                _ = Task.Run(() => HandleHttpClientAsync(client, manager, cts), cts.Token);
+                long id = Interlocked.Increment(ref clientSeq);
+                var doneTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                activeClients[id] = doneTcs.Task;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await HandleHttpClientAsync(client, manager, cts);
+                    }
+                    finally
+                    {
+                        activeClients.TryRemove(id, out _);
+                        doneTcs.TrySetResult();
+                    }
+                });
             }
         }
         finally
         {
             listener.Stop();
+            cts.Cancel();
+
+            // Wait briefly for watchdog & in-flight HTTP handlers before disposing CameraSessionManager._gate.
+            var pending = new List<Task> { watchdogTask };
+            pending.AddRange(activeClients.Values);
+            try
+            {
+                await Task.WhenAll(pending).WaitAsync(TimeSpan.FromMilliseconds(1500));
+            }
+            catch
+            {
+                // Bounded shutdown wait elapsed or tasks cancelled.
+            }
         }
 
         return 0;
@@ -408,61 +435,84 @@ internal static class Program
     {
         using (client)
         {
-            client.ReceiveTimeout = 10_000;
-            client.SendTimeout = 15_000;
-            await using var stream = client.GetStream();
-
-            string? requestLine = await ReadRequestLineAsync(stream, shutdownCts.Token);
-            if (string.IsNullOrWhiteSpace(requestLine))
-            {
-                return;
-            }
-
-            string[] parts = requestLine.Split(' ');
-            if (parts.Length < 2)
-            {
-                await WriteTextAsync(stream, 400, "Bad Request", "Bad Request", shutdownCts.Token);
-                return;
-            }
-
-            string rawTarget = parts[1];
-            int qIndex = rawTarget.IndexOf('?');
-            string path = qIndex >= 0 ? rawTarget[..qIndex] : rawTarget;
-            string query = qIndex >= 0 ? rawTarget[(qIndex + 1)..] : string.Empty;
-            var queryParams = ParseQuery(query);
-
+            NetworkStream stream;
             try
             {
+                stream = client.GetStream();
+            }
+            catch
+            {
+                return;
+            }
+
+            await using (stream)
+            {
+                try
+                {
+                    using var readCts = CancellationTokenSource.CreateLinkedTokenSource(shutdownCts.Token);
+                    readCts.CancelAfter(TimeSpan.FromSeconds(10));
+                    string? requestLine = await ReadRequestLineAsync(stream, readCts.Token);
+                if (string.IsNullOrWhiteSpace(requestLine))
+                {
+                    return;
+                }
+
+                using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(shutdownCts.Token);
+                reqCts.CancelAfter(TimeSpan.FromSeconds(20));
+                CancellationToken reqCt = reqCts.Token;
+
+                string[] parts = requestLine.Split(' ');
+                if (parts.Length < 2)
+                {
+                    await WriteTextAsync(stream, 400, "Bad Request", "Bad Request", reqCt);
+                    return;
+                }
+
+                string rawTarget = parts[1];
+                int qIndex = rawTarget.IndexOf('?');
+                string path = qIndex >= 0 ? rawTarget[..qIndex] : rawTarget;
+                string query = qIndex >= 0 ? rawTarget[(qIndex + 1)..] : string.Empty;
+                Dictionary<string, string> queryParams;
+                try
+                {
+                    queryParams = ParseQuery(query);
+                }
+                catch (UriFormatException)
+                {
+                    await WriteTextAsync(stream, 400, "Bad Request", "Malformed URL query encoding", reqCt);
+                    return;
+                }
+
                 if (path.Equals("/health", StringComparison.OrdinalIgnoreCase))
                 {
-                    var snap = await manager.GetStatusSnapshotAsync(shutdownCts.Token);
+                    var snap = await manager.GetStatusSnapshotAsync(reqCt);
                     await WriteResponseAsync(
                         stream,
                         200,
                         "OK",
                         "application/json; charset=utf-8",
                         Encoding.UTF8.GetBytes(FormatHealthJson(snap)),
-                        shutdownCts.Token);
+                        reqCt);
                     return;
                 }
 
                 if (path.Equals("/shutdown", StringComparison.OrdinalIgnoreCase))
                 {
-                    await WriteTextAsync(stream, 200, "OK", "SHUTTING_DOWN", shutdownCts.Token);
+                    await WriteTextAsync(stream, 200, "OK", "SHUTTING_DOWN", reqCt);
                     shutdownCts.Cancel();
                     return;
                 }
 
                 if (path.Equals("/liveview.jpg", StringComparison.OrdinalIgnoreCase))
                 {
-                    var (ok, jpeg, err) = await manager.GetLiveViewFrameAsync(shutdownCts.Token);
+                    var (ok, jpeg, err) = await manager.GetLiveViewFrameAsync(reqCt);
                     if (!ok || jpeg is null)
                     {
-                        await WriteTextAsync(stream, 503, "Service Unavailable", err ?? "Live View frame unavailable", shutdownCts.Token);
+                        await WriteTextAsync(stream, 503, "Service Unavailable", err ?? "Live View frame unavailable", reqCt);
                         return;
                     }
 
-                    await WriteResponseAsync(stream, 200, "OK", "image/jpeg", jpeg, shutdownCts.Token);
+                    await WriteResponseAsync(stream, 200, "OK", "image/jpeg", jpeg, reqCt);
                     return;
                 }
 
@@ -471,25 +521,35 @@ internal static class Program
                     byte[]? preview = manager.GetLastCapturedBytes();
                     if (preview is null)
                     {
-                        await WriteTextAsync(stream, 404, "Not Found", "No captured image yet", shutdownCts.Token);
+                        await WriteTextAsync(stream, 404, "Not Found", "No captured image yet", reqCt);
                         return;
                     }
 
-                    await WriteResponseAsync(stream, 200, "OK", "image/jpeg", preview, shutdownCts.Token);
+                    await WriteResponseAsync(stream, 200, "OK", "image/jpeg", preview, reqCt);
                     return;
                 }
 
                 if (path.StartsWith("/image/", StringComparison.OrdinalIgnoreCase))
                 {
-                    string requested = Uri.UnescapeDataString(path["/image/".Length..]);
-                    byte[]? bytes = manager.GetCapturedBytesByName(requested);
-                    if (bytes is null)
+                    string requested;
+                    try
                     {
-                        await WriteTextAsync(stream, 404, "Not Found", "Image not found", shutdownCts.Token);
+                        requested = Uri.UnescapeDataString(path["/image/".Length..]);
+                    }
+                    catch (UriFormatException)
+                    {
+                        await WriteTextAsync(stream, 400, "Bad Request", "Malformed image filename", reqCt);
                         return;
                     }
 
-                    await WriteResponseAsync(stream, 200, "OK", "image/jpeg", bytes, shutdownCts.Token);
+                    byte[]? bytes = manager.GetCapturedBytesByName(requested);
+                    if (bytes is null)
+                    {
+                        await WriteTextAsync(stream, 404, "Not Found", "Image not found", reqCt);
+                        return;
+                    }
+
+                    await WriteResponseAsync(stream, 200, "OK", "image/jpeg", bytes, reqCt);
                     return;
                 }
 
@@ -501,7 +561,7 @@ internal static class Program
                         if (slc.Equals("get", StringComparison.OrdinalIgnoreCase)
                             && string.Equals(p1, "lastcaptured", StringComparison.OrdinalIgnoreCase))
                         {
-                            var snap = await manager.GetStatusSnapshotAsync(shutdownCts.Token);
+                            var snap = await manager.GetStatusSnapshotAsync(reqCt);
                             if (!snap.Connected)
                             {
                                 await WriteTextAsync(
@@ -509,16 +569,21 @@ internal static class Program
                                     503,
                                     "Service Unavailable",
                                     snap.LastError ?? "Canon camera disconnected",
-                                    shutdownCts.Token);
+                                    reqCt);
                                 return;
                             }
 
-                            await WriteTextAsync(stream, 200, "OK", snap.LastCaptured ?? "-", shutdownCts.Token);
+                            await WriteTextAsync(stream, 200, "OK", snap.LastCaptured ?? "-", reqCt);
                             return;
                         }
 
-                        // Set commands (e.g. compressionsetting=Large Fine JPEG) acknowledged cleanly.
-                        await WriteTextAsync(stream, 200, "OK", "OK", shutdownCts.Token);
+                        if (slc.Equals("set", StringComparison.OrdinalIgnoreCase))
+                        {
+                            await WriteTextAsync(stream, 200, "OK", "OK", reqCt);
+                            return;
+                        }
+
+                        await WriteTextAsync(stream, 400, "Bad Request", $"Unsupported slc '{slc}'", reqCt);
                         return;
                     }
 
@@ -528,105 +593,112 @@ internal static class Program
                         {
                             case "LiveViewWnd_Show":
                             {
-                                var (ok, err) = await manager.StartLiveViewAsync(shutdownCts.Token);
-                                await WriteTextAsync(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable", ok ? "OK" : (err ?? "LiveView start failed"), shutdownCts.Token);
+                                var (ok, err) = await manager.StartLiveViewAsync(reqCt);
+                                await WriteTextAsync(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable", ok ? "OK" : (err ?? "LiveView start failed"), reqCt);
                                 return;
                             }
                             case "LiveViewWnd_Hide":
                             {
-                                var (ok, err) = await manager.StopLiveViewAsync(shutdownCts.Token);
-                                await WriteTextAsync(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable", ok ? "OK" : (err ?? "LiveView stop failed"), shutdownCts.Token);
+                                var (ok, err) = await manager.StopLiveViewAsync(reqCt);
+                                await WriteTextAsync(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable", ok ? "OK" : (err ?? "LiveView stop failed"), reqCt);
                                 return;
                             }
                             case "LiveView_Focus":
                             {
-                                var (ok, detail) = await manager.RunAutofocusAsync(shutdownCts.Token);
-                                await WriteTextAsync(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable", ok ? "OK" : detail, shutdownCts.Token);
+                                var (ok, detail) = await manager.RunAutofocusAsync(reqCt);
+                                await WriteTextAsync(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable", ok ? "OK" : detail, reqCt);
                                 return;
                             }
                             case "SetAfMode":
                             {
                                 queryParams.TryGetValue("param1", out string? modeParam);
-                                var (ok, statusCode, normalizedMode, err) = await manager.SetAfModeAsync(modeParam ?? string.Empty, shutdownCts.Token);
+                                var (ok, statusCode, normalizedMode, err) = await manager.SetAfModeAsync(modeParam ?? string.Empty, reqCt);
                                 if (!ok || normalizedMode is null)
                                 {
                                     string reason = statusCode == 400 ? "Bad Request" : "Service Unavailable";
-                                    await WriteTextAsync(stream, statusCode, reason, err ?? "Failed to set AF mode", shutdownCts.Token);
+                                    await WriteTextAsync(stream, statusCode, reason, err ?? "Failed to set AF mode", reqCt);
                                     return;
                                 }
 
-                                await WriteTextAsync(stream, 200, "OK", normalizedMode, shutdownCts.Token);
+                                await WriteTextAsync(stream, 200, "OK", normalizedMode, reqCt);
                                 return;
                             }
                             case "SetTv":
                             {
                                 queryParams.TryGetValue("param1", out string? tvParam);
-                                var (ok, statusCode, normalizedTv, err) = await manager.SetTvAsync(tvParam ?? string.Empty, shutdownCts.Token);
+                                var (ok, statusCode, normalizedTv, err) = await manager.SetTvAsync(tvParam ?? string.Empty, reqCt);
                                 if (!ok || normalizedTv is null)
                                 {
                                     string reason = statusCode == 400 ? "Bad Request" : "Service Unavailable";
-                                    await WriteTextAsync(stream, statusCode, reason, err ?? "Failed to set shutter speed", shutdownCts.Token);
+                                    await WriteTextAsync(stream, statusCode, reason, err ?? "Failed to set shutter speed", reqCt);
                                     return;
                                 }
 
-                                await WriteTextAsync(stream, 200, "OK", normalizedTv, shutdownCts.Token);
+                                await WriteTextAsync(stream, 200, "OK", normalizedTv, reqCt);
                                 return;
                             }
                             case "SetIso":
                             {
                                 queryParams.TryGetValue("param1", out string? isoParam);
-                                var (ok, statusCode, normalizedIso, err) = await manager.SetIsoAsync(isoParam ?? string.Empty, shutdownCts.Token);
+                                var (ok, statusCode, normalizedIso, err) = await manager.SetIsoAsync(isoParam ?? string.Empty, reqCt);
                                 if (!ok || normalizedIso is null)
                                 {
                                     string reason = statusCode == 400 ? "Bad Request" : "Service Unavailable";
-                                    await WriteTextAsync(stream, statusCode, reason, err ?? "Failed to set ISO", shutdownCts.Token);
+                                    await WriteTextAsync(stream, statusCode, reason, err ?? "Failed to set ISO", reqCt);
                                     return;
                                 }
 
-                                await WriteTextAsync(stream, 200, "OK", normalizedIso, shutdownCts.Token);
+                                await WriteTextAsync(stream, 200, "OK", normalizedIso, reqCt);
                                 return;
                             }
                             case "Capture":
                             {
-                                var (ok, name, _, err) = await manager.CaptureAsync(useAutofocus: true, shutdownCts.Token);
-                                await WriteTextAsync(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable", ok ? (name ?? "OK") : (err ?? "Capture failed"), shutdownCts.Token);
+                                var (ok, name, _, err) = await manager.CaptureAsync(useAutofocus: true, reqCt);
+                                await WriteTextAsync(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable", ok ? (name ?? "OK") : (err ?? "Capture failed"), reqCt);
                                 return;
                             }
                             case "CaptureNoAf":
                             {
-                                var (ok, name, _, err) = await manager.CaptureAsync(useAutofocus: false, shutdownCts.Token);
-                                await WriteTextAsync(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable", ok ? (name ?? "OK") : (err ?? "CaptureNoAf failed"), shutdownCts.Token);
+                                var (ok, name, _, err) = await manager.CaptureAsync(useAutofocus: false, reqCt);
+                                await WriteTextAsync(stream, ok ? 200 : 503, ok ? "OK" : "Service Unavailable", ok ? (name ?? "OK") : (err ?? "CaptureNoAf failed"), reqCt);
                                 return;
                             }
                             case "All_Minimize":
                             {
                                 // Headless daemon has zero windows — always succeeds immediately.
-                                await WriteTextAsync(stream, 200, "OK", "OK", shutdownCts.Token);
+                                await WriteTextAsync(stream, 200, "OK", "OK", reqCt);
+                                return;
+                            }
+                            default:
+                            {
+                                await WriteTextAsync(stream, 400, "Bad Request", $"Unsupported CMD '{cmd}'", reqCt);
                                 return;
                             }
                         }
                     }
 
-                    await WriteTextAsync(stream, 200, "OK", "magicphotobooth-camera ready", shutdownCts.Token);
+                    await WriteTextAsync(stream, 200, "OK", "magicphotobooth-camera ready", reqCt);
                     return;
                 }
 
-                await WriteTextAsync(stream, 404, "Not Found", "Not Found", shutdownCts.Token);
+                await WriteTextAsync(stream, 404, "Not Found", "Not Found", reqCt);
             }
             catch (OperationCanceledException)
             {
-                // Daemon shutting down.
+                // Daemon shutting down or request timed out.
             }
             catch (Exception ex)
             {
                 try
                 {
-                    await WriteTextAsync(stream, 500, "Internal Server Error", ex.Message, CancellationToken.None);
+                    using var errCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    await WriteTextAsync(stream, 500, "Internal Server Error", ex.Message, errCts.Token);
                 }
                 catch
                 {
                     // Client disconnected.
                 }
+            }
             }
         }
     }
@@ -983,15 +1055,15 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private bool IsGhostLiveViewFrame(long? madeAtMs) =>
         _lastCaptureMadeAt.HasValue && madeAtMs.HasValue && madeAtMs.Value <= _lastCaptureMadeAt.Value;
 
-    public byte[]? GetLastCapturedBytes() => _lastCapturedBytes;
+    public byte[]? GetLastCapturedBytes() => Volatile.Read(ref _lastCapturedBytes);
 
     public byte[]? GetCapturedBytesByName(string filename)
     {
-        if (_imageCache.TryGetValue(filename, out byte[]? hit))
+        if (string.IsNullOrWhiteSpace(filename))
         {
-            return hit;
+            return null;
         }
-        return _lastCapturedBytes;
+        return _imageCache.TryGetValue(filename, out byte[]? hit) ? hit : null;
     }
 
     public async Task<bool> EnsureConnectedAsync(CancellationToken ct)
@@ -1084,7 +1156,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         await _gate.WaitAsync(ct);
         try
         {
-            _afMode = normalized;
+            string previousAfMode = _afMode;
 
             if (_camera is not null)
             {
@@ -1105,6 +1177,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     var (applyOk, _, applyErr) = await ApplyEvfAfSystemLockedAsync(_camera, normalized, ct);
                     if (!applyOk)
                     {
+                        _afMode = previousAfMode;
                         return (false, 503, null, applyErr ?? $"Camera failed to apply AF mode '{normalized}'");
                     }
                 }
@@ -1118,6 +1191,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 WriteAfApplyError(null);
             }
 
+            _afMode = normalized;
             Console.WriteLine($"AF mode set to '{normalized}' (effective={ReadEffectiveAfSystem() ?? "n/a"})");
             return (true, 200, normalized, null);
         }
@@ -1192,6 +1266,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 return (false, 503, null, _lastError ?? "Camera disconnected");
             }
 
+            await _camera.DrainEventsAsync(ct);
             bool isBasic;
             lock (_stateLock) isBasic = _isBasicZone == true;
             if (isBasic)
@@ -1211,6 +1286,10 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             long finalUs = us;
             if (readErr is EdsError.OK)
             {
+                if (actualRaw != ptpCode)
+                {
+                    return (false, 503, null, $"Korpus zignorował zmianę Tv={normalized} (odczyt 0x{actualRaw:X2}) — upewnij się, że pokrętło stoi na Tv lub M.");
+                }
                 var (decodedLabel, decodedUs) = TryDecodeCanonTv(actualRaw);
                 if (decodedLabel is not null && decodedUs.HasValue)
                 {
@@ -1255,6 +1334,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 return (false, 503, null, _lastError ?? "Camera disconnected");
             }
 
+            await _camera.DrainEventsAsync(ct);
             bool isBasic;
             lock (_stateLock) isBasic = _isBasicZone == true;
             if (isBasic)
@@ -1274,6 +1354,10 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             string finalLabel = normalized;
             if (readErr is EdsError.OK)
             {
+                if (actualRaw != ptpCode)
+                {
+                    return (false, 503, null, $"Korpus zignorował zmianę ISO={normalized} (odczyt 0x{actualRaw:X2}) — sprawdź pokrętło trybów.");
+                }
                 if (actualRaw == 0u)
                 {
                     finalIso = null;
@@ -1810,10 +1894,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     ct);
             }
 
-            // 5. Snapshot last valid LV clock reference and invalidate pre-shot LV frame cache
-            // so ghost frames arriving after capture are never served to the kiosk UI.
-            long? lvRefMadeAt = _lastValidLvMadeAt;
-            DateTime lvRefUtc = _lastValidLvUtc;
+            // 5. Invalidate any cached pre-shot LV frame (Wariant Y closes LV before capture).
             _lastValidLvBytes = null;
             _lastValidLvUtc = DateTime.MinValue;
 
@@ -1927,12 +2008,6 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     }
                 }
 
-                if (_liveViewActive && lvRefMadeAt.HasValue && lvRefUtc != DateTime.MinValue)
-                {
-                    long elapsedSinceLastLvMs = (long)(DateTime.UtcNow - lvRefUtc).TotalMilliseconds;
-                    _lastCaptureMadeAt = lvRefMadeAt.Value + Math.Max(0, elapsedSinceLastLvMs - 100);
-                }
-
                 lock (_stateLock)
                 {
                     if (ReferenceEquals(_activeCaptureTcs, objectTcs))
@@ -2034,16 +2109,21 @@ internal sealed class CameraSessionManager : IAsyncDisposable
 
     public async Task RunWatchdogLoopAsync(CancellationToken ct)
     {
+        bool firstTick = true;
         while (!ct.IsCancellationRequested)
         {
-            try
+            if (!firstTick)
             {
-                await Task.Delay(TimeSpan.FromSeconds(3), ct);
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(3), ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
+            firstTick = false;
 
             if (!await _gate.WaitAsync(200, ct))
             {
@@ -2066,8 +2146,15 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 }
                 else if (!_liveViewActive && (DateTime.UtcNow - _lastKeepAliveUtc) >= TimeSpan.FromSeconds(25))
                 {
-                    await _camera.KeepDeviceOnAsync(ct);
-                    _lastKeepAliveUtc = DateTime.UtcNow;
+                    var keepErr = await _camera.KeepDeviceOnAsync(ct);
+                    if (keepErr is not EdsError.OK and not EdsError.DeviceBusy)
+                    {
+                        await ResetCameraLockedAsync($"Watchdog KeepDeviceOn returned {keepErr}");
+                    }
+                    else
+                    {
+                        _lastKeepAliveUtc = DateTime.UtcNow;
+                    }
                 }
             }
             catch (Exception ex) when (IsTransportFailure(ex))
@@ -2219,6 +2306,38 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 Console.WriteLine($"PictureStyle check skipped (non-fatal): {ex.Message}");
             }
 
+            // Best-effort auto-ISO in Creative Zone: switch leftover fixed ISO to Auto (0x00)
+            // when Auto ISO is explicitly supported by the current mode so dark venues never trap low ISO.
+            try
+            {
+                bool? isBasicZoneIso;
+                int? currentIso;
+                lock (_stateLock)
+                {
+                    isBasicZoneIso = _isBasicZone;
+                    currentIso = _iso;
+                }
+
+                if (isBasicZoneIso == false && currentIso.HasValue)
+                {
+                    uint[]? allowedIsos = await cam.GetRawAllowedValuesAsync(PtpPropIso, ct);
+                    bool autoIsoAllowed = allowedIsos is not null && Array.IndexOf(allowedIsos, 0x00u) >= 0;
+                    if (autoIsoAllowed)
+                    {
+                        var setIsoErr = await cam.SetRawPropertyAsync(PtpPropIso, 0x00u, ct);
+                        if (setIsoErr is EdsError.OK)
+                        {
+                            lock (_stateLock) _iso = null;
+                        }
+                        Console.WriteLine($"Auto-ISO setup: fixed ISO {currentIso} -> Auto (0x00) -> {setIsoErr}");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Auto-ISO setup skipped (non-fatal): {ex.Message}");
+            }
+
             if (_afMode is "quick" or "live_face")
             {
                 await ApplyEvfAfSystemLockedAsync(cam, _afMode, ct);
@@ -2233,8 +2352,10 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             _lastLvActivityUtc = DateTime.MinValue;
             _lastError = null;
             _lastKeepAliveUtc = DateTime.UtcNow;
+            string? aeLabelSnap;
+            lock (_stateLock) aeLabelSnap = _aeModeLabel;
             Console.WriteLine(
-                $"Connected: {cam.Model} via {cam.TransportName} (Battery {cam.BatteryLevelPercent}%, SaveTo={ReadSaveTo()}, AvailShots={ReadAvailableShots()}, EvfState={ReadEvfState()}, AE={_aeModeLabel ?? "n/a"}, EvfAf={ReadEffectiveAfSystem() ?? "n/a"})");
+                $"Connected: {cam.Model} via {cam.TransportName} (Battery {cam.BatteryLevelPercent}%, SaveTo={ReadSaveTo()}, AvailShots={ReadAvailableShots()}, EvfState={ReadEvfState()}, AE={aeLabelSnap ?? "n/a"}, EvfAf={ReadEffectiveAfSystem() ?? "n/a"})");
             return true;
         }
         catch (Exception ex)
@@ -2280,12 +2401,21 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 }
                 else if (e.PtpCode == PtpPropTv)
                 {
-                    var (tvLabel, tvUs) = TryDecodeCanonTv(e.Value);
-                    if (tvLabel is not null)
+                    if (e.Value is 0u or 0xFFu)
                     {
-                        _shutterSpeed = tvLabel;
-                        _shutterSpeedUs = tvUs;
-                        _shutterSource = "ptp";
+                        _shutterSpeed = null;
+                        _shutterSpeedUs = null;
+                        _shutterSource = null;
+                    }
+                    else
+                    {
+                        var (tvLabel, tvUs) = TryDecodeCanonTv(e.Value);
+                        if (tvLabel is not null)
+                        {
+                            _shutterSpeed = tvLabel;
+                            _shutterSpeedUs = tvUs;
+                            _shutterSource = "ptp";
+                        }
                     }
                 }
                 else if (e.PtpCode == PtpPropAv)
@@ -2298,10 +2428,17 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 }
                 else if (e.PtpCode == PtpPropIso)
                 {
-                    int? isoVal = TryDecodeCanonIso(e.Value);
-                    if (isoVal.HasValue)
+                    if (e.Value == 0u)
                     {
-                        _iso = isoVal.Value;
+                        _iso = null;
+                    }
+                    else
+                    {
+                        int? isoVal = TryDecodeCanonIso(e.Value);
+                        if (isoVal.HasValue)
+                        {
+                            _iso = isoVal.Value;
+                        }
                     }
                 }
                 else if (e.PtpCode == PtpPropAfMode)
@@ -2483,10 +2620,10 @@ internal sealed class CameraSessionManager : IAsyncDisposable
 
     private void DisarmAfSafetyTimerLocked()
     {
-        if (_afSafetyCts is not null)
+        var cts = Interlocked.Exchange(ref _afSafetyCts, null);
+        if (cts is not null)
         {
-            try { _afSafetyCts.Cancel(); } catch { }
-            _afSafetyCts = null;
+            try { cts.Cancel(); } catch { }
         }
     }
 
@@ -2495,7 +2632,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         DisarmAfSafetyTimerLocked();
         var cts = new CancellationTokenSource();
         CancellationToken token = cts.Token;
-        _afSafetyCts = cts;
+        Volatile.Write(ref _afSafetyCts, cts);
 
         _ = Task.Run(async () =>
         {
@@ -2558,6 +2695,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             }
             finally
             {
+                Interlocked.CompareExchange(ref _afSafetyCts, null, cts);
                 cts.Dispose();
             }
         });
@@ -2600,7 +2738,17 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         _afInProgress = false;
         WriteAfSawBusy(false);
         await CancelAfWithRetryLockedAsync(_camera, ct);
-        await _camera.StopLiveViewAsync(ct);
+        var stopErr = await _camera.StopLiveViewAsync(ct);
+        if (stopErr is EdsError.DeviceBusy)
+        {
+            await _camera.DrainEventsAsync(ct);
+            await Task.Delay(100, ct);
+            stopErr = await _camera.StopLiveViewAsync(ct);
+        }
+        if (stopErr is not EdsError.OK)
+        {
+            Console.Error.WriteLine($"StopLiveViewAsync returned {stopErr}");
+        }
         _liveViewActive = false;
         WriteEvfState(EvfStateOff);
         _lastCaptureMadeAt = null;
@@ -2612,7 +2760,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private void CacheImageLocked(string fileName, byte[] bytes)
     {
         _lastCapturedName = fileName;
-        _lastCapturedBytes = bytes;
+        Volatile.Write(ref _lastCapturedBytes, bytes);
         _imageCache[fileName] = bytes;
         _imageOrder.Enqueue(fileName);
 
@@ -2729,12 +2877,19 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             var (isoErr, iso) = await cam.GetISOAsync(ct);
             if (isoErr is EdsError.OK)
             {
-                int? isoVal = TryDecodeCanonIso((uint)iso);
-                if (isoVal.HasValue)
+                if ((uint)iso == 0u)
                 {
-                    lock (_stateLock)
+                    lock (_stateLock) _iso = null;
+                }
+                else
+                {
+                    int? isoVal = TryDecodeCanonIso((uint)iso);
+                    if (isoVal.HasValue)
                     {
-                        _iso = isoVal.Value;
+                        lock (_stateLock)
+                        {
+                            _iso = isoVal.Value;
+                        }
                     }
                 }
             }

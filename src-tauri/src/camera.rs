@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CommandError;
 
-/// Frozen Snapshot v8 digiCamControl local HTTP server base URL.
+/// Local HTTP base URL for the headless Canon WPD camera sidecar (`ADR-0005`).
 /// Uses explicit IPv4 `127.0.0.1` instead of `localhost` to avoid Windows IPv6 `::1` 2-second fallback lag.
 pub const DEFAULT_CAMERA_BASE_URL: &str = "http://127.0.0.1:5513";
 
@@ -73,7 +73,6 @@ struct SidecarHealthPayload {
     last_af_elapsed_ms: Option<u64>,
     #[serde(default)]
     last_captured: Option<String>,
-    #[allow(dead_code)]
     #[serde(default)]
     last_error: Option<String>,
 }
@@ -85,6 +84,7 @@ pub struct CameraStatus {
     pub connected: bool,
     pub base_url: String,
     pub last_captured: Option<String>,
+    pub last_error: Option<String>,
     pub model: Option<String>,
     pub battery: Option<String>,
     pub ae_mode: Option<String>,
@@ -104,11 +104,17 @@ pub struct CameraStatus {
 }
 
 impl CameraStatus {
-    fn empty(connected: bool, base_url: String, last_captured: Option<String>) -> Self {
+    fn empty(
+        connected: bool,
+        base_url: String,
+        last_captured: Option<String>,
+        last_error: Option<String>,
+    ) -> Self {
         Self {
             connected,
             base_url,
             last_captured,
+            last_error,
             model: None,
             battery: None,
             ae_mode: None,
@@ -135,6 +141,7 @@ impl CameraStatus {
             connected: payload.connected,
             base_url,
             last_captured: clean_last_captured(payload.last_captured.as_deref()),
+            last_error: clean_optional_text(payload.last_error),
             model: clean_optional_text(payload.model),
             battery: clean_optional_text(payload.battery),
             ae_mode,
@@ -351,37 +358,36 @@ impl CameraClient {
         Ok(())
     }
 
-    /// Probes the local camera server without failing when the camera or daemon is offline.
+    /// Probes the local camera sidecar `/health` endpoint without failing when offline.
     pub async fn check_status(&self) -> CameraStatus {
         match self.get_text("/health", STATUS_TIMEOUT).await {
-            Ok(raw_health) => {
-                if let Ok(payload) = serde_json::from_str::<SidecarHealthPayload>(&raw_health) {
-                    return CameraStatus::from_health_payload(self.base_url.clone(), payload);
+            Ok(raw_health) => match serde_json::from_str::<SidecarHealthPayload>(&raw_health) {
+                Ok(payload) => CameraStatus::from_health_payload(self.base_url.clone(), payload),
+                Err(err) => {
+                    log::warn!("camera /health returned invalid JSON: {err}");
+                    CameraStatus::empty(
+                        false,
+                        self.base_url.clone(),
+                        None,
+                        Some(format!("Invalid sidecar /health JSON: {err}")),
+                    )
                 }
+            },
+            Err(CommandError::CameraUnreachable(msg)) => {
+                CameraStatus::empty(false, self.base_url.clone(), None, Some(msg))
             }
-            Err(CommandError::CameraUnreachable(_)) => {
-                return CameraStatus::empty(false, self.base_url.clone(), None);
+            Err(err) => {
+                log::warn!("camera /health request failed: {err}");
+                CameraStatus::empty(false, self.base_url.clone(), None, Some(err.to_string()))
             }
-            Err(_) => {}
-        }
-
-        match self
-            .get_text("/?slc=get&param1=lastcaptured&param2=", STATUS_TIMEOUT)
-            .await
-        {
-            Ok(raw) => {
-                CameraStatus::empty(true, self.base_url.clone(), clean_last_captured(Some(&raw)))
-            }
-            Err(_) => CameraStatus::empty(false, self.base_url.clone(), None),
         }
     }
 
-    /// Opens Live View (`/?CMD=LiveViewWnd_Show`) and sends `All_Minimize` (no-op on WPD sidecar).
+    /// Opens Live View (`/?CMD=LiveViewWnd_Show`) on the headless WPD sidecar.
     pub async fn start_live_view(&self) -> Result<(), CommandError> {
         let _ = self
             .get_text("/?CMD=LiveViewWnd_Show", LIVEVIEW_START_TIMEOUT)
             .await?;
-        let _ = self.minimize_windows().await;
         Ok(())
     }
 
@@ -499,16 +505,17 @@ impl CameraClient {
         self.get_jpeg("/preview.jpg", COMMAND_TIMEOUT).await
     }
 
-    /// Fetches the full-resolution captured JPEG (`/image/<basename>`) directly from
-    /// digiCamControl's session directory, falling back to `/preview.jpg` if unavailable.
+    /// Fetches the full-resolution captured JPEG (`/image/<basename>`) directly from the sidecar.
+    /// Never silently substitutes `/preview.jpg` on failure so a previous guest's photo can never
+    /// overwrite or be printed in place of the current shot.
     pub async fn fetch_captured_image(&self, filename: &str) -> Result<Vec<u8>, CommandError> {
-        if let Some(encoded) = sanitize_and_encode_filename(filename) {
-            let path = format!("/image/{encoded}");
-            if let Ok(bytes) = self.get_jpeg(&path, CAPTURE_TIMEOUT).await {
-                return Ok(bytes);
-            }
-        }
-        self.fetch_preview().await
+        let encoded = sanitize_and_encode_filename(filename).ok_or_else(|| {
+            CommandError::CameraRequestFailed(format!(
+                "invalid captured filename requested: '{filename}'"
+            ))
+        })?;
+        let path = format!("/image/{encoded}");
+        self.get_jpeg(&path, CAPTURE_TIMEOUT).await
     }
 
     /// Minimizes camera server windows (`/?CMD=All_Minimize` — no-op on headless WPD sidecar).
@@ -646,6 +653,15 @@ mod tests {
                     },
                 ),
             )
+            .route(
+                "/health",
+                get(|| async {
+                    (
+                        StatusCode::OK,
+                        r#"{"connected":true,"model":"Canon EOS 1300D","lastCaptured":"DSC_0042.JPG"}"#,
+                    )
+                }),
+            )
             .route("/liveview.jpg", get(|| async { (StatusCode::OK, MINIMAL_JPEG) }))
             .route("/preview.jpg", get(|| async { (StatusCode::OK, MINIMAL_JPEG) }))
             .route(
@@ -705,11 +721,11 @@ mod tests {
             .expect("full-res /image/<basename> ok");
         assert_eq!(full_res.len(), 10);
 
-        let fallback = client
+        let missing_err = client
             .fetch_captured_image("MISSING_FILE.JPG")
             .await
-            .expect("fallback to /preview.jpg ok");
-        assert_eq!(fallback, MINIMAL_JPEG);
+            .expect_err("missing captured file must error instead of substituting /preview.jpg");
+        assert!(matches!(missing_err, CommandError::CameraRequestFailed(_)));
 
         client
             .minimize_windows()
@@ -741,9 +757,7 @@ mod tests {
         assert_eq!(
             queries,
             vec![
-                "slc=get&param1=lastcaptured&param2=",
                 "CMD=LiveViewWnd_Show",
-                "CMD=All_Minimize",
                 "CMD=LiveViewWnd_Hide",
                 "CMD=CaptureNoAf",
                 "slc=get&param1=lastcaptured&param2=",
@@ -794,7 +808,8 @@ mod tests {
 
     #[test]
     fn preflight_flags_basic_zone_slow_shutter_rejected_af_lens_mf_and_missed_focus() {
-        let mut problematic = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
+        let mut problematic =
+            CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None, None);
         problematic.ae_mode = Some("Flash Off".to_owned());
         problematic.is_basic_zone = Some(true);
         problematic.shutter_speed = Some("1/15 s".to_owned());
@@ -828,13 +843,15 @@ mod tests {
         assert_eq!(warnings[4].severity, CameraPreflightSeverity::Warn);
 
         // LED-only green threshold: 1/60 s (16_667 us <= 17_000 us) produces zero warnings.
-        let mut ok_shutter = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
+        let mut ok_shutter =
+            CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None, None);
         ok_shutter.shutter_speed = Some("1/60 s".to_owned());
         ok_shutter.shutter_speed_us = Some(16_667);
         assert!(evaluate_camera_preflight(&ok_shutter).is_empty());
 
         // Borderline slow shutter (1/50 s = 20_000 us, between 17_000 and 25_000 us) produces Warn.
-        let mut warn_shutter = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
+        let mut warn_shutter =
+            CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None, None);
         warn_shutter.shutter_speed = Some("1/50 s".to_owned());
         warn_shutter.shutter_speed_us = Some(20_000);
         let warn_only = evaluate_camera_preflight(&warn_shutter);
@@ -845,7 +862,8 @@ mod tests {
         assert!(warn_only[0].action.contains("LED"));
 
         // Clearly slow shutter (1/30 s = 33_333 us > 25_000 us) produces Error.
-        let mut err_shutter = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
+        let mut err_shutter =
+            CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None, None);
         err_shutter.shutter_speed = Some("1/30 s".to_owned());
         err_shutter.shutter_speed_us = Some(33_333);
         let err_only = evaluate_camera_preflight(&err_shutter);
@@ -855,7 +873,7 @@ mod tests {
         assert!(err_only[0].message.contains("1/30 s"));
 
         // Clean creative-zone setup (Tv, 1/80 s, AF OK) yields zero warnings.
-        let mut clean = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None);
+        let mut clean = CameraStatus::empty(true, DEFAULT_CAMERA_BASE_URL.to_owned(), None, None);
         clean.ae_mode = Some("Tv".to_owned());
         clean.is_basic_zone = Some(false);
         clean.shutter_speed = Some("1/80 s".to_owned());
