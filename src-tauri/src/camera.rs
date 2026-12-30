@@ -443,6 +443,49 @@ impl CameraClient {
         }
     }
 
+    /// Sets Canon EOS shutter speed (`Tv`, e.g. `1/40`, `1/60`, `1/80`, `1/125`) over USB WPD.
+    pub async fn set_tv(&self, tv: &str) -> Result<String, CommandError> {
+        let normalized = tv.trim().to_ascii_lowercase();
+        if !matches!(
+            normalized.as_str(),
+            "1/30" | "1/40" | "1/50" | "1/60" | "1/80" | "1/100" | "1/125" | "1/160" | "1/200"
+        ) {
+            return Err(CommandError::CameraRequestFailed(format!(
+                "unsupported camera shutter speed: {tv}"
+            )));
+        }
+        let encoded = normalized.replace('/', "%2F");
+        let path = format!("/?CMD=SetTv&param1={encoded}");
+        let body = self.get_text(&path, COMMAND_TIMEOUT).await?;
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            Ok(normalized)
+        } else {
+            Ok(trimmed.to_owned())
+        }
+    }
+
+    /// Sets Canon EOS ISO sensitivity (`auto` | `100`..`6400`) over USB WPD.
+    pub async fn set_iso(&self, iso: &str) -> Result<String, CommandError> {
+        let normalized = iso.trim().to_ascii_lowercase();
+        if !matches!(
+            normalized.as_str(),
+            "auto" | "100" | "200" | "400" | "800" | "1600" | "3200" | "6400"
+        ) {
+            return Err(CommandError::CameraRequestFailed(format!(
+                "unsupported camera ISO value: {iso}"
+            )));
+        }
+        let path = format!("/?CMD=SetIso&param1={normalized}");
+        let body = self.get_text(&path, COMMAND_TIMEOUT).await?;
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            Ok(normalized)
+        } else {
+            Ok(trimmed.to_owned())
+        }
+    }
+
     /// Reads the last captured filename (`/?slc=get&param1=lastcaptured&param2=`).
     pub async fn last_captured(&self) -> Result<String, CommandError> {
         let body = self

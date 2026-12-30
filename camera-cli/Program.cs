@@ -558,6 +558,34 @@ internal static class Program
                                 await WriteTextAsync(stream, 200, "OK", normalizedMode, shutdownCts.Token);
                                 return;
                             }
+                            case "SetTv":
+                            {
+                                queryParams.TryGetValue("param1", out string? tvParam);
+                                var (ok, statusCode, normalizedTv, err) = await manager.SetTvAsync(tvParam ?? string.Empty, shutdownCts.Token);
+                                if (!ok || normalizedTv is null)
+                                {
+                                    string reason = statusCode == 400 ? "Bad Request" : "Service Unavailable";
+                                    await WriteTextAsync(stream, statusCode, reason, err ?? "Failed to set shutter speed", shutdownCts.Token);
+                                    return;
+                                }
+
+                                await WriteTextAsync(stream, 200, "OK", normalizedTv, shutdownCts.Token);
+                                return;
+                            }
+                            case "SetIso":
+                            {
+                                queryParams.TryGetValue("param1", out string? isoParam);
+                                var (ok, statusCode, normalizedIso, err) = await manager.SetIsoAsync(isoParam ?? string.Empty, shutdownCts.Token);
+                                if (!ok || normalizedIso is null)
+                                {
+                                    string reason = statusCode == 400 ? "Bad Request" : "Service Unavailable";
+                                    await WriteTextAsync(stream, statusCode, reason, err ?? "Failed to set ISO", shutdownCts.Token);
+                                    return;
+                                }
+
+                                await WriteTextAsync(stream, 200, "OK", normalizedIso, shutdownCts.Token);
+                                return;
+                            }
                             case "Capture":
                             {
                                 var (ok, name, _, err) = await manager.CaptureAsync(useAutofocus: true, shutdownCts.Token);
@@ -1094,6 +1122,177 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             await ResetCameraLockedAsync(errMsg);
             WriteAfApplyError(errMsg);
             return (false, 503, null, errMsg);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private static bool TryEncodeCanonTv(string raw, out string normalized, out uint ptpValue, out long microseconds)
+    {
+        string key = (raw ?? string.Empty).Trim().ToLowerInvariant().Replace(" s", string.Empty).Trim();
+        switch (key)
+        {
+            case "1/30": normalized = "1/30"; ptpValue = 0x60u; microseconds = 33_333; return true;
+            case "1/40": normalized = "1/40"; ptpValue = 0x63u; microseconds = 25_000; return true;
+            case "1/50": normalized = "1/50"; ptpValue = 0x65u; microseconds = 20_000; return true;
+            case "1/60": normalized = "1/60"; ptpValue = 0x68u; microseconds = 16_667; return true;
+            case "1/80": normalized = "1/80"; ptpValue = 0x6Bu; microseconds = 12_500; return true;
+            case "1/100": normalized = "1/100"; ptpValue = 0x6Du; microseconds = 10_000; return true;
+            case "1/125": normalized = "1/125"; ptpValue = 0x70u; microseconds = 8_000; return true;
+            case "1/160": normalized = "1/160"; ptpValue = 0x73u; microseconds = 6_250; return true;
+            case "1/200": normalized = "1/200"; ptpValue = 0x75u; microseconds = 5_000; return true;
+            default:
+                normalized = string.Empty;
+                ptpValue = 0u;
+                microseconds = 0L;
+                return false;
+        }
+    }
+
+    private static bool TryEncodeCanonIso(string raw, out string normalized, out uint ptpValue, out int? decodedIso)
+    {
+        string key = (raw ?? string.Empty).Trim().ToLowerInvariant();
+        switch (key)
+        {
+            case "auto": normalized = "auto"; ptpValue = 0x00u; decodedIso = null; return true;
+            case "100": normalized = "100"; ptpValue = 0x48u; decodedIso = 100; return true;
+            case "200": normalized = "200"; ptpValue = 0x50u; decodedIso = 200; return true;
+            case "400": normalized = "400"; ptpValue = 0x58u; decodedIso = 400; return true;
+            case "800": normalized = "800"; ptpValue = 0x60u; decodedIso = 800; return true;
+            case "1600": normalized = "1600"; ptpValue = 0x68u; decodedIso = 1600; return true;
+            case "3200": normalized = "3200"; ptpValue = 0x70u; decodedIso = 3200; return true;
+            case "6400": normalized = "6400"; ptpValue = 0x78u; decodedIso = 6400; return true;
+            default:
+                normalized = string.Empty;
+                ptpValue = 0u;
+                decodedIso = null;
+                return false;
+        }
+    }
+
+    public async Task<(bool Ok, int StatusCode, string? Value, string? Error)> SetTvAsync(string tv, CancellationToken ct)
+    {
+        if (!TryEncodeCanonTv(tv, out string normalized, out uint ptpCode, out long us))
+        {
+            return (false, 400, null, $"Unsupported shutter speed '{tv}' (expected 1/30..1/200)");
+        }
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (!await EnsureConnectedLockedAsync(ct) || _camera is null)
+            {
+                return (false, 503, null, _lastError ?? "Camera disconnected");
+            }
+
+            bool isBasic;
+            lock (_stateLock) isBasic = _isBasicZone == true;
+            if (isBasic)
+            {
+                return (false, 503, null, "Pokrętło Canona stoi w trybie Auto/Flash Off — przekręć je na Tv lub M, aby zmieniać migawkę z aplikacji.");
+            }
+
+            var err = await _camera.SetRawPropertyAsync(PtpPropTv, ptpCode, ct);
+            if (err is not EdsError.OK)
+            {
+                return (false, 503, null, $"SetRawProperty(Tv={normalized}) returned {err} — upewnij się, że pokrętło Canona stoi na Tv lub M.");
+            }
+
+            await _camera.DrainEventsAsync(ct);
+            var (readErr, actualRaw) = await _camera.GetRawPropertyAsync(PtpPropTv, ct);
+            string finalLabel = normalized;
+            long finalUs = us;
+            if (readErr is EdsError.OK)
+            {
+                var (decodedLabel, decodedUs) = TryDecodeCanonTv(actualRaw);
+                if (decodedLabel is not null && decodedUs.HasValue)
+                {
+                    finalLabel = decodedLabel;
+                    finalUs = decodedUs.Value;
+                }
+            }
+
+            lock (_stateLock)
+            {
+                _shutterSpeed = finalLabel;
+                _shutterSpeedUs = finalUs;
+                _shutterSource = "ptp";
+            }
+
+            Console.WriteLine($"Shutter speed (Tv) set to {finalLabel} (raw=0x{ptpCode:X2})");
+            return (true, 200, finalLabel, null);
+        }
+        catch (Exception ex) when (IsTransportFailure(ex))
+        {
+            await ResetCameraLockedAsync($"SetTv transport error: {ex.Message}");
+            return (false, 503, null, _lastError);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<(bool Ok, int StatusCode, string? Value, string? Error)> SetIsoAsync(string iso, CancellationToken ct)
+    {
+        if (!TryEncodeCanonIso(iso, out string normalized, out uint ptpCode, out int? decodedIso))
+        {
+            return (false, 400, null, $"Unsupported ISO '{iso}' (expected auto, 100..6400)");
+        }
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (!await EnsureConnectedLockedAsync(ct) || _camera is null)
+            {
+                return (false, 503, null, _lastError ?? "Camera disconnected");
+            }
+
+            bool isBasic;
+            lock (_stateLock) isBasic = _isBasicZone == true;
+            if (isBasic)
+            {
+                return (false, 503, null, "Pokrętło Canona stoi w trybie Auto/Flash Off — przekręć je na Tv lub M, aby zmieniać ISO z aplikacji.");
+            }
+
+            var err = await _camera.SetRawPropertyAsync(PtpPropIso, ptpCode, ct);
+            if (err is not EdsError.OK)
+            {
+                return (false, 503, null, $"SetRawProperty(ISO={normalized}) returned {err} — upewnij się, że pokrętło Canona stoi na Tv, Av, P lub M.");
+            }
+
+            await _camera.DrainEventsAsync(ct);
+            var (readErr, actualRaw) = await _camera.GetRawPropertyAsync(PtpPropIso, ct);
+            int? finalIso = decodedIso;
+            string finalLabel = normalized;
+            if (readErr is EdsError.OK)
+            {
+                if (actualRaw == 0u)
+                {
+                    finalIso = null;
+                    finalLabel = "auto";
+                }
+                else if (TryDecodeCanonIso(actualRaw) is int readIso)
+                {
+                    finalIso = readIso;
+                    finalLabel = readIso.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+
+            lock (_stateLock)
+            {
+                _iso = finalIso;
+            }
+
+            Console.WriteLine($"ISO set to {finalLabel} (raw=0x{ptpCode:X2})");
+            return (true, 200, finalLabel, null);
+        }
+        catch (Exception ex) when (IsTransportFailure(ex))
+        {
+            await ResetCameraLockedAsync($"SetIso transport error: {ex.Message}");
+            return (false, 503, null, _lastError);
         }
         finally
         {

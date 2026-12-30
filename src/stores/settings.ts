@@ -9,6 +9,8 @@ import {
   DEFAULT_STRIP_VERTICAL_ALIGN,
   getLayoutSpec,
   type CameraAfMode,
+  type CameraIsoOption,
+  type CameraTvOption,
   type PrintLayout,
   type SlideshowIdleSeconds,
   type StripVerticalAlign,
@@ -19,6 +21,8 @@ import {
   getLastCapturedFilename,
   minimizeCameraWindows,
   setCameraAfMode,
+  setCameraIso,
+  setCameraTv,
   triggerCameraAutofocus,
   triggerCameraCapture,
   type CameraStatus,
@@ -236,6 +240,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const isRunningTestPrint = shallowRef<boolean>(false)
   const isRestartingCamera = shallowRef<boolean>(false)
   const isFocusingCamera = shallowRef<boolean>(false)
+  const isUpdatingExposure = shallowRef<boolean>(false)
 
   let autoSaveTimer: number | null = null
   let lastSyncedAfMode: CameraAfMode | null = null
@@ -382,6 +387,48 @@ export const useSettingsStore = defineStore('settings', () => {
 
   function setUseAutofocus(enabled: boolean): void {
     void setAfMode(enabled ? 'quick' : 'manual')
+  }
+
+  async function applyCameraTv(tv: CameraTvOption): Promise<boolean> {
+    if (isUpdatingExposure.value) return false
+    isUpdatingExposure.value = true
+    lastSettingsError.value = null
+    try {
+      const res = await setCameraTv(tv)
+      if (!res.ok) {
+        lastSettingsError.value = res.error.message
+        return false
+      }
+      flashAutoSaved(`Ustawiono migawkę ${res.value} s`)
+      return true
+    } finally {
+      const statusRes = await checkCameraStatus()
+      if (statusRes.ok) {
+        cameraStatus.value = statusRes.value
+      }
+      isUpdatingExposure.value = false
+    }
+  }
+
+  async function applyCameraIso(iso: CameraIsoOption): Promise<boolean> {
+    if (isUpdatingExposure.value) return false
+    isUpdatingExposure.value = true
+    lastSettingsError.value = null
+    try {
+      const res = await setCameraIso(iso)
+      if (!res.ok) {
+        lastSettingsError.value = res.error.message
+        return false
+      }
+      flashAutoSaved(res.value === 'auto' ? 'Ustawiono ISO Auto' : `Ustawiono ISO ${res.value}`)
+      return true
+    } finally {
+      const statusRes = await checkCameraStatus()
+      if (statusRes.ok) {
+        cameraStatus.value = statusRes.value
+      }
+      isUpdatingExposure.value = false
+    }
   }
 
   async function runCameraAutofocus(): Promise<boolean> {
@@ -948,6 +995,7 @@ export const useSettingsStore = defineStore('settings', () => {
     isRunningTestPrint,
     isRestartingCamera,
     isFocusingCamera,
+    isUpdatingExposure,
     activeLayoutSpec,
     isCameraConnected,
     isPrinterReady,
@@ -965,6 +1013,8 @@ export const useSettingsStore = defineStore('settings', () => {
     setAutoPowerOffConfirmed,
     setAfMode,
     setUseAutofocus,
+    applyCameraTv,
+    applyCameraIso,
     runCameraAutofocus,
     loadMockFrameForLayout,
     setFrameForLayout,

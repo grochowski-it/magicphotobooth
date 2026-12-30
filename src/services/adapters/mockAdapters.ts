@@ -4,6 +4,8 @@ import {
   DEFAULT_HFP_2X6_DIR,
   DEFAULT_HFP_4X6_DIR,
   type CameraAfMode,
+  type CameraIsoOption,
+  type CameraTvOption,
   type PrintLayout,
 } from '@/domain/types'
 import type { BackendError } from '@/services/ipc'
@@ -756,6 +758,9 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
   let shotSeq = 0
   let lastCapturedFilename: string | null = null
   let _afMode: CameraAfMode = DEFAULT_AF_MODE
+  let _mockTv: CameraTvOption = '1/80'
+  let _mockTvUs = 12500
+  let _mockIso: number | null = null
   const capturedFrames = new Map<string, ArrayBuffer>()
   const mockRawArchive: {
     readonly filename: string
@@ -979,13 +984,13 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
         lastCaptured: lastCapturedFilename,
         model: 'Canon EOS 1300D (Mock)',
         battery: '85%',
-        aeMode: 'M',
+        aeMode: 'Tv',
         isBasicZone: false,
-        shutterSpeed: '1/160',
-        shutterSpeedUs: 6250,
+        shutterSpeed: _mockTv,
+        shutterSpeedUs: _mockTvUs,
         shutterSource: 'ptp',
-        aperture: 'f/5.6',
-        iso: 400,
+        aperture: 'f/4.0',
+        iso: _mockIso,
         lensManualFocus: false,
         afMode: _afMode,
         effectiveAfSystem: _afMode,
@@ -1110,6 +1115,45 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
     })(async (mode: CameraAfMode) => {
       _afMode = mode
       return ok(_afMode)
+    }),
+
+    setTv: guardFault((fault) => {
+      const baseErr = cameraFaultToError(fault.cameraFault)
+      if (baseErr) return baseErr
+      if (fault.cameraFault === 'basic_zone_slow_shutter') {
+        return {
+          kind: 'camera_request_failed',
+          message: 'Pokrętło Canona stoi w trybie Auto/Flash Off — przekręć je na Tv lub M.',
+        }
+      }
+      return null
+    })(async (tv: CameraTvOption) => {
+      _mockTv = tv
+      const usMap: Record<CameraTvOption, number> = {
+        '1/40': 25000,
+        '1/50': 20000,
+        '1/60': 16667,
+        '1/80': 12500,
+        '1/100': 10000,
+        '1/125': 8000,
+      }
+      _mockTvUs = usMap[tv]
+      return ok(_mockTv)
+    }),
+
+    setIso: guardFault((fault) => {
+      const baseErr = cameraFaultToError(fault.cameraFault)
+      if (baseErr) return baseErr
+      if (fault.cameraFault === 'basic_zone_slow_shutter') {
+        return {
+          kind: 'camera_request_failed',
+          message: 'Pokrętło Canona stoi w trybie Auto/Flash Off — przekręć je na Tv lub M.',
+        }
+      }
+      return null
+    })(async (iso: CameraIsoOption) => {
+      _mockIso = iso === 'auto' ? null : Number(iso)
+      return ok(iso)
     }),
 
     getLastCaptured: guardFault((fault) => cameraFaultToError(fault.cameraFault))(async () =>

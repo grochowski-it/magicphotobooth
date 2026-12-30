@@ -9,6 +9,9 @@ export const DEFAULT_SLIDESHOW_IDLE_SECONDS: SlideshowIdleSeconds = 60
 export type CameraAfMode = 'quick' | 'live_face' | 'manual'
 export const DEFAULT_AF_MODE: CameraAfMode = 'quick'
 
+export type CameraTvOption = '1/40' | '1/50' | '1/60' | '1/80' | '1/100' | '1/125'
+export type CameraIsoOption = 'auto' | '400' | '800' | '1600' | '3200' | '6400'
+
 export interface LayoutSpec {
   readonly id: PrintLayout
   readonly label: string

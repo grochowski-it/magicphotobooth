@@ -59,6 +59,8 @@ import {
   MAX_COUNTDOWN_DELAY_MS,
   MIN_COUNTDOWN_DELAY_MS,
   type CameraAfMode,
+  type CameraIsoOption,
+  type CameraTvOption,
   type PrintLayout,
   type SlideshowIdleSeconds,
   type StripVerticalAlign,
@@ -66,6 +68,24 @@ import {
 import { isMockHardwareEnabled } from '@/services/factories'
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
+
+const CAMERA_TV_OPTIONS: readonly CameraTvOption[] = [
+  '1/40',
+  '1/50',
+  '1/60',
+  '1/80',
+  '1/100',
+  '1/125',
+]
+
+const CAMERA_ISO_OPTIONS: readonly { readonly value: CameraIsoOption; readonly label: string }[] = [
+  { value: 'auto', label: 'Auto' },
+  { value: '400', label: '400' },
+  { value: '800', label: '800' },
+  { value: '1600', label: '1600' },
+  { value: '3200', label: '3200' },
+  { value: '6400', label: '6400' },
+]
 
 const SLIDESHOW_IDLE_OPTIONS: readonly {
   readonly value: SlideshowIdleSeconds
@@ -112,6 +132,7 @@ const {
   isRunningTestPrint,
   isRestartingCamera,
   isFocusingCamera,
+  isUpdatingExposure,
 } = storeToRefs(settingsStore)
 const {
   setSelectedLayout,
@@ -121,6 +142,8 @@ const {
   adjustCountdownDelay,
   setAutoPowerOffConfirmed,
   setAfMode,
+  applyCameraTv,
+  applyCameraIso,
   runCameraAutofocus,
   loadMockFrameForLayout,
   setFrameForLayout,
@@ -1393,7 +1416,7 @@ async function handleExitToDesktop(): Promise<void> {
           </div>
 
           <p class="text-xs text-text-meta">
-            Domyślnie 120 ms (zmierzony cykl Canon EOS 1300D WPD :5513). Zwiększ, jeśli zdjęcie wypada po zerze.
+            Domyślnie 450 ms (Wariant Y: zamknięcie podglądu LV przed strzałem na 0). Zwiększ, jeśli zdjęcie wypada po zerze.
           </p>
         </section>
 
@@ -1466,6 +1489,63 @@ async function handleExitToDesktop(): Promise<void> {
             <p class="text-[11px] leading-relaxed text-text-meta">
               Stałe światło LED (bez lampy błyskowej): zalecane <strong class="text-foreground">Tv 1/80 s</strong> (min. 1/60 s), <strong class="text-foreground">ISO Auto</strong>, <strong class="text-foreground">High ISO NR: Standard</strong>.
             </p>
+
+            <!-- Sterowanie Tv i ISO z aplikacji (aktywne w trybach Tv / M / Av / P) -->
+            <div class="mt-1 flex flex-col gap-2.5 border-t border-border/60 pt-2.5">
+              <p
+                v-if="cameraStatus.isBasicZone"
+                class="text-[11px] text-amber-200/90"
+              >
+                Przekręć górne pokrętło Canona z {{ cameraStatus.aeMode || 'Auto' }} na <strong class="text-foreground">Tv</strong> lub <strong class="text-foreground">M</strong>, aby zmieniać migawkę i ISO z aplikacji.
+              </p>
+
+              <div class="flex flex-col gap-1.5">
+                <span class="text-[11px] font-medium text-text-meta">
+                  Czas migawki (Tv) z aplikacji
+                </span>
+                <div class="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                  <button
+                    v-for="tv in CAMERA_TV_OPTIONS"
+                    :key="tv"
+                    type="button"
+                    :disabled="isUpdatingExposure || cameraStatus.isBasicZone === true"
+                    :class="[
+                      'touch-target flex min-h-10 items-center justify-center rounded-lg border px-2 text-xs font-medium transition-colors tabular-nums disabled:cursor-not-allowed disabled:opacity-45',
+                      cameraStatus.shutterSpeed === tv
+                        ? 'border-primary bg-primary/15 text-display-gold'
+                        : 'border-border bg-card/70 text-foreground/85 hover:border-primary/45',
+                    ]"
+                    @click="applyCameraTv(tv)"
+                  >
+                    {{ tv }} s
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <span class="text-[11px] font-medium text-text-meta">
+                  Czułość ISO z aplikacji
+                </span>
+                <div class="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                  <button
+                    v-for="opt in CAMERA_ISO_OPTIONS"
+                    :key="opt.value"
+                    type="button"
+                    :disabled="isUpdatingExposure || cameraStatus.isBasicZone === true"
+                    :class="[
+                      'touch-target flex min-h-10 items-center justify-center rounded-lg border px-2 text-xs font-medium transition-colors tabular-nums disabled:cursor-not-allowed disabled:opacity-45',
+                      (opt.value === 'auto' && cameraStatus.iso == null && !cameraStatus.isBasicZone) ||
+                      (opt.value !== 'auto' && String(cameraStatus.iso) === opt.value)
+                        ? 'border-primary bg-primary/15 text-display-gold'
+                        : 'border-border bg-card/70 text-foreground/85 hover:border-primary/45',
+                    ]"
+                    @click="applyCameraIso(opt.value)"
+                  >
+                    {{ opt.label }}
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Strażnik ostrości i ekspozycji (Preflight Guard) -->

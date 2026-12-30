@@ -1,6 +1,6 @@
 import { listen } from '@tauri-apps/api/event'
 import type { Result } from '@/domain/result'
-import type { CameraAfMode, PrintLayout } from '@/domain/types'
+import type { CameraAfMode, CameraIsoOption, CameraTvOption, PrintLayout } from '@/domain/types'
 import { invokeResult, type BackendError } from '@/services/ipc'
 import type {
   ArchivePaths,
@@ -93,6 +93,20 @@ export function createTauriCameraPort(): CameraPort {
         'camera_set_af_mode',
         { mode },
         'Nie udało się przełączyć trybu autofokusu aparatu Canon',
+      )
+    },
+    setTv(tv: CameraTvOption): Promise<Result<string, BackendError>> {
+      return invokeResult<string>(
+        'camera_set_tv',
+        { tv },
+        'Nie udało się zmienić czasu migawki (Tv) aparatu Canon',
+      )
+    },
+    setIso(iso: CameraIsoOption): Promise<Result<string, BackendError>> {
+      return invokeResult<string>(
+        'camera_set_iso',
+        { iso },
+        'Nie udało się zmienić czułości ISO aparatu Canon',
       )
     },
     getLastCaptured(): Promise<Result<string, BackendError>> {
