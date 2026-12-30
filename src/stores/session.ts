@@ -773,6 +773,7 @@ export const useSessionStore = defineStore('session', () => {
         copiesPrinted: res.value.copiesWritten,
         targetFolder: res.value.targetFolder,
       })
+      void settings.refreshHardwareStatus()
     } finally {
       if (activePrintId === myPrintId) {
         clearPrintFailsafeTimer()

@@ -1,6 +1,8 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -29,6 +31,224 @@ const TFSM_MAGIC: [u8; 8] = [0x7C, 0x00, 0x00, 0x00, b'T', b'F', b'S', b'M'];
 const TFSM_STRUCT_LEN: usize = 0x7C;
 const TFSM_CUTTER_OFFSET: usize = 0x78;
 const DEVMODEW_DMSIZE_OFFSET: usize = 68;
+/// DNP DS-RX1 / DS-RX1HS firmware reports `MQTY` and `MQTY_DEFAULT` with a +50 print offset
+/// (e.g. `MDEF0750` = 700-print 4×6 roll, `MQTY0050` = 0 prints remaining).
+const DNP_RX1_MEDIA_OFFSET: u32 = 50;
+
+static PRINT_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static LAST_DNP_TELEMETRY: OnceLock<Mutex<Option<DnpUsbTelemetry>>> = OnceLock::new();
+
+fn last_telemetry_store() -> &'static Mutex<Option<DnpUsbTelemetry>> {
+    LAST_DNP_TELEMETRY.get_or_init(|| Mutex::new(None))
+}
+
+fn read_cached_telemetry() -> Option<DnpUsbTelemetry> {
+    last_telemetry_store()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
+fn write_cached_telemetry(next: Option<DnpUsbTelemetry>) {
+    if let Ok(mut guard) = last_telemetry_store().lock() {
+        *guard = next;
+    }
+}
+
+struct PrintInFlightGuard;
+
+impl PrintInFlightGuard {
+    fn acquire() -> Self {
+        PRINT_IN_FLIGHT.store(true, Ordering::Release);
+        Self
+    }
+}
+
+impl Drop for PrintInFlightGuard {
+    fn drop(&mut self) {
+        PRINT_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
+
+/// Live telemetry read directly from DNP DS-RX1 / DS-RX1HS over Win32 USBPRINT (`ESC P`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnpUsbTelemetry {
+    pub status_code: Option<String>,
+    pub status_label: Option<String>,
+    pub firmware_version: Option<String>,
+    pub media_type: Option<String>,
+    pub media_remaining: Option<u32>,
+    pub media_capacity: Option<u32>,
+    pub is_out_of_paper: bool,
+    pub is_out_of_ribbon: bool,
+    pub is_door_opened: bool,
+    pub is_paper_jammed: bool,
+    pub is_in_error: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DnpFirmwareStatus {
+    pub code: String,
+    pub label: String,
+    pub is_out_of_paper: bool,
+    pub is_out_of_ribbon: bool,
+    pub is_door_opened: bool,
+    pub is_paper_jammed: bool,
+    pub is_in_error: bool,
+}
+
+/// Builds a 32-byte DNP `ESC P` query command packet (`arg3` = 8 ASCII spaces for read-only queries).
+pub fn build_dnp_query_cmd(arg1: &str, arg2: &str) -> [u8; 32] {
+    let mut buf = [0x20u8; 32];
+    buf[0] = 0x1B;
+    buf[1] = 0x50;
+    let a1 = arg1.as_bytes();
+    let len1 = a1.len().min(6);
+    buf[2..2 + len1].copy_from_slice(&a1[..len1]);
+    let a2 = arg2.as_bytes();
+    let len2 = a2.len().min(16);
+    buf[8..8 + len2].copy_from_slice(&a2[..len2]);
+    buf
+}
+
+fn clean_dnp_ascii(bytes: &[u8]) -> String {
+    let end = bytes
+        .iter()
+        .position(|&b| b == 0x00 || b == b'\r' || b == b'\n')
+        .unwrap_or(bytes.len());
+    String::from_utf8_lossy(&bytes[..end]).trim().to_owned()
+}
+
+/// Parses DNP `INFO MQTY` (`MQTY0696\r`) or `INFO MQTY_DEFAULT` (`MDEF0750\r`) with RX1 offset subtraction.
+pub fn parse_dnp_media_count(payload: &[u8], prefix: &str, offset: u32) -> Option<u32> {
+    let cleaned = clean_dnp_ascii(payload);
+    let digits = cleaned.strip_prefix(prefix).unwrap_or(&cleaned).trim();
+    let raw: u32 = digits.parse().ok()?;
+    Some(raw.saturating_sub(offset))
+}
+
+/// Parses DNP `INFO MEDIA` (`MT00301\r`) into a clear Polish label for OperatorDrawer.
+pub fn parse_dnp_media_type(payload: &[u8]) -> Option<String> {
+    let cleaned = clean_dnp_ascii(payload);
+    if cleaned.is_empty() {
+        return None;
+    }
+    let code = cleaned
+        .strip_prefix("MT")
+        .unwrap_or(&cleaned)
+        .trim_start_matches('0');
+    let label = match code {
+        "200" => "9×13 cm (3.5×5)".to_owned(),
+        "210" => "13×18 cm (5×7)".to_owned(),
+        "300" | "301" => "10×15 cm (4×6)".to_owned(),
+        "310" => "13×18 cm (5×7)".to_owned(),
+        "400" | "401" => "15×20 cm (6×8)".to_owned(),
+        "410" => "15×23 cm (6×9)".to_owned(),
+        _ => format!("Nośnik {cleaned}"),
+    };
+    Some(label)
+}
+
+/// Parses DNP `STATUS` firmware code (`00000`, `01000`, `01010`, etc.) into human-readable state and flags.
+pub fn parse_dnp_status_code(payload: &[u8]) -> Option<DnpFirmwareStatus> {
+    let code = clean_dnp_ascii(payload);
+    if code.is_empty() {
+        return None;
+    }
+
+    let (label, paper, ribbon, door, jam, err) = match code.as_str() {
+        "00000" => ("Gotowa", false, false, false, false, false),
+        "00001" => ("Drukowanie", false, false, false, false, false),
+        "00500" | "00510" => ("Chłodzenie głowicy", false, false, false, false, false),
+        "00900" => ("Czuwanie", false, false, false, false, false),
+        "01000" => ("Brak papieru", true, false, false, false, true),
+        "01010" => ("Brak folii barwiącej", false, true, false, false, true),
+        "01020" => ("Otwarta pokrywa", false, false, true, false, true),
+        "01030" => ("Błąd czujnika głowicy", false, false, false, false, true),
+        "01040" => ("Zacięcie papieru", false, false, false, true, true),
+        "01050" => ("Błąd folii barwiącej", false, true, false, false, true),
+        "01060" => ("Niezgodny papier", false, false, false, false, true),
+        "01070" => ("Niezgodna folia", false, true, false, false, true),
+        "01080" => ("Brak pojemnika na ścinki", false, false, false, false, true),
+        "01090" => ("Błąd gilotyny", false, false, false, false, true),
+        "01100" => ("Błąd ładowania papieru", true, false, false, false, true),
+        _ => {
+            let numeric = code.parse::<u32>().unwrap_or(0);
+            if numeric >= 1000 {
+                ("Błąd drukarki", false, false, false, false, true)
+            } else {
+                ("Aktywna", false, false, false, false, false)
+            }
+        }
+    };
+
+    Some(DnpFirmwareStatus {
+        code,
+        label: label.to_owned(),
+        is_out_of_paper: paper,
+        is_out_of_ribbon: ribbon,
+        is_door_opened: door,
+        is_paper_jammed: jam,
+        is_in_error: err,
+    })
+}
+
+/// Applies live DNP USBPRINT telemetry onto the base Win32 spooler status.
+pub fn apply_dnp_telemetry(status: &mut DirectPrinterStatus, telemetry: &DnpUsbTelemetry) {
+    status.media_remaining = telemetry.media_remaining;
+    status.media_capacity = telemetry.media_capacity;
+    status.media_type = telemetry.media_type.clone();
+    status.firmware_version = telemetry.firmware_version.clone();
+    status.printer_status_code = telemetry.status_code.clone();
+    status.printer_status_label = telemetry.status_label.clone();
+
+    if telemetry.is_out_of_paper {
+        status.is_out_of_paper = true;
+    }
+    if telemetry.is_out_of_ribbon {
+        status.is_out_of_ribbon = true;
+    }
+    if telemetry.is_door_opened {
+        status.is_door_opened = true;
+    }
+    if telemetry.is_paper_jammed {
+        status.is_paper_jammed = true;
+    }
+    if telemetry.is_in_error {
+        status.is_in_error = true;
+    }
+
+    let depleted = telemetry.media_remaining == Some(0);
+    if depleted {
+        status.is_out_of_paper = true;
+        status.is_out_of_ribbon = true;
+    }
+
+    status.ready = status.found
+        && !status.is_offline
+        && !status.is_in_error
+        && !status.is_out_of_paper
+        && !status.is_out_of_ribbon
+        && !status.is_paper_jammed
+        && !status.is_door_opened;
+
+    if !status.ready {
+        if status.is_out_of_ribbon && !status.is_out_of_paper {
+            status.detail = "Brak folii barwiącej w drukarce DNP".to_owned();
+        } else if depleted {
+            status.detail =
+                "Koniec papieru i folii w drukarce DNP (0 szt.) — wymień rolkę".to_owned();
+        } else if status.is_out_of_paper {
+            status.detail = "Brak papieru w drukarce DNP".to_owned();
+        } else if status.is_paper_jammed {
+            status.detail = "Zacięcie papieru w drukarce DNP".to_owned();
+        } else if status.is_door_opened {
+            status.detail = "Otwarta pokrywa drukarki DNP".to_owned();
+        } else if let Some(label) = &telemetry.status_label {
+            status.detail = format!("Drukarka DNP: {label}");
+        }
+    }
+}
 
 /// Print layout (`1844 x 1240 px` landscape for `portrait_4x6`, `1240 x 1844 px` for `strips_2x6` @ 300 DPI).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -89,7 +309,8 @@ pub struct HfpFolderStatus {
     pub folder_2x6_ready: bool,
 }
 
-/// Live status of the Windows direct printer queue (`DS-RX1`, ZERO-GUI per `ADR-0004`).
+/// Live status of the Windows direct printer queue (`DS-RX1`, ZERO-GUI per `ADR-0004`),
+/// enriched with real-time DNP USBPRINT paper/ribbon telemetry when idle.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectPrinterStatus {
@@ -99,10 +320,41 @@ pub struct DirectPrinterStatus {
     pub is_offline: bool,
     pub is_in_error: bool,
     pub is_out_of_paper: bool,
+    pub is_out_of_ribbon: bool,
     pub is_paper_jammed: bool,
     pub is_door_opened: bool,
     pub jobs: u32,
+    pub media_remaining: Option<u32>,
+    pub media_capacity: Option<u32>,
+    pub media_type: Option<String>,
+    pub firmware_version: Option<String>,
+    pub printer_status_code: Option<String>,
+    pub printer_status_label: Option<String>,
     pub detail: String,
+}
+
+impl DirectPrinterStatus {
+    fn unavailable(queue_name: String, detail: String) -> Self {
+        Self {
+            queue_name,
+            found: false,
+            ready: false,
+            is_offline: true,
+            is_in_error: true,
+            is_out_of_paper: false,
+            is_out_of_ribbon: false,
+            is_paper_jammed: false,
+            is_door_opened: false,
+            jobs: 0,
+            media_remaining: None,
+            media_capacity: None,
+            media_type: None,
+            firmware_version: None,
+            printer_status_code: None,
+            printer_status_label: None,
+            detail,
+        }
+    }
 }
 
 /// Summary returned after sending `N` copies to the printer (direct queue or HFP).
@@ -288,15 +540,22 @@ pub fn build_printer_status_from_flags(
         is_offline,
         is_in_error,
         is_out_of_paper,
+        is_out_of_ribbon: false,
         is_paper_jammed,
         is_door_opened,
         jobs,
+        media_remaining: None,
+        media_capacity: None,
+        media_type: None,
+        firmware_version: None,
+        printer_status_code: None,
+        printer_status_label: None,
         detail,
     }
 }
 
 /// Inspects live readiness of the Windows printer queue (`DS-RX1`) via native Win32 `OpenPrinterW` +
-/// `GetPrinterW` (zero `powershell.exe`, zero `.NET`, bounded by a 5-second timeout).
+/// `GetPrinterW` and enriches it with live DNP USBPRINT paper/ribbon count when idle.
 pub async fn inspect_direct_printer(
     queue_name: String,
 ) -> Result<DirectPrinterStatus, CommandError> {
@@ -308,18 +567,10 @@ pub async fn inspect_direct_printer(
         Ok(Err(err)) => Err(CommandError::Internal(format!(
             "direct printer inspect task failed: {err}"
         ))),
-        Err(_) => Ok(DirectPrinterStatus {
-            queue_name: queue_for_timeout,
-            found: false,
-            ready: false,
-            is_offline: true,
-            is_in_error: true,
-            is_out_of_paper: false,
-            is_paper_jammed: false,
-            is_door_opened: false,
-            jobs: 0,
-            detail: "Przekroczono czas odpowiedzi bufora wydruku Windows (5 s)".to_owned(),
-        }),
+        Err(_) => Ok(DirectPrinterStatus::unavailable(
+            queue_for_timeout,
+            "Przekroczono czas odpowiedzi bufora wydruku Windows (5 s)".to_owned(),
+        )),
     }
 }
 
@@ -353,18 +604,10 @@ pub async fn print_direct_to_queue(
 
 #[cfg(not(windows))]
 fn inspect_direct_printer_sync(queue_name: String) -> DirectPrinterStatus {
-    DirectPrinterStatus {
+    DirectPrinterStatus::unavailable(
         queue_name,
-        found: false,
-        ready: false,
-        is_offline: true,
-        is_in_error: true,
-        is_out_of_paper: false,
-        is_paper_jammed: false,
-        is_door_opened: false,
-        jobs: 0,
-        detail: "Natywny druk Win32 jest obsługiwany wyłącznie na Windows".to_owned(),
-    }
+        "Natywny druk Win32 jest obsługiwany wyłącznie na Windows".to_owned(),
+    )
 }
 
 #[cfg(not(windows))]
@@ -384,8 +627,14 @@ mod win32_print {
     use std::ffi::c_void;
     use std::ptr;
 
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, HDEVINFO, SP_DEVICE_INTERFACE_DATA,
+        SP_DEVICE_INTERFACE_DETAIL_DATA_W, SetupDiDestroyDeviceInfoList,
+        SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
+    };
     use windows::Win32::Foundation::{
-        ERROR_INSUFFICIENT_BUFFER, GlobalFree, HGLOBAL, RPC_E_CHANGED_MODE,
+        CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_IO_PENDING, GENERIC_READ, GENERIC_WRITE,
+        GlobalFree, HANDLE, HGLOBAL, INVALID_HANDLE_VALUE, RPC_E_CHANGED_MODE, WAIT_OBJECT_0,
     };
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDCW, DEVMODEW, DIB_RGB_COLORS, DeleteDC,
@@ -403,14 +652,20 @@ mod win32_print {
     use windows::Win32::Graphics::Printing::{
         ClosePrinter, GetPrinterW, OpenPrinterW, PRINTER_HANDLE, PRINTER_INFO_2W,
     };
+    use windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        ReadFile, WriteFile,
+    };
     use windows::Win32::Storage::Xps::{AbortDoc, DOCINFOW, EndDoc, EndPage, StartDocW, StartPage};
     use windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
         CoUninitialize, IStream, STATFLAG_NONAME, STATSTG, STREAM_SEEK_SET,
     };
+    use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
-    use windows::core::{BSTR, PCWSTR};
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+    use windows::core::{BSTR, GUID, PCWSTR};
 
     use super::*;
 
@@ -483,6 +738,292 @@ mod win32_print {
                 let _ = unsafe { DeleteDC(self.0) };
             }
         }
+    }
+
+    struct DevInfoGuard(HDEVINFO);
+
+    impl Drop for DevInfoGuard {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                let _ = unsafe { SetupDiDestroyDeviceInfoList(self.0) };
+            }
+        }
+    }
+
+    struct HandleGuard(HANDLE);
+
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() && !self.0.0.is_null() {
+                let _ = unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+
+    /// Standard Windows USB Printer Class Device Interface GUID (`usbprint.sys`).
+    const GUID_DEVINTERFACE_USBPRINT: GUID =
+        GUID::from_u128(0x28d78fad_5a12_11d1_ae5b_0000f803a8c2);
+    const USBPRINT_IO_TIMEOUT_MS: u32 = 1200;
+
+    fn find_dnp_usbprint_device_path() -> Option<String> {
+        let dev_info = unsafe {
+            SetupDiGetClassDevsW(
+                Some(&GUID_DEVINTERFACE_USBPRINT),
+                PCWSTR::null(),
+                None,
+                DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
+            )
+        }
+        .ok()?;
+        let _guard = DevInfoGuard(dev_info);
+
+        let mut index = 0u32;
+        loop {
+            let mut iface_data = SP_DEVICE_INTERFACE_DATA {
+                cbSize: u32::try_from(std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>()).ok()?,
+                ..Default::default()
+            };
+            if unsafe {
+                SetupDiEnumDeviceInterfaces(
+                    dev_info,
+                    None,
+                    &GUID_DEVINTERFACE_USBPRINT,
+                    index,
+                    &mut iface_data,
+                )
+            }
+            .is_err()
+            {
+                break;
+            }
+            index = index.saturating_add(1);
+
+            let mut required_size = 0u32;
+            let _ = unsafe {
+                SetupDiGetDeviceInterfaceDetailW(
+                    dev_info,
+                    &iface_data,
+                    None,
+                    0,
+                    Some(&mut required_size),
+                    None,
+                )
+            };
+            if required_size == 0 || required_size > 16 * 1024 {
+                continue;
+            }
+
+            let words = (required_size as usize).div_ceil(std::mem::size_of::<u32>());
+            let mut detail_buf = vec![0u32; words];
+            let detail_ptr = detail_buf
+                .as_mut_ptr()
+                .cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+            let cb_size =
+                u32::try_from(std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>()).ok()?;
+            unsafe {
+                (*detail_ptr).cbSize = cb_size;
+            }
+
+            if unsafe {
+                SetupDiGetDeviceInterfaceDetailW(
+                    dev_info,
+                    &iface_data,
+                    Some(detail_ptr),
+                    required_size,
+                    None,
+                    None,
+                )
+            }
+            .is_err()
+            {
+                continue;
+            }
+
+            // DevicePath starts immediately after the 4-byte `cbSize` field as a null-terminated UTF-16 string.
+            let path_bytes_len = (required_size as usize).saturating_sub(4);
+            let max_u16s = path_bytes_len / 2;
+            let wide_slice = unsafe {
+                std::slice::from_raw_parts(
+                    detail_buf.as_ptr().cast::<u8>().add(4).cast::<u16>(),
+                    max_u16s,
+                )
+            };
+            let null_pos = wide_slice.iter().position(|&c| c == 0).unwrap_or(max_u16s);
+            let path = String::from_utf16_lossy(&wide_slice[..null_pos]);
+            let lower = path.to_ascii_lowercase();
+            // DNP DS-RX1/RX1HS uses Citizen/DNP USB VID 1343 (PID 0005) or DNP VID 1452.
+            if lower.contains("vid_1343") || lower.contains("vid_1452") {
+                return Some(path);
+            }
+        }
+        None
+    }
+
+    fn usbprint_write_all(handle: HANDLE, data: &[u8], timeout_ms: u32) -> Result<(), ()> {
+        let ev = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.map_err(|_| ())?;
+        let _ev_guard = HandleGuard(ev);
+
+        let mut ov = Box::new(OVERLAPPED {
+            hEvent: ev,
+            ..Default::default()
+        });
+        let mut written = 0u32;
+        let write_res =
+            unsafe { WriteFile(handle, Some(data), Some(&mut written), Some(&mut *ov)) };
+        if let Err(err) = write_res {
+            if err.code() != ERROR_IO_PENDING.to_hresult() {
+                return Err(());
+            }
+            let wait = unsafe { WaitForSingleObject(ev, timeout_ms) };
+            if wait != WAIT_OBJECT_0 {
+                let _ = unsafe { CancelIoEx(handle, Some(&*ov)) };
+                let mut dummy = 0u32;
+                let _ = unsafe { GetOverlappedResult(handle, &*ov, &mut dummy, true) };
+                return Err(());
+            }
+            unsafe { GetOverlappedResult(handle, &*ov, &mut written, true) }.map_err(|_| ())?;
+        }
+        if written as usize == data.len() {
+            Ok(())
+        } else {
+            Err(())
+        }
+    }
+
+    fn usbprint_read_chunk(handle: HANDLE, buf: &mut [u8], timeout_ms: u32) -> Result<usize, ()> {
+        let ev = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.map_err(|_| ())?;
+        let _ev_guard = HandleGuard(ev);
+
+        let mut ov = Box::new(OVERLAPPED {
+            hEvent: ev,
+            ..Default::default()
+        });
+        let mut read = 0u32;
+        let read_res = unsafe { ReadFile(handle, Some(buf), Some(&mut read), Some(&mut *ov)) };
+        if let Err(err) = read_res {
+            if err.code() != ERROR_IO_PENDING.to_hresult() {
+                return Err(());
+            }
+            let wait = unsafe { WaitForSingleObject(ev, timeout_ms) };
+            if wait != WAIT_OBJECT_0 {
+                let _ = unsafe { CancelIoEx(handle, Some(&*ov)) };
+                let mut dummy = 0u32;
+                let _ = unsafe { GetOverlappedResult(handle, &*ov, &mut dummy, true) };
+                return Err(());
+            }
+            unsafe { GetOverlappedResult(handle, &*ov, &mut read, true) }.map_err(|_| ())?;
+        }
+        Ok(read as usize)
+    }
+
+    fn query_dnp_command(handle: HANDLE, arg1: &str, arg2: &str) -> Option<Vec<u8>> {
+        let cmd = build_dnp_query_cmd(arg1, arg2);
+        usbprint_write_all(handle, &cmd, USBPRINT_IO_TIMEOUT_MS).ok()?;
+
+        // DNP 2-phase response: first 8 ASCII bytes = payload length (e.g. "00000012"), then payload bytes.
+        let mut hdr_buf = [0u8; 64];
+        let hdr_len = usbprint_read_chunk(handle, &mut hdr_buf, USBPRINT_IO_TIMEOUT_MS).ok()?;
+        if hdr_len == 0 {
+            return None;
+        }
+        let hdr_str = std::str::from_utf8(&hdr_buf[..hdr_len]).ok()?.trim();
+        let expected_len: usize = hdr_str.parse().ok()?;
+        if expected_len == 0 || expected_len > 4096 {
+            return None;
+        }
+
+        let mut payload = vec![0u8; expected_len];
+        let mut offset = 0usize;
+        while offset < expected_len {
+            let n =
+                usbprint_read_chunk(handle, &mut payload[offset..], USBPRINT_IO_TIMEOUT_MS).ok()?;
+            if n == 0 {
+                return None;
+            }
+            offset += n;
+        }
+        Some(payload)
+    }
+
+    pub(super) fn query_dnp_usbprint_telemetry() -> Option<DnpUsbTelemetry> {
+        let device_path = find_dnp_usbprint_device_path()?;
+        let wide_path = to_wide_null(&device_path);
+        let handle = unsafe {
+            CreateFileW(
+                PCWSTR(wide_path.as_ptr()),
+                GENERIC_READ.0 | GENERIC_WRITE.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                None,
+            )
+        }
+        .ok()?;
+        if handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let _handle_guard = HandleGuard(handle);
+
+        let status_bytes = query_dnp_command(handle, "STATUS", "");
+        let fw_bytes = query_dnp_command(handle, "INFO", "FVER");
+        let media_bytes = query_dnp_command(handle, "INFO", "MEDIA");
+        let mqty_bytes = query_dnp_command(handle, "INFO", "MQTY");
+        let mdef_bytes = query_dnp_command(handle, "INFO", "MQTY_DEFAULT");
+
+        let parsed_status = status_bytes.as_deref().and_then(parse_dnp_status_code);
+        let firmware_version = fw_bytes
+            .as_deref()
+            .map(clean_dnp_ascii)
+            .filter(|s| !s.is_empty());
+        let media_type = media_bytes.as_deref().and_then(parse_dnp_media_type);
+
+        // Apply RX1/RX1HS +50 offset when firmware identifies DS-RX1 (or default fallback for this printer).
+        let is_rx1 = firmware_version
+            .as_deref()
+            .map(|fw| fw.to_ascii_uppercase().contains("RX1"))
+            .unwrap_or(true);
+        let media_offset = if is_rx1 { DNP_RX1_MEDIA_OFFSET } else { 0 };
+
+        let media_remaining = mqty_bytes
+            .as_deref()
+            .and_then(|b| parse_dnp_media_count(b, "MQTY", media_offset));
+        let media_capacity = mdef_bytes
+            .as_deref()
+            .and_then(|b| parse_dnp_media_count(b, "MDEF", media_offset));
+
+        if parsed_status.is_none() && media_remaining.is_none() && media_type.is_none() {
+            return None;
+        }
+
+        Some(DnpUsbTelemetry {
+            status_code: parsed_status.as_ref().map(|s| s.code.clone()),
+            status_label: parsed_status.as_ref().map(|s| s.label.clone()),
+            firmware_version,
+            media_type,
+            media_remaining,
+            media_capacity,
+            is_out_of_paper: parsed_status
+                .as_ref()
+                .map(|s| s.is_out_of_paper)
+                .unwrap_or(false),
+            is_out_of_ribbon: parsed_status
+                .as_ref()
+                .map(|s| s.is_out_of_ribbon)
+                .unwrap_or(false),
+            is_door_opened: parsed_status
+                .as_ref()
+                .map(|s| s.is_door_opened)
+                .unwrap_or(false),
+            is_paper_jammed: parsed_status
+                .as_ref()
+                .map(|s| s.is_paper_jammed)
+                .unwrap_or(false),
+            is_in_error: parsed_status
+                .as_ref()
+                .map(|s| s.is_in_error)
+                .unwrap_or(false),
+        })
     }
 
     fn to_wide_null(s: &str) -> Vec<u16> {
@@ -662,23 +1203,15 @@ mod win32_print {
         })
     }
 
-    pub(super) fn inspect_direct_printer_sync(queue_name: String) -> DirectPrinterStatus {
+    fn inspect_spooler_status_only(queue_name: String) -> DirectPrinterStatus {
         let wide_name = to_wide_null(&queue_name);
         let mut handle = PRINTER_HANDLE::default();
 
         if let Err(err) = unsafe { OpenPrinterW(PCWSTR(wide_name.as_ptr()), &mut handle, None) } {
-            return DirectPrinterStatus {
+            return DirectPrinterStatus::unavailable(
                 queue_name,
-                found: false,
-                ready: false,
-                is_offline: true,
-                is_in_error: true,
-                is_out_of_paper: false,
-                is_paper_jammed: false,
-                is_door_opened: false,
-                jobs: 0,
-                detail: format!("Kolejka drukarki niedostępna: {err}"),
-            };
+                format!("Kolejka drukarki niedostępna: {err}"),
+            );
         }
         let _guard = PrinterHandleGuard(handle);
 
@@ -687,33 +1220,17 @@ mod win32_print {
         if let Err(err) = first_res
             && err.code() != ERROR_INSUFFICIENT_BUFFER.to_hresult()
         {
-            return DirectPrinterStatus {
+            return DirectPrinterStatus::unavailable(
                 queue_name,
-                found: false,
-                ready: false,
-                is_offline: true,
-                is_in_error: true,
-                is_out_of_paper: false,
-                is_paper_jammed: false,
-                is_door_opened: false,
-                jobs: 0,
-                detail: format!("Nie można odczytać rozmiaru statusu drukarki: {err}"),
-            };
+                format!("Nie można odczytać rozmiaru statusu drukarki: {err}"),
+            );
         }
 
         if (needed as usize) < std::mem::size_of::<PRINTER_INFO_2W>() {
-            return DirectPrinterStatus {
+            return DirectPrinterStatus::unavailable(
                 queue_name,
-                found: false,
-                ready: false,
-                is_offline: true,
-                is_in_error: true,
-                is_out_of_paper: false,
-                is_paper_jammed: false,
-                is_door_opened: false,
-                jobs: 0,
-                detail: "Sterownik zwrócił niekompletny rekord PRINTER_INFO_2W".to_owned(),
-            };
+                "Sterownik zwrócił niekompletny rekord PRINTER_INFO_2W".to_owned(),
+            );
         }
 
         // Allocate aligned u64 words so casting to `*const PRINTER_INFO_2W` satisfies alignment.
@@ -725,22 +1242,37 @@ mod win32_print {
 
         let mut written = 0u32;
         if let Err(err) = unsafe { GetPrinterW(handle, 2, Some(byte_slice), &mut written) } {
-            return DirectPrinterStatus {
+            return DirectPrinterStatus::unavailable(
                 queue_name,
-                found: false,
-                ready: false,
-                is_offline: true,
-                is_in_error: true,
-                is_out_of_paper: false,
-                is_paper_jammed: false,
-                is_door_opened: false,
-                jobs: 0,
-                detail: format!("Nie można odczytać statusu kolejki Windows: {err}"),
-            };
+                format!("Nie można odczytać statusu kolejki Windows: {err}"),
+            );
         }
 
         let info = unsafe { &*aligned_buf.as_ptr().cast::<PRINTER_INFO_2W>() };
         build_printer_status_from_flags(queue_name, info.Status, info.Attributes, info.cJobs)
+    }
+
+    pub(super) fn inspect_direct_printer_sync(queue_name: String) -> DirectPrinterStatus {
+        let mut status = inspect_spooler_status_only(queue_name);
+        if !status.found || status.is_offline {
+            write_cached_telemetry(None);
+            return status;
+        }
+
+        // Never contend with active print jobs over USBPRINT — reuse cached telemetry while busy.
+        if status.jobs == 0
+            && !PRINT_IN_FLIGHT.load(Ordering::Acquire)
+            && let Some(live) = query_dnp_usbprint_telemetry()
+        {
+            write_cached_telemetry(Some(live.clone()));
+            apply_dnp_telemetry(&mut status, &live);
+            return status;
+        }
+
+        if let Some(cached) = read_cached_telemetry() {
+            apply_dnp_telemetry(&mut status, &cached);
+        }
+        status
     }
 
     pub(super) fn print_direct_to_queue_sync(
@@ -749,9 +1281,10 @@ mod win32_print {
         jpeg_bytes: Vec<u8>,
         copies: u8,
     ) -> Result<PrintJobResult, CommandError> {
+        let _in_flight = PrintInFlightGuard::acquire();
         let _com = ComGuard::init_sta()?;
 
-        let status = inspect_direct_printer_sync(queue_name.clone());
+        let status = inspect_spooler_status_only(queue_name.clone());
         if !status.found {
             return Err(CommandError::PrinterIo(status.detail));
         }
@@ -1320,6 +1853,84 @@ mod tests {
         assert_eq!(
             decode_sheet_jpeg(&data_url).expect("data url decode"),
             MINIMAL_JPEG
+        );
+    }
+
+    #[test]
+    fn builds_dnp_usbprint_commands_and_parses_rx1_media_and_status_responses() {
+        let cmd = build_dnp_query_cmd("INFO", "MQTY");
+        assert_eq!(&cmd[0..2], &[0x1B, 0x50]);
+        assert_eq!(&cmd[2..8], b"INFO  ");
+        assert_eq!(&cmd[8..24], b"MQTY            ");
+        assert_eq!(&cmd[24..32], b"        ");
+
+        // Exact byte payloads verified on physical DNP DS-RX1HS (firmware 02.21)
+        assert_eq!(
+            parse_dnp_media_count(b"MQTY0696\r\0\0\0", "MQTY", 50),
+            Some(646)
+        );
+        assert_eq!(
+            parse_dnp_media_count(b"MDEF0750\r\0\0\0", "MDEF", 50),
+            Some(700)
+        );
+        assert_eq!(parse_dnp_media_count(b"MQTY0050\r", "MQTY", 50), Some(0));
+        assert_eq!(parse_dnp_media_count(b"MQTY0010\r", "MQTY", 50), Some(0));
+
+        assert_eq!(
+            parse_dnp_media_type(b"MT00301\r"),
+            Some("10×15 cm (4×6)".to_owned())
+        );
+        assert_eq!(
+            parse_dnp_media_type(b"MT00400\r"),
+            Some("15×20 cm (6×8)".to_owned())
+        );
+
+        let idle = parse_dnp_status_code(b"00000\r\0\0").expect("idle status");
+        assert_eq!(idle.label, "Gotowa");
+        assert!(!idle.is_in_error && !idle.is_out_of_paper && !idle.is_out_of_ribbon);
+
+        let ribbon_out = parse_dnp_status_code(b"01010\r\0\0").expect("ribbon out");
+        assert!(ribbon_out.is_out_of_ribbon && ribbon_out.is_in_error);
+        assert!(!ribbon_out.is_out_of_paper);
+
+        let mut st = build_printer_status_from_flags("DS-RX1".to_owned(), 0, 0, 0);
+        apply_dnp_telemetry(
+            &mut st,
+            &DnpUsbTelemetry {
+                status_code: Some("01010".to_owned()),
+                status_label: Some("Brak folii barwiącej".to_owned()),
+                firmware_version: Some("DS-RX1 02.21".to_owned()),
+                media_type: Some("10×15 cm (4×6)".to_owned()),
+                media_remaining: Some(0),
+                media_capacity: Some(700),
+                is_out_of_paper: false,
+                is_out_of_ribbon: true,
+                is_door_opened: false,
+                is_paper_jammed: false,
+                is_in_error: true,
+            },
+        );
+        assert!(!st.ready);
+        assert!(st.is_out_of_ribbon);
+        assert_eq!(st.media_remaining, Some(0));
+        assert_eq!(st.media_capacity, Some(700));
+    }
+
+    #[tokio::test]
+    #[ignore = "Requires physically connected DNP DS-RX1HS printer (100% read-only USBPRINT query)"]
+    async fn live_read_only_inspect_direct_printer_reads_dnp_media_counter() {
+        let status = inspect_direct_printer(DEFAULT_PRINTER_QUEUE_NAME.to_owned())
+            .await
+            .expect("inspect_direct_printer should succeed");
+        println!("LIVE_DS_RX1_STATUS={status:?}");
+        assert!(status.found, "DS-RX1 queue must exist");
+        assert!(
+            status.media_remaining.is_some(),
+            "expected live media_remaining from DNP USBPRINT"
+        );
+        assert!(
+            status.media_capacity.is_some(),
+            "expected live media_capacity from DNP USBPRINT"
         );
     }
 

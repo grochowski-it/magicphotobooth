@@ -301,12 +301,66 @@ const printerFlags = computed<readonly { readonly label: string; readonly alert:
   const items: { label: string; alert: boolean }[] = []
   if (!status.found) items.push({ label: 'Brak kolejki', alert: true })
   if (status.isOffline) items.push({ label: 'Offline', alert: true })
-  if (status.isOutOfPaper) items.push({ label: 'Brak papieru / folii', alert: true })
+  if (status.isOutOfPaper) items.push({ label: 'Brak papieru', alert: true })
+  if (status.isOutOfRibbon) items.push({ label: 'Brak folii', alert: true })
   if (status.isPaperJammed) items.push({ label: 'Zacięcie papieru', alert: true })
   if (status.isDoorOpened) items.push({ label: 'Otwarta pokrywa', alert: true })
   if (status.isInError) items.push({ label: 'Stan błędu', alert: true })
+  if (status.printerStatusLabel && status.ready) {
+    items.push({ label: status.printerStatusLabel, alert: false })
+  }
   items.push({ label: `Zadania: ${status.jobs}`, alert: false })
   return items
+})
+
+interface PrinterMediaGauge {
+  readonly remaining: number
+  readonly capacity: number | null
+  readonly percent: number | null
+  readonly mediaType: string | null
+  readonly firmwareVersion: string | null
+  readonly tone: 'ok' | 'warn' | 'error'
+  readonly warningText: string | null
+}
+
+const printerMediaGauge = computed<PrinterMediaGauge | null>(() => {
+  const status = printerStatus.value
+  if (!status || !status.found || status.isOffline) return null
+  if (typeof status.mediaRemaining !== 'number' || !Number.isFinite(status.mediaRemaining)) {
+    return null
+  }
+  const remaining = Math.max(0, Math.round(status.mediaRemaining))
+  const capacity =
+    typeof status.mediaCapacity === 'number' &&
+    Number.isFinite(status.mediaCapacity) &&
+    status.mediaCapacity > 0
+      ? Math.round(status.mediaCapacity)
+      : null
+  const percent =
+    capacity !== null ? Math.min(100, Math.max(0, Math.round((remaining / capacity) * 100))) : null
+
+  let tone: 'ok' | 'warn' | 'error' = 'ok'
+  let warningText: string | null = null
+  if (status.isOutOfPaper || status.isOutOfRibbon || remaining <= 20) {
+    tone = 'error'
+    warningText =
+      remaining === 0
+        ? 'Koniec rolki — wymień papier i folię przed kolejną sesją'
+        : 'Krytycznie niski stan papieru i folii — przygotuj nową rolkę'
+  } else if (remaining <= 100) {
+    tone = 'warn'
+    warningText = 'Kończy się papier i folia — miej w pogotowiu zapasową rolkę'
+  }
+
+  return {
+    remaining,
+    capacity,
+    percent,
+    mediaType: status.mediaType ?? null,
+    firmwareVersion: status.firmwareVersion ?? null,
+    tone,
+    warningText,
+  }
 })
 
 type TelemetryPillTone = 'neutral' | 'ok' | 'warn' | 'error'
@@ -910,7 +964,7 @@ async function handleExitToDesktop(): Promise<void> {
               Aparat Canon: {{ cameraStatus?.lastError || 'oczekiwanie na połączenie USB…' }}
             </p>
 
-            <div v-if="printerStatus" class="flex flex-col gap-1.5 border-t border-border/60 pt-2">
+            <div v-if="printerStatus" class="flex flex-col gap-2 border-t border-border/60 pt-2">
               <div class="flex flex-wrap items-center gap-1.5">
                 <span class="text-xs font-medium text-foreground">
                   Kolejka {{ printerStatus.queueName }}:
@@ -927,6 +981,78 @@ async function handleExitToDesktop(): Promise<void> {
                   {{ flag.label }}
                 </span>
               </div>
+
+              <!-- Stan papieru i folii DNP DS-RX1HS (odczyt RFID po USBPRINT) -->
+              <div
+                v-if="printerMediaGauge"
+                data-testid="printer-media-gauge"
+                class="flex flex-col gap-1.5 rounded-lg border border-border/70 bg-card/65 px-3 py-2"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                  <span class="font-medium text-foreground">
+                    Papier i folia{{ printerMediaGauge.mediaType ? ` (${printerMediaGauge.mediaType})` : '' }}
+                  </span>
+                  <span
+                    :class="[
+                      'font-mono font-semibold',
+                      printerMediaGauge.tone === 'error'
+                        ? 'text-[var(--destructive-text)]'
+                        : printerMediaGauge.tone === 'warn'
+                          ? 'text-amber-300'
+                          : 'text-status-ok',
+                    ]"
+                  >
+                    {{ printerMediaGauge.remaining }}{{ printerMediaGauge.capacity ? ` / ${printerMediaGauge.capacity}` : '' }} szt.{{ printerMediaGauge.percent !== null ? ` (${printerMediaGauge.percent}%)` : '' }}
+                  </span>
+                </div>
+
+                <div
+                  v-if="printerMediaGauge.percent !== null"
+                  class="h-2 w-full overflow-hidden rounded-full bg-surface-deep"
+                  role="progressbar"
+                  :aria-valuenow="printerMediaGauge.remaining"
+                  :aria-valuemin="0"
+                  :aria-valuemax="printerMediaGauge.capacity ?? 700"
+                  aria-label="Pozostała liczba wydruków (papier i folia)"
+                >
+                  <div
+                    :class="[
+                      'h-full rounded-full transition-[width] duration-300',
+                      printerMediaGauge.tone === 'error'
+                        ? 'bg-destructive'
+                        : printerMediaGauge.tone === 'warn'
+                          ? 'bg-amber-400'
+                          : 'bg-status-ok',
+                    ]"
+                    :style="{ width: `${printerMediaGauge.percent}%` }"
+                  />
+                </div>
+
+                <p
+                  v-if="printerMediaGauge.warningText"
+                  :class="[
+                    'text-[11px] font-medium',
+                    printerMediaGauge.tone === 'error'
+                      ? 'text-[var(--destructive-text)]'
+                      : 'text-amber-200',
+                  ]"
+                >
+                  {{ printerMediaGauge.warningText }}
+                </p>
+                <p
+                  v-else-if="printerMediaGauge.firmwareVersion"
+                  class="text-[11px] text-text-meta tabular-nums"
+                >
+                  {{ printerMediaGauge.firmwareVersion }} · licznik RFID folii (odczyt USB)
+                </p>
+              </div>
+              <p
+                v-else-if="printerStatus.found && !printerStatus.isOffline"
+                class="text-[11px] text-text-meta"
+              >
+                Stan papieru i folii: odczyt z drukarki niedostępny (sprawdź połączenie USB).
+              </p>
+
               <p
                 v-if="!printerStatus.ready"
                 class="rounded-lg border border-destructive/40 bg-destructive-bg px-3 py-1.5 text-xs font-medium text-[var(--destructive-text)]"

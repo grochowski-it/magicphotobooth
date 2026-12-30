@@ -790,7 +790,14 @@ export const useSettingsStore = defineStore('settings', () => {
       }
 
       if (legacy.frame2x6DataUrl && frame2x6WriteGen === 0) {
-        const extracted = extractPngBase64FromDataUrl(legacy.frame2x6DataUrl)
+        let candidateUrl = legacy.frame2x6DataUrl
+        try {
+          const normalized = await normalizeStripFrameUpload(candidateUrl)
+          candidateUrl = normalized.dataUrl
+        } catch {
+          // Keep original URL if DOM canvas is unavailable (e.g. headless unit tests).
+        }
+        const extracted = extractPngBase64FromDataUrl(candidateUrl)
         if (extracted.ok) {
           const saveRes = await saveCustomFrame('2x6', extracted.base64)
           if (!saveRes.ok) {
@@ -915,9 +922,16 @@ export const useSettingsStore = defineStore('settings', () => {
         isOffline: true,
         isInError: true,
         isOutOfPaper: false,
+        isOutOfRibbon: false,
         isPaperJammed: false,
         isDoorOpened: false,
         jobs: 0,
+        mediaRemaining: null,
+        mediaCapacity: null,
+        mediaType: null,
+        firmwareVersion: null,
+        printerStatusCode: null,
+        printerStatusLabel: null,
         detail: prnRes.error.message,
       }
       pollError = pollError ?? prnRes.error.message

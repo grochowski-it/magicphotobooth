@@ -50,9 +50,16 @@ export interface DirectPrinterStatus {
   readonly isOffline: boolean
   readonly isInError: boolean
   readonly isOutOfPaper: boolean
+  readonly isOutOfRibbon?: boolean
   readonly isPaperJammed: boolean
   readonly isDoorOpened: boolean
   readonly jobs: number
+  readonly mediaRemaining?: number | null
+  readonly mediaCapacity?: number | null
+  readonly mediaType?: string | null
+  readonly firmwareVersion?: string | null
+  readonly printerStatusCode?: string | null
+  readonly printerStatusLabel?: string | null
   readonly detail: string
 }
 

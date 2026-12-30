@@ -1,6 +1,6 @@
 # SESSION_HANDOFF.md — Pełne przejęcie projektu MagicPhotobooth dla kolejnego agenta
 
-> **Data synchronizacji:** `2026-12-30 21:16 CET` · **Gałąź:** `main` (po wdrożeniu Wariantu A — dynamiczne proporcje, marginesy i szablon PNG 300 DPI `alpha = 0`) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`).
+> **Data synchronizacji:** `2026-12-30 21:46 CET` · **Gałąź:** `main` (Wariant A + natywny odczyt stanu papieru i folii DNP DS-RX1HS po USBPRINT) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`).
 
 ---
 
@@ -44,5 +44,5 @@ $env:INCLUDE = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\V
 ---
 
 ## 3. Następny konkretny krok
-1. **Stan papieru i folii DNP DS-RX1HS w Panelu Operatora:** obecny `printer.rs` (`GetPrinterW`) zwraca tylko flagę binarną `isOutOfPaper`; w `System32` brak `CyStat64.dll`. Zaprojektować i zweryfikować na fizycznym `DS-RX1` (po uprzedzeniu Mateusza, bez drukowania) odczyt licznika pozostałych wydruków z RFID taśmy przez dwukierunkowe USBPRINT (`INFO MQTY` / `INFO MEDIA`, ewentualnie `CyStat64.dll` jeśli dostępny w `C:\DNP`), z blokadą odpytywania podczas aktywnego druku (`jobs > 0` / mutex druku) + czytelny pasek stanu w `OperatorDrawer.vue`.
-2. Po wdrożeniu (i lokalnym `pnpm tauri build` Mateusza) — weryfikacja fizyczna pasków `2×6` z gilotyną `TFSM+0x78` + dynamicznego szablonu PNG `alpha = 0`, opcjonalny `PR Reviewer` + `git push origin main` (za zgodą Mateusza) i ewentualny powrót do [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).
+1. Mateusz wykonuje lokalnie `pnpm tauri build` (oszczędzając tokeny) i weryfikuje w zainstalowanym `.msi`: (a) dynamiczne proporcje/marginesy + pobrany szablon PNG 300 DPI (`alpha = 0` + jasnozielona ramka + kreski stałego spadu `24 px`), (b) żywy pasek stanu papieru i folii DNP `DS-RX1` (`646 / 700 szt.`) w Panelu Operatora oraz (c) próbny wydruk pasków `2×6` z gilotyną `TFSM+0x78`.
+2. Po weryfikacji — opcjonalna bramka `PR Reviewer` + `git push origin main` (za zgodą Mateusza) i ewentualny powrót do [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).

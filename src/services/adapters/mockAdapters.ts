@@ -505,7 +505,11 @@ function cameraFaultToError(fault: MockFaultState['cameraFault']): BackendError 
   }
 }
 
-function printerFaultToStatus(queueName: string, fault: PrinterFault): DirectPrinterStatus {
+function printerFaultToStatus(
+  queueName: string,
+  fault: PrinterFault,
+  remainingPrints: number,
+): DirectPrinterStatus {
   switch (fault) {
     case 'queue_not_found':
       return {
@@ -515,9 +519,16 @@ function printerFaultToStatus(queueName: string, fault: PrinterFault): DirectPri
         isOffline: false,
         isInError: false,
         isOutOfPaper: false,
+        isOutOfRibbon: false,
         isPaperJammed: false,
         isDoorOpened: false,
         jobs: 0,
+        mediaRemaining: null,
+        mediaCapacity: null,
+        mediaType: null,
+        firmwareVersion: null,
+        printerStatusCode: null,
+        printerStatusLabel: null,
         detail: `Nie znaleziono kolejki drukarki "${queueName}" w systemie Windows (symulacja)`,
       }
     case 'offline':
@@ -528,9 +539,16 @@ function printerFaultToStatus(queueName: string, fault: PrinterFault): DirectPri
         isOffline: true,
         isInError: false,
         isOutOfPaper: false,
+        isOutOfRibbon: false,
         isPaperJammed: false,
         isDoorOpened: false,
         jobs: 0,
+        mediaRemaining: null,
+        mediaCapacity: null,
+        mediaType: null,
+        firmwareVersion: null,
+        printerStatusCode: null,
+        printerStatusLabel: null,
         detail: `Drukarka ${queueName} jest offline — sprawdź zasilanie i kabel USB001 (symulacja)`,
       }
     case 'out_of_paper':
@@ -541,9 +559,16 @@ function printerFaultToStatus(queueName: string, fault: PrinterFault): DirectPri
         isOffline: false,
         isInError: true,
         isOutOfPaper: true,
+        isOutOfRibbon: true,
         isPaperJammed: false,
         isDoorOpened: false,
         jobs: 0,
+        mediaRemaining: 0,
+        mediaCapacity: 700,
+        mediaType: '10×15 cm (4×6)',
+        firmwareVersion: 'DS-RX1 02.21',
+        printerStatusCode: '01000',
+        printerStatusLabel: 'Brak papieru',
         detail: 'Brak papieru lub folii w drukarce DNP DS-RX1HS (symulacja)',
       }
     case 'paper_jam':
@@ -554,9 +579,16 @@ function printerFaultToStatus(queueName: string, fault: PrinterFault): DirectPri
         isOffline: false,
         isInError: true,
         isOutOfPaper: false,
+        isOutOfRibbon: false,
         isPaperJammed: true,
         isDoorOpened: false,
         jobs: 1,
+        mediaRemaining: remainingPrints,
+        mediaCapacity: 700,
+        mediaType: '10×15 cm (4×6)',
+        firmwareVersion: 'DS-RX1 02.21',
+        printerStatusCode: '01040',
+        printerStatusLabel: 'Zacięcie papieru',
         detail: 'Zacięcie papieru w drukarce DNP DS-RX1HS (symulacja)',
       }
     case 'door_open':
@@ -567,9 +599,16 @@ function printerFaultToStatus(queueName: string, fault: PrinterFault): DirectPri
         isOffline: false,
         isInError: true,
         isOutOfPaper: false,
+        isOutOfRibbon: false,
         isPaperJammed: false,
         isDoorOpened: true,
         jobs: 0,
+        mediaRemaining: remainingPrints,
+        mediaCapacity: 700,
+        mediaType: '10×15 cm (4×6)',
+        firmwareVersion: 'DS-RX1 02.21',
+        printerStatusCode: '01020',
+        printerStatusLabel: 'Otwarta pokrywa',
         detail: 'Otwarta pokrywa drukarki DNP DS-RX1HS (symulacja)',
       }
     default:
@@ -580,10 +619,17 @@ function printerFaultToStatus(queueName: string, fault: PrinterFault): DirectPri
         isOffline: false,
         isInError: false,
         isOutOfPaper: false,
+        isOutOfRibbon: false,
         isPaperJammed: false,
         isDoorOpened: false,
         jobs: 0,
-        detail: `DNP DS-RX1HS (USB001) · Gotowa · 655 odbitek (TRYB MOCK)`,
+        mediaRemaining: remainingPrints,
+        mediaCapacity: 700,
+        mediaType: '10×15 cm (4×6)',
+        firmwareVersion: 'DS-RX1 02.21',
+        printerStatusCode: '00000',
+        printerStatusLabel: 'Gotowa',
+        detail: `DNP DS-RX1HS (USB001) · Gotowa · ${remainingPrints} / 700 szt. (TRYB MOCK)`,
       }
   }
 }
@@ -773,6 +819,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
   ]
 
   let queueName = 'DS-RX1'
+  let mockRemainingPrints = 646
   let folder4x6 = DEFAULT_HFP_4X6_DIR
   let folder2x6 = DEFAULT_HFP_2X6_DIR
   let archiveEventName = ''
@@ -1222,7 +1269,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
             message: `Błąd komunikacji ze spoolerem Windows podczas sprawdzania ${queueName} (symulacja)`,
           }
         : null,
-    )(async () => ok(printerFaultToStatus(queueName, getFault().printerFault))),
+    )(async () => ok(printerFaultToStatus(queueName, getFault().printerFault, mockRemainingPrints))),
 
     setQueueName: guardFault((fault) =>
       fault.printerFault === 'print_io_error'
@@ -1240,7 +1287,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
         })
       }
       queueName = trimmed
-      return ok(printerFaultToStatus(queueName, getFault().printerFault))
+      return ok(printerFaultToStatus(queueName, getFault().printerFault, mockRemainingPrints))
     }),
 
     submitSheet: async (
@@ -1268,6 +1315,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
       }
 
       await sleep(printDelayMs)
+      mockRemainingPrints = Math.max(0, mockRemainingPrints - request.copies)
 
       const previewDataUrl = normalizeJpegDataUrl(request.sheetJpegBase64)
       recordMockPrintPreview(previewDataUrl)
