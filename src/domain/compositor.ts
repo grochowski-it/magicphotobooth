@@ -44,8 +44,23 @@ export const STRIP_SLOT_HEIGHT_PX = 418
 export const STRIP_LEFT_ORIGIN_X_PX = OUTER_BLEED_X_PX + VISIBLE_MARGIN_PX // 56 px
 export const STRIP_RIGHT_ORIGIN_X_PX = STRIP_CUT_X_PX + VISIBLE_MARGIN_PX // 652 px
 export const STRIP_COPY_SHIFT_X_PX = STRIP_RIGHT_ORIGIN_X_PX - STRIP_LEFT_ORIGIN_X_PX // 596 px
+export const STRIP_VISIBLE_WIDTH_PX = STRIP_COPY_SHIFT_X_PX // 596 px (after 24 px outer bleed, 0 px center cut)
+export const STRIP_VISIBLE_HEIGHT_PX = SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX * 2 // 1796 px (after 24 px top+bottom bleed)
 export const STRIP_LEFT_CENTER_X_PX = STRIP_LEFT_ORIGIN_X_PX + STRIP_SLOT_WIDTH_PX / 2 // 322 px
 export const STRIP_RIGHT_CENTER_X_PX = STRIP_RIGHT_ORIGIN_X_PX + STRIP_SLOT_WIDTH_PX / 2 // 918 px
+
+/**
+ * Aspect-ratio cutoff separating a single 5×15 cm strip PNG (~1:3, e.g. 555×1600, 596×1796, 620×1844)
+ * from a full double-strip 10×15 cm sheet PNG (~2:3, e.g. 1240×1844 -> 0.672).
+ */
+export const SINGLE_STRIP_MAX_ASPECT = 0.5
+
+export function isSingleStripFrameDimensions(width: number, height: number): boolean {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return false
+  }
+  return width / height < SINGLE_STRIP_MAX_ASPECT
+}
 
 export const SHEET_PAPER_COLOR = '#F7F5EF'
 

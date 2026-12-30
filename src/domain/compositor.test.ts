@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildSheetPlan,
   computeCoverCrop,
+  isSingleStripFrameDimensions,
   OUTER_BLEED_X_PX,
   OUTER_BLEED_Y_PX,
   patchJpegDpi,
@@ -172,6 +173,17 @@ describe('compositor geometry (DNP DS-RX1HS 300 DPI + asymmetric outer bleed com
   it('rejects non-positive dimensions in computeCoverCrop', () => {
     const res = computeCoverCrop(0, 1280, 1240, 1844)
     expect(res.ok).toBe(false)
+  })
+
+  it('classifies single-strip 5x15 PNG frames vs full double-strip 1240x1844 sheets', () => {
+    expect(isSingleStripFrameDimensions(555, 1600)).toBe(true)
+    expect(isSingleStripFrameDimensions(596, 1796)).toBe(true)
+    expect(isSingleStripFrameDimensions(600, 1800)).toBe(true)
+    expect(isSingleStripFrameDimensions(620, 1844)).toBe(true)
+    expect(isSingleStripFrameDimensions(1240, 1844)).toBe(false)
+    expect(isSingleStripFrameDimensions(1844, 1240)).toBe(false)
+    expect(isSingleStripFrameDimensions(0, 1844)).toBe(false)
+    expect(isSingleStripFrameDimensions(600, 0)).toBe(false)
   })
 })
 

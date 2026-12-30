@@ -70,6 +70,7 @@ import {
   renderFrameTemplatePng,
 } from '@/services/frameTemplateGenerator'
 import { saveFrameTemplate } from '@/services/printer'
+import { normalizeStripFrameUpload } from '@/services/sheetRenderer'
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -589,6 +590,28 @@ function handleFrameFileChange(layout: PrintLayout, event: Event): void {
       return
     }
 
+    if (layout === 'strips_2x6') {
+      void normalizeStripFrameUpload(dataUrl)
+        .then(async (normalized) => {
+          const saved = await setFrameForLayout(layout, normalized.dataUrl)
+          if (!saved) return
+          if (normalized.duplicated) {
+            frameNotice.value = `Wykryto ramkę 1 paska „${file.name}” (${normalized.sourceWidth}×${normalized.sourceHeight} px) — automatycznie powielono na 2 paski (${expectedW}×${expectedH} px).`
+          } else if (
+            normalized.sourceWidth !== expectedW ||
+            normalized.sourceHeight !== expectedH
+          ) {
+            frameWarning.value = `Wgrana ramka ma wymiary ${normalized.sourceWidth}×${normalized.sourceHeight} px (zalecane 1 pasek 596×1796 px lub 2 paski ${expectedW}×${expectedH} px @ 300 DPI).`
+          } else {
+            frameNotice.value = `Ramka „${file.name}” (${normalized.sourceWidth}×${normalized.sourceHeight} px) zapisana i aktywna.`
+          }
+        })
+        .catch(() => {
+          frameWarning.value = 'Nie udało się odczytać wybranego pliku PNG.'
+        })
+      return
+    }
+
     const probe = new Image()
     probe.onload = () => {
       const width = probe.naturalWidth
@@ -989,7 +1012,7 @@ async function handleExitToDesktop(): Promise<void> {
 
             <div class="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface-deep p-3.5">
               <div class="flex items-center justify-between gap-2">
-                <span class="truncate text-xs font-medium text-foreground">2 paski 5×15 (1240×1844)</span>
+                <span class="truncate text-xs font-medium text-foreground">2 paski 5×15 (1 pasek lub 1240×1844)</span>
                 <Badge :variant="frame2x6DataUrl ? 'success' : 'secondary'" class="shrink-0 text-[10px]">
                   {{ frame2x6DataUrl ? 'Wgrana' : 'Brak' }}
                 </Badge>

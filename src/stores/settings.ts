@@ -64,6 +64,7 @@ import {
   buildFrameVeilOverlay,
   bytesToBase64,
   extractStripSlotOverlays,
+  normalizeStripFrameUpload,
   renderPrintSheet,
 } from '@/services/sheetRenderer'
 import { useSessionStore } from '@/stores/session'
@@ -718,7 +719,27 @@ export const useSettingsStore = defineStore('settings', () => {
         frame4x6DataUrl.value = loaded4x6.value ? toPngDataUrl(loaded4x6.value) : null
       }
       if (loaded2x6.ok && frame2x6WriteGen === 0) {
-        frame2x6DataUrl.value = loaded2x6.value ? toPngDataUrl(loaded2x6.value) : null
+        if (loaded2x6.value) {
+          const rawUrl = toPngDataUrl(loaded2x6.value)
+          try {
+            const normalized = await normalizeStripFrameUpload(rawUrl)
+            if (frame2x6WriteGen === 0) {
+              frame2x6DataUrl.value = normalized.dataUrl
+              if (normalized.duplicated) {
+                const extracted = extractPngBase64FromDataUrl(normalized.dataUrl)
+                if (extracted.ok) {
+                  void saveCustomFrame('2x6', extracted.base64)
+                }
+              }
+            }
+          } catch {
+            if (frame2x6WriteGen === 0) {
+              frame2x6DataUrl.value = rawUrl
+            }
+          }
+        } else {
+          frame2x6DataUrl.value = null
+        }
       }
     }
 
@@ -729,10 +750,11 @@ export const useSettingsStore = defineStore('settings', () => {
   }
 
   async function hydrateBackendConfig(): Promise<void> {
-    const [archRes, autoRes, afRes] = await Promise.all([
+    // Do NOT call setCameraAfMode before sidecar :5513 finishes starting — refreshHardwareStatus()
+    // syncs DEFAULT_AF_MODE automatically once camRes.ok && camRes.value.connected.
+    const [archRes, autoRes] = await Promise.all([
       setArchiveEventName(eventName.value),
       getAutostartEnabled(),
-      setCameraAfMode(DEFAULT_AF_MODE),
       hydrateCustomFrames(),
     ])
     if (archRes.ok) {
@@ -740,9 +762,6 @@ export const useSettingsStore = defineStore('settings', () => {
     }
     if (autoRes.ok) {
       autostartEnabled.value = autoRes.value
-    }
-    if (afRes.ok) {
-      lastSyncedAfMode = DEFAULT_AF_MODE
     }
   }
 

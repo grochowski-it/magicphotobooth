@@ -1,9 +1,17 @@
 import {
   buildSheetPlan,
   computeCoverCrop,
+  isSingleStripFrameDimensions,
+  OUTER_BLEED_X_PX,
+  OUTER_BLEED_Y_PX,
   patchJpegDpi,
+  SHEET_HEIGHT_PX,
+  SHEET_WIDTH_PX,
+  STRIP_CUT_X_PX,
   STRIP_SLOT_HEIGHT_PX,
   STRIP_SLOT_WIDTH_PX,
+  STRIP_VISIBLE_HEIGHT_PX,
+  STRIP_VISIBLE_WIDTH_PX,
 } from '@/domain/compositor'
 import { err, ok, type Result } from '@/domain/result'
 import {
@@ -268,6 +276,145 @@ export function buildThresholdedFrameVeil(canvas: HTMLCanvasElement): string | n
     return canvas.toDataURL('image/png')
   } catch {
     return null
+  }
+}
+
+export interface NormalizedStripFrame {
+  readonly dataUrl: string
+  readonly duplicated: boolean
+  readonly sourceWidth: number
+  readonly sourceHeight: number
+}
+
+/**
+ * Detects if an uploaded `strips_2x6` PNG frame is designed for a SINGLE 5×15 cm strip
+ * (e.g. `555×1600`, `596×1796`, `600×1800`, `620×1844`, aspect < 0.5) and automatically
+ * duplicates it onto a canonical bleed-compensated `1240 × 1844 px` double-strip sheet:
+ * - Left strip placed at `[24..620, 24..1820]` (center X = 322 px),
+ * - Right strip placed at `[620..1216, 24..1820]` (center X = 918 px, exact +596 px shift),
+ * - 24 px outer bleed bands seamlessly edge-clamped so DNP borderless trim never shows white gaps.
+ * Already-duplicated full-sheet frames (`1240×1844`, aspect >= 0.5) pass through untouched.
+ */
+export async function normalizeStripFrameUpload(dataUrl: string): Promise<NormalizedStripFrame> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return {
+      dataUrl,
+      duplicated: false,
+      sourceWidth: 0,
+      sourceHeight: 0,
+    }
+  }
+
+  const img = await loadImage(dataUrl)
+  const sourceWidth = img.naturalWidth
+  const sourceHeight = img.naturalHeight
+
+  if (!isSingleStripFrameDimensions(sourceWidth, sourceHeight)) {
+    return {
+      dataUrl,
+      duplicated: false,
+      sourceWidth,
+      sourceHeight,
+    }
+  }
+
+  const canvas = document.createElement('canvas')
+  canvas.width = SHEET_WIDTH_PX
+  canvas.height = SHEET_HEIGHT_PX
+
+  try {
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      return { dataUrl, duplicated: false, sourceWidth, sourceHeight }
+    }
+
+    ctx.clearRect(0, 0, SHEET_WIDTH_PX, SHEET_HEIGHT_PX)
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+
+    // Draw identical left & right visible strips (596 × 1796 px each) flanking guillotine cut x = 620 px.
+    ctx.drawImage(
+      img,
+      0,
+      0,
+      sourceWidth,
+      sourceHeight,
+      OUTER_BLEED_X_PX,
+      OUTER_BLEED_Y_PX,
+      STRIP_VISIBLE_WIDTH_PX,
+      STRIP_VISIBLE_HEIGHT_PX,
+    )
+    ctx.drawImage(
+      img,
+      0,
+      0,
+      sourceWidth,
+      sourceHeight,
+      STRIP_CUT_X_PX,
+      OUTER_BLEED_Y_PX,
+      STRIP_VISIBLE_WIDTH_PX,
+      STRIP_VISIBLE_HEIGHT_PX,
+    )
+
+    // Seamlessly edge-clamp outer 24 px bleed margins (left, right, then full-width top & bottom).
+    const rightContentEndX = STRIP_CUT_X_PX + STRIP_VISIBLE_WIDTH_PX // 1216
+    const bottomContentEndY = OUTER_BLEED_Y_PX + STRIP_VISIBLE_HEIGHT_PX // 1820
+
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(
+      canvas,
+      OUTER_BLEED_X_PX,
+      OUTER_BLEED_Y_PX,
+      1,
+      STRIP_VISIBLE_HEIGHT_PX,
+      0,
+      OUTER_BLEED_Y_PX,
+      OUTER_BLEED_X_PX,
+      STRIP_VISIBLE_HEIGHT_PX,
+    )
+    ctx.drawImage(
+      canvas,
+      rightContentEndX - 1,
+      OUTER_BLEED_Y_PX,
+      1,
+      STRIP_VISIBLE_HEIGHT_PX,
+      rightContentEndX,
+      OUTER_BLEED_Y_PX,
+      SHEET_WIDTH_PX - rightContentEndX,
+      STRIP_VISIBLE_HEIGHT_PX,
+    )
+    ctx.drawImage(
+      canvas,
+      0,
+      OUTER_BLEED_Y_PX,
+      SHEET_WIDTH_PX,
+      1,
+      0,
+      0,
+      SHEET_WIDTH_PX,
+      OUTER_BLEED_Y_PX,
+    )
+    ctx.drawImage(
+      canvas,
+      0,
+      bottomContentEndY - 1,
+      SHEET_WIDTH_PX,
+      1,
+      0,
+      bottomContentEndY,
+      SHEET_WIDTH_PX,
+      SHEET_HEIGHT_PX - bottomContentEndY,
+    )
+
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      duplicated: true,
+      sourceWidth,
+      sourceHeight,
+    }
+  } finally {
+    canvas.width = 0
+    canvas.height = 0
   }
 }
 

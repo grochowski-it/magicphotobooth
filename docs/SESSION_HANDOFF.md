@@ -1,6 +1,6 @@
 # SESSION_HANDOFF.md — Pełne przejęcie projektu MagicPhotobooth dla kolejnego agenta
 
-> **Data synchronizacji (`ZAPIS`):** `2026-12-30 18:32 CET` · **Gałąź:** `main` (`bb5184a` wypchnięte na `origin/main`, `210578f..bb5184a`) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`) · **Instalator:** `src-tauri/target/release/bundle/msi/MagicPhotobooth_0.1.0_x64_pl-PL.msi` (`289,37 MiB`, `offlineInstaller`).
+> **Data synchronizacji (`ZAPIS`):** `2026-12-30 19:54 CET` · **Gałąź:** `main` (fix po testach na żywo gotowy do lokalnego `pnpm tauri build` Mateusza) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`).
 
 ---
 
@@ -44,5 +44,5 @@ $env:INCLUDE = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\V
 ---
 
 ## 3. Następny konkretny krok
-1. Zebrać feedback Mateusza po instalacji **`src-tauri/target/release/bundle/msi/MagicPhotobooth_0.1.0_x64_pl-PL.msi`**: nowy 4-sekcyjny Panel Operatora, próbne zdjęcie Canon EOS 1300D (AF + jakość prosto z aparatu) oraz próbny wydruk `2×6` na `DS-RX1` (natywny Win32 FFI `TFSM+0x78` + wielostopniowy downscaling 50%). *(Przed jakimkolwiek zdalnym/terminalowym ruchem sprzętu zawsze uprzedź Mateusza!)*
-2. W razie uwag ze stanowiska — nanieść chirurgiczne poprawki; gdy jakość zdjęć i wydruków będzie potwierdzona, można przejść do odroczonej listy Pilota PWA w [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).
+1. Mateusz wykonuje lokalnie `pnpm tauri build` (oszczędzając tokeny) i instaluje `.msi` — weryfikuje automatyczne powielenie wgranej ramki pojedynczego paska (`555×1600 → 1240×1844`), brak fałszywego alertu startowego `SetAfMode` oraz próbny wydruk pasków `2×6` z gilotyną `TFSM+0x78` (wydruk `15×10` w trybie **`P`** z natywnego Win32 FFI został już fizycznie potwierdzony jako idealny!).
+2. Po teście pasków `2×6` — opcjonalny `git push origin main` (po `PR Reviewer` + zgodzie Mateusza) i ewentualny powrót do [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).

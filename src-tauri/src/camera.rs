@@ -178,9 +178,9 @@ pub fn evaluate_camera_preflight(status: &CameraStatus) -> Vec<CameraPreflightWa
             code: "basic_zone_dial".to_owned(),
             severity: CameraPreflightSeverity::Warn,
             message: format!(
-                "Tryb Auto/Easy ({ae}) działa z AF, ale w ciemniejszym świetle może zwolnić migawkę do 1/15 s i rozmazać ruch."
+                "Tryb Auto/Easy ({ae}) blokuje część automatycznej konfiguracji aparatu po USB."
             ),
-            action: "Dla stałego światła LED ustaw pokrętło na Tv (1/80 s, min. 1/60 s) i ISO Auto (Redukcja szumów High ISO: Standard)."
+            action: "Dla barów LED ustaw pokrętło Canona na P (Program AE) — aparat sam dobierze jasność, otworzy obiektyw i włączy Portrait + ISO Auto."
                 .to_owned(),
         });
     }
@@ -198,7 +198,7 @@ pub fn evaluate_camera_preflight(status: &CameraStatus) -> Vec<CameraPreflightWa
                 message: format!(
                     "Czas migawki {speed} — wysokie ryzyko rozmazania poruszających się gości!"
                 ),
-                action: "Ustaw w trybie Tv czas 1/80 s (min. 1/60 s), ISO Auto i doświetl twarze stałym światłem LED (lub zejdź ogniskową bliżej 24–28 mm)."
+                action: "Doświetl twarze barami LED (lub ustaw ogniskową bliżej 18–24 mm na trybie P), aby migawka skróciła się do co najmniej 1/60 s."
                     .to_owned(),
             });
         } else if us > 17_000 {
@@ -211,8 +211,9 @@ pub fn evaluate_camera_preflight(status: &CameraStatus) -> Vec<CameraPreflightWa
                 code: "slow_shutter".to_owned(),
                 severity: CameraPreflightSeverity::Warn,
                 message: format!("Czas migawki {speed} — lekkie ryzyko poruszenia gości."),
-                action: "W trybie Tv ustaw 1/80 s (min. 1/60 s), ISO Auto lub zwiększ moc / przysuń stałe światło LED."
-                    .to_owned(),
+                action:
+                    "Zwiększ moc / przysuń bary LED albo zejdź ogniskową bliżej 18–24 mm (tryb P)."
+                        .to_owned(),
             });
         }
     }
@@ -227,7 +228,8 @@ pub fn evaluate_camera_preflight(status: &CameraStatus) -> Vec<CameraPreflightWa
             code: "af_mode_rejected".to_owned(),
             severity: CameraPreflightSeverity::Error,
             message: format!("Korpus odrzucił zmianę trybu AF: {err}"),
-            action: "Sprawdź pokrętło trybów (M/Tv/Av) i przełącznik AF na obiektywie.".to_owned(),
+            action: "Sprawdź pokrętło trybów (P/Av/Tv/M) i przełącznik AF na obiektywie."
+                .to_owned(),
         });
     }
 
@@ -237,9 +239,9 @@ pub fn evaluate_camera_preflight(status: &CameraStatus) -> Vec<CameraPreflightWa
         warnings.push(CameraPreflightWarning {
             code: "lens_manual_focus".to_owned(),
             severity: CameraPreflightSeverity::Warn,
-            message: "Przełącznik na obiektywie stoi w pozycji MF, a w panelu wybrano autofokus."
+            message: "Przełącznik na obiektywie stoi w pozycji MF (ręczne ostrzenie)."
                 .to_owned(),
-            action: "Przełącz suwak na obiektywie na AF albo wybierz tryb Stała (MF) w panelu."
+            action: "Przełącz suwak na tubusie obiektywu w pozycję AF, aby aparat ostrzył automatycznie."
                 .to_owned(),
         });
     }
@@ -250,7 +252,7 @@ pub fn evaluate_camera_preflight(status: &CameraStatus) -> Vec<CameraPreflightWa
             severity: CameraPreflightSeverity::Warn,
             message: "Ostatni autofokus nie potwierdził ostrości (timeout).".to_owned(),
             action:
-                "Doświetl twarze gości, wybierz tryb Szybki 9-pkt albo sprawdź odległość ostrzenia."
+                "Doświetl twarze gości barami LED i sprawdź, czy goście stoją w odległości min. 1 m od obiektywu."
                     .to_owned(),
         });
     }
