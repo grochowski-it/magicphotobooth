@@ -1,6 +1,12 @@
 import { listen } from '@tauri-apps/api/event'
 import type { Result } from '@/domain/result'
-import type { CameraAfMode, CameraIsoOption, CameraTvOption, PrintLayout } from '@/domain/types'
+import type {
+  CameraAfMode,
+  CameraEvOption,
+  CameraIsoOption,
+  CameraTvOption,
+  PrintLayout,
+} from '@/domain/types'
 import { invokeResult, type BackendError } from '@/services/ipc'
 import type {
   ArchivePaths,
@@ -108,6 +114,13 @@ export function createTauriCameraPort(): CameraPort {
         'camera_set_iso',
         { iso },
         'Nie udało się zmienić czułości ISO aparatu Canon',
+      )
+    },
+    setEv(ev: CameraEvOption): Promise<Result<string, BackendError>> {
+      return invokeResult<string>(
+        'camera_set_ev',
+        { ev },
+        'Nie udało się zmienić jasności (EV) aparatu Canon',
       )
     },
     getLastCaptured(): Promise<Result<string, BackendError>> {

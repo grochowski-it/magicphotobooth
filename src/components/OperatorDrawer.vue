@@ -51,6 +51,9 @@ import {
   STRIP_CUT_X_PX,
 } from '@/domain/compositor'
 import {
+  CAMERA_EV_OPTIONS,
+  CAMERA_ISO_OPTIONS,
+  CAMERA_TV_OPTIONS,
   COUNTDOWN_DELAY_STEP_MS,
   LANDSCAPE_EXTRA_BOTTOM_MAX_PX,
   LANDSCAPE_EXTRA_BOTTOM_MIN_PX,
@@ -67,6 +70,7 @@ import {
   STRIP_MARGIN_X_MIN_PX,
   STRIP_MARGIN_Y_MAX_PX,
   STRIP_MARGIN_Y_MIN_PX,
+  type CameraEvOption,
   type LandscapePhotoAlign,
   type PhotoAspectRatio,
   type PrintLayout,
@@ -156,6 +160,7 @@ const {
   isRunningTestShot,
   isRunningTestPrint,
   isRestartingCamera,
+  isApplyingExposure,
 } = storeToRefs(settingsStore)
 const {
   setSelectedLayout,
@@ -180,6 +185,9 @@ const {
   toggleHotspotAutoStart,
   regenerateHotspotPassphrase,
   toggleAutostart,
+  applyCameraEv,
+  applyCameraTv,
+  applyCameraIso,
   softRestartCamera,
   quitToWindowsDesktop,
   runStudioTestShot,
@@ -287,6 +295,52 @@ const activeLandscapeFreeZonesSummary = computed<string>(() => {
   )
   return `Poziom 15×10 — puste miejsca na grafiki: ${parts.join(' · ')}`
 })
+
+const QUICK_EV_PRESETS: readonly CameraEvOption[] = ['-2.0', '-1.0', '0', '+1.0', '+2.0'] as const
+
+const activeCameraEv = computed<CameraEvOption>(() => {
+  const raw = cameraStatus.value?.exposureCompensation?.trim()
+  if (!raw) return '0'
+  const match = CAMERA_EV_OPTIONS.find((opt) => opt === raw)
+  return match ?? '0'
+})
+
+const activeCameraEvIndex = computed<number>(() => {
+  const idx = CAMERA_EV_OPTIONS.indexOf(activeCameraEv.value)
+  return idx >= 0 ? idx : CAMERA_EV_OPTIONS.indexOf('0')
+})
+
+const activeCameraEvLabel = computed<string>(() => {
+  const cur = cameraStatus.value?.exposureCompensation?.trim()
+  if (!cur || cur === '0') return '0.0 EV'
+  return `${cur} EV`
+})
+
+const isCameraManualAe = computed<boolean>(() => {
+  const mode = cameraStatus.value?.aeMode?.trim().toLowerCase() ?? ''
+  return mode === 'm' || mode === 'manual' || mode.startsWith('manual ')
+})
+
+const canAdjustCameraEv = computed<boolean>(
+  () =>
+    isCameraConnected.value &&
+    isSessionIdle.value &&
+    !isApplyingExposure.value &&
+    cameraStatus.value?.isBasicZone !== true &&
+    !isCameraManualAe.value,
+)
+
+async function stepCameraEv(delta: -1 | 1): Promise<void> {
+  if (!canAdjustCameraEv.value) return
+  const nextIdx = Math.max(
+    0,
+    Math.min(CAMERA_EV_OPTIONS.length - 1, activeCameraEvIndex.value + delta),
+  )
+  const target = CAMERA_EV_OPTIONS[nextIdx]
+  if (target) {
+    await applyCameraEv(target)
+  }
+}
 
 const activeNotifications = computed(() =>
   diagnosticLogs.value.filter((entry) => !entry.resolved),
@@ -431,6 +485,13 @@ const cameraTelemetryPills = computed<readonly CameraTelemetryPill[]>(() => {
     pills.push({
       key: 'iso',
       label: `ISO ${status.iso}`,
+      tone: 'neutral',
+    })
+  }
+  if (status.exposureCompensation && status.exposureCompensation !== '0') {
+    pills.push({
+      key: 'ev',
+      label: `EV ${status.exposureCompensation}`,
       tone: 'neutral',
     })
   }
@@ -1060,6 +1121,79 @@ async function handleExitToDesktop(): Promise<void> {
                 {{ printerStatus.detail }}
               </p>
             </div>
+          </div>
+
+          <!-- Prosta korekcja jasności zdjęcia (EV, Canon PTP 0xD104) na wierzchu -->
+          <div class="flex flex-col gap-2 rounded-xl border border-border bg-surface-deep p-3.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-medium text-foreground">
+                Jasność zdjęcia (EV)
+              </span>
+              <span class="font-mono text-xs font-semibold text-display-gold tabular-nums">
+                {{ activeCameraEvLabel }}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                class="touch-target min-h-11 text-xs"
+                :disabled="!canAdjustCameraEv || activeCameraEvIndex <= 0"
+                @click="stepCameraEv(-1)"
+              >
+                − Ciemniej
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="touch-target min-h-11 px-3 font-mono text-xs tabular-nums"
+                :disabled="!canAdjustCameraEv || activeCameraEv === '0'"
+                @click="applyCameraEv('0')"
+              >
+                0.0
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                class="touch-target min-h-11 text-xs"
+                :disabled="!canAdjustCameraEv || activeCameraEvIndex >= CAMERA_EV_OPTIONS.length - 1"
+                @click="stepCameraEv(1)"
+              >
+                + Jaśniej
+              </Button>
+            </div>
+
+            <div class="grid grid-cols-5 gap-1.5">
+              <button
+                v-for="evPreset in QUICK_EV_PRESETS"
+                :key="`ev-${evPreset}`"
+                type="button"
+                :disabled="!canAdjustCameraEv"
+                :class="[
+                  'touch-target min-h-9 cursor-pointer rounded-lg border px-1.5 font-mono text-[11px] font-medium transition-colors tabular-nums disabled:cursor-not-allowed disabled:opacity-45',
+                  activeCameraEv === evPreset
+                    ? 'border-primary bg-primary/15 text-display-gold'
+                    : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                ]"
+                @click="applyCameraEv(evPreset)"
+              >
+                {{ evPreset === '0' ? '0' : evPreset }}
+              </button>
+            </div>
+
+            <p v-if="isCameraManualAe" class="text-[11px] text-amber-200">
+              Pokrętło aparatu stoi na trybie M — jasność reguluj Migawką (Tv) lub ISO w sekcji Zaawansowane.
+            </p>
+            <p v-else-if="cameraStatus?.isBasicZone" class="text-[11px] text-amber-200">
+              Przekręć pokrętło Canona na P lub Tv, aby odblokować regulację jasności (EV).
+            </p>
+            <p v-else class="text-[11px] text-text-meta">
+              Działa od razu w trybie P / Tv / Av · kliknij np. −1.0 przy zbyt jasnym zdjęciu.
+            </p>
           </div>
 
           <div class="grid grid-cols-2 gap-3">
@@ -1901,6 +2035,65 @@ async function handleExitToDesktop(): Promise<void> {
             </button>
 
             <div v-if="showAdvanced" class="flex flex-col gap-4 border-t border-border/60 pt-3">
+              <!-- Ręczna ekspozycja aparatu (Migawka Tv + ISO — pod ciemne sale w trybie Tv/M) -->
+              <div class="flex flex-col gap-2.5 rounded-xl border border-border/70 bg-card/55 p-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-medium text-foreground">
+                    Ręczna ekspozycja aparatu (Tv / ISO)
+                  </span>
+                  <span class="font-mono text-[11px] text-text-meta tabular-nums">
+                    {{ cameraStatus?.shutterSpeed ?? '—' }} · ISO {{ cameraStatus?.iso ?? 'Auto' }}
+                  </span>
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <span class="text-[11px] text-muted-foreground">
+                    Migawka (Tv) — działa gdy pokrętło stoi na Tv lub M (zalecane 1/60–1/100 s)
+                  </span>
+                  <div class="grid grid-cols-4 gap-1.5">
+                    <button
+                      v-for="tvOpt in CAMERA_TV_OPTIONS"
+                      :key="`tv-${tvOpt}`"
+                      type="button"
+                      :disabled="!isCameraConnected || !isSessionIdle || isApplyingExposure"
+                      :class="[
+                        'touch-target min-h-9 cursor-pointer rounded-lg border px-2 font-mono text-[11px] font-medium transition-colors tabular-nums disabled:cursor-not-allowed disabled:opacity-45',
+                        cameraStatus?.shutterSpeed === tvOpt
+                          ? 'border-primary bg-primary/15 text-display-gold'
+                          : 'border-border bg-surface-deep text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                      ]"
+                      @click="applyCameraTv(tvOpt)"
+                    >
+                      {{ tvOpt }}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="flex flex-col gap-1.5">
+                  <span class="text-[11px] text-muted-foreground">
+                    Czułość ISO — w P i Tv zalecane Auto
+                  </span>
+                  <div class="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
+                    <button
+                      v-for="isoOpt in CAMERA_ISO_OPTIONS"
+                      :key="`iso-${isoOpt}`"
+                      type="button"
+                      :disabled="!isCameraConnected || !isSessionIdle || isApplyingExposure"
+                      :class="[
+                        'touch-target min-h-9 cursor-pointer rounded-lg border px-1.5 font-mono text-[11px] font-medium transition-colors tabular-nums disabled:cursor-not-allowed disabled:opacity-45',
+                        (isoOpt === 'auto' && cameraStatus?.iso == null) ||
+                        String(cameraStatus?.iso) === isoOpt
+                          ? 'border-primary bg-primary/15 text-display-gold'
+                          : 'border-border bg-surface-deep text-muted-foreground hover:border-primary/40 hover:text-foreground',
+                      ]"
+                      @click="applyCameraIso(isoOpt)"
+                    >
+                      {{ isoOpt === 'auto' ? 'Auto' : isoOpt }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <!-- Kalibracja opóźnienia migawki -->
               <div class="flex flex-col gap-2">
                 <div class="flex items-center justify-between">

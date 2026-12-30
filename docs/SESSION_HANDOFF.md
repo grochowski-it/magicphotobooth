@@ -1,6 +1,6 @@
 # SESSION_HANDOFF.md — Pełne przejęcie projektu MagicPhotobooth dla kolejnego agenta
 
-> **Data synchronizacji:** `2026-12-30 21:46 CET` · **Gałąź:** `main` (Wariant A + natywny odczyt stanu papieru i folii DNP DS-RX1HS po USBPRINT) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`).
+> **Data synchronizacji:** `2026-12-30 22:16 CET` · **Gałąź:** `main` (Wariant A + natywny odczyt papieru/folii DNP DS-RX1HS + korekcja jasności Canon `EV` i `Tv`/`ISO`) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`).
 
 ---
 
@@ -44,5 +44,5 @@ $env:INCLUDE = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\V
 ---
 
 ## 3. Następny konkretny krok
-1. Mateusz wykonuje lokalnie `pnpm tauri build` (oszczędzając tokeny) i weryfikuje w zainstalowanym `.msi`: (a) dynamiczne proporcje/marginesy + pobrany szablon PNG 300 DPI (`alpha = 0` + jasnozielona ramka + kreski stałego spadu `24 px`), (b) żywy pasek stanu papieru i folii DNP `DS-RX1` (`646 / 700 szt.`) w Panelu Operatora oraz (c) próbny wydruk pasków `2×6` z gilotyną `TFSM+0x78`.
+1. Mateusz wykonuje lokalnie `pnpm tauri build` (oszczędzając tokeny) i weryfikuje w zainstalowanym `.msi`: (a) auto-powieloną ramkę `2027 STARY MŁYN` + dynamiczne proporcje/marginesy + pobrany szablon PNG 300 DPI (`alpha = 0` + jasnozielona ramka + kreski stałego spadu `24 px`), (b) żywy pasek stanu papieru i folii DNP `DS-RX1` (`646 / 700 szt.`) w Panelu Operatora oraz (c) regulację **`Jasność zdjęcia (EV)`** (oraz opcjonalnie `Tv 1/80` + `ISO Auto` w `Zaawansowane`).
 2. Po weryfikacji — opcjonalna bramka `PR Reviewer` + `git push origin main` (za zgodą Mateusza) i ewentualny powrót do [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).

@@ -217,6 +217,14 @@ async fn camera_set_iso(
 }
 
 #[tauri::command]
+async fn camera_set_ev(
+    camera: State<'_, CameraClient>,
+    ev: String,
+) -> Result<String, CommandError> {
+    camera.set_ev(&ev).await
+}
+
+#[tauri::command]
 async fn camera_last_captured(camera: State<'_, CameraClient>) -> Result<String, CommandError> {
     camera.last_captured().await
 }
@@ -990,6 +998,7 @@ pub fn run() {
             camera_set_af_mode,
             camera_set_tv,
             camera_set_iso,
+            camera_set_ev,
             camera_last_captured,
             camera_preview_image,
             camera_captured_image,

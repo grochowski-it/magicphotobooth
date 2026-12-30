@@ -4,6 +4,7 @@ import {
   DEFAULT_HFP_2X6_DIR,
   DEFAULT_HFP_4X6_DIR,
   type CameraAfMode,
+  type CameraEvOption,
   type CameraIsoOption,
   type CameraTvOption,
   type PrintLayout,
@@ -808,6 +809,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
   let _mockTv: CameraTvOption = '1/80'
   let _mockTvUs = 12500
   let _mockIso: number | null = null
+  let _mockEv: CameraEvOption = '0'
   const capturedFrames = new Map<string, ArrayBuffer>()
   const mockRawArchive: {
     readonly filename: string
@@ -1040,6 +1042,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
         shutterSource: 'ptp',
         aperture: 'f/4.0',
         iso: _mockIso,
+        exposureCompensation: _mockEv,
         lensManualFocus: false,
         afMode: _afMode,
         effectiveAfSystem: _afMode,
@@ -1185,6 +1188,8 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
         '1/80': 12500,
         '1/100': 10000,
         '1/125': 8000,
+        '1/160': 6250,
+        '1/200': 5000,
       }
       _mockTvUs = usMap[tv]
       return ok(_mockTv)
@@ -1203,6 +1208,21 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
     })(async (iso: CameraIsoOption) => {
       _mockIso = iso === 'auto' ? null : Number(iso)
       return ok(iso)
+    }),
+
+    setEv: guardFault((fault) => {
+      const baseErr = cameraFaultToError(fault.cameraFault)
+      if (baseErr) return baseErr
+      if (fault.cameraFault === 'basic_zone_slow_shutter') {
+        return {
+          kind: 'camera_request_failed',
+          message: 'Pokrętło Canona stoi w trybie Auto/Flash Off — przekręć je na P, Tv lub Av.',
+        }
+      }
+      return null
+    })(async (ev: CameraEvOption) => {
+      _mockEv = ev
+      return ok(_mockEv)
     }),
 
     getLastCaptured: guardFault((fault) => cameraFaultToError(fault.cameraFault))(async () =>

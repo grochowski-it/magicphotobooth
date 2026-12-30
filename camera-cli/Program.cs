@@ -651,6 +651,20 @@ internal static class Program
                                 await WriteTextAsync(stream, 200, "OK", normalizedIso, reqCt);
                                 return;
                             }
+                            case "SetEv":
+                            {
+                                queryParams.TryGetValue("param1", out string? evParam);
+                                var (ok, statusCode, normalizedEv, err) = await manager.SetEvAsync(evParam ?? string.Empty, reqCt);
+                                if (!ok || normalizedEv is null)
+                                {
+                                    string reason = statusCode == 400 ? "Bad Request" : "Service Unavailable";
+                                    await WriteTextAsync(stream, statusCode, reason, err ?? "Failed to set exposure compensation", reqCt);
+                                    return;
+                                }
+
+                                await WriteTextAsync(stream, 200, "OK", normalizedEv, reqCt);
+                                return;
+                            }
                             case "Capture":
                             {
                                 var (ok, name, _, err) = await manager.CaptureAsync(useAutofocus: true, reqCt);
@@ -820,6 +834,7 @@ internal static class Program
             $"\"shutterSource\":{FormatJsonStringOrNull(snap.ShutterSource)}," +
             $"\"aperture\":{FormatJsonStringOrNull(snap.Aperture)}," +
             $"\"iso\":{FormatJsonIntOrNull(snap.Iso)}," +
+            $"\"exposureCompensation\":{FormatJsonStringOrNull(snap.ExposureCompensation)}," +
             $"\"lensManualFocus\":{FormatJsonBoolOrNull(snap.LensManualFocus)}," +
             $"\"lastAfInFocus\":{FormatJsonBoolOrNull(snap.LastAfInFocus)}," +
             $"\"lastAfElapsedMs\":{FormatJsonIntOrNull(snap.LastAfElapsedMs)}," +
@@ -893,6 +908,7 @@ internal readonly record struct CameraSnapshot(
     string? ShutterSource,
     string? Aperture,
     int? Iso,
+    string? ExposureCompensation,
     bool? LensManualFocus,
     bool? LastAfInFocus,
     int? LastAfElapsedMs,
@@ -925,6 +941,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private const ushort PtpPropAv = 0xD101;
     private const ushort PtpPropTv = 0xD102;
     private const ushort PtpPropIso = 0xD103;
+    private const ushort PtpPropEvComp = 0xD104;
     private const ushort PtpPropAeMode = 0xD105;
     private const ushort PtpPropAfMode = 0xD108;
     private const ushort PtpPropPictureStyle = 0xD110;
@@ -973,6 +990,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private string? _shutterSource;
     private string? _aperture;
     private int? _iso;
+    private string? _exposureCompensation;
     private bool? _lensManualFocus;
     private uint? _afModePtp;
     private uint? _lensStatus;
@@ -1389,6 +1407,97 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         }
     }
 
+    public async Task<(bool Ok, int StatusCode, string? Value, string? Error)> SetEvAsync(string ev, CancellationToken ct)
+    {
+        if (!TryEncodeCanonEv(ev, out string normalized, out byte ptpByte))
+        {
+            return (false, 400, null, $"Unsupported exposure compensation '{ev}' (expected -2.0..+2.0)");
+        }
+
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (!await EnsureConnectedLockedAsync(ct) || _camera is null)
+            {
+                return (false, 503, null, _lastError ?? "Camera disconnected");
+            }
+
+            await _camera.DrainEventsAsync(ct);
+            bool isBasic;
+            uint? aeCode;
+            lock (_stateLock)
+            {
+                isBasic = _isBasicZone == true;
+                aeCode = _aeModeCode;
+            }
+            if (isBasic)
+            {
+                return (false, 503, null, "Pokrętło Canona stoi w trybie Auto/Flash Off — przekręć je na P, Tv lub Av, aby regulować jasność (EV).");
+            }
+            if (aeCode == 3u) // Manual (M)
+            {
+                return (false, 503, null, "W trybie ręcznym M korekcja EV nie działa — użyj Migawki (Tv) lub ISO w sekcji Zaawansowane.");
+            }
+
+            // Match exact unsigned/sign-extended representation returned by camera AllowedValues(0xD104).
+            uint wireValue = ptpByte;
+            try
+            {
+                uint[]? allowedEvs = await _camera.GetRawAllowedValuesAsync(PtpPropEvComp, ct);
+                if (allowedEvs is not null && allowedEvs.Length > 0)
+                {
+                    foreach (uint candidate in allowedEvs)
+                    {
+                        if ((candidate & 0xFFu) == ptpByte)
+                        {
+                            wireValue = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            var err = await _camera.SetRawPropertyAsync(PtpPropEvComp, wireValue, ct);
+            if (err is not EdsError.OK)
+            {
+                return (false, 503, null, $"SetRawProperty(EV={normalized}) returned {err} — upewnij się, że pokrętło Canona stoi na P, Tv lub Av.");
+            }
+
+            await _camera.DrainEventsAsync(ct);
+            var (readErr, actualRaw) = await _camera.GetRawPropertyAsync(PtpPropEvComp, ct);
+            string finalLabel = normalized;
+            if (readErr is EdsError.OK)
+            {
+                if ((actualRaw & 0xFFu) != ptpByte)
+                {
+                    return (false, 503, null, $"Korpus zignorował zmianę jasności EV={normalized} (odczyt 0x{actualRaw:X2}) — sprawdź pokrętło trybów (P/Tv/Av).");
+                }
+                if (TryDecodeCanonEv(actualRaw) is string decodedEv)
+                {
+                    finalLabel = decodedEv;
+                }
+            }
+
+            lock (_stateLock)
+            {
+                _exposureCompensation = finalLabel;
+            }
+
+            Console.WriteLine($"Exposure compensation (EV) set to {finalLabel} (wire=0x{wireValue:X})");
+            return (true, 200, finalLabel, null);
+        }
+        catch (Exception ex) when (IsTransportFailure(ex))
+        {
+            await ResetCameraLockedAsync($"SetEv transport error: {ex.Message}");
+            return (false, 503, null, _lastError);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<CameraSnapshot> GetStatusSnapshotAsync(CancellationToken ct)
     {
         await _gate.WaitAsync(ct);
@@ -1420,6 +1529,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     ShutterSource: null,
                     Aperture: null,
                     Iso: null,
+                    ExposureCompensation: null,
                     LensManualFocus: null,
                     LastAfInFocus: null,
                     LastAfElapsedMs: null,
@@ -1446,6 +1556,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                     ShutterSource: _shutterSource,
                     Aperture: _aperture,
                     Iso: _iso,
+                    ExposureCompensation: _exposureCompensation,
                     LensManualFocus: _lensManualFocus,
                     LastAfInFocus: _lastAfInFocus,
                     LastAfElapsedMs: _lastAfElapsedMs,
@@ -2214,6 +2325,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 _shutterSource = null;
                 _aperture = null;
                 _iso = null;
+                _exposureCompensation = null;
                 _lensManualFocus = null;
                 _afModePtp = null;
                 _lensStatus = null;
@@ -2439,6 +2551,13 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                         {
                             _iso = isoVal.Value;
                         }
+                    }
+                }
+                else if (e.PtpCode == PtpPropEvComp)
+                {
+                    if (TryDecodeCanonEv(e.Value) is string evLabel)
+                    {
+                        _exposureCompensation = evLabel;
                     }
                 }
                 else if (e.PtpCode == PtpPropAfMode)
@@ -2802,6 +2921,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             _shutterSource = null;
             _aperture = null;
             _iso = null;
+            _exposureCompensation = null;
             _lensManualFocus = null;
             _afModePtp = null;
             _lensStatus = null;
@@ -2891,6 +3011,19 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                             _iso = isoVal.Value;
                         }
                     }
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            var (evErr, evRaw) = await cam.GetRawPropertyAsync(PtpPropEvComp, ct);
+            if (evErr is EdsError.OK && TryDecodeCanonEv(evRaw) is string evLabel)
+            {
+                lock (_stateLock)
+                {
+                    _exposureCompensation = evLabel;
                 }
             }
         }
@@ -3186,6 +3319,81 @@ internal sealed class CameraSessionManager : IAsyncDisposable
         0x88u => 25600,
         0x90u => 51200,
         0x98u => 102400,
+        _ => null,
+    };
+
+    private static bool TryEncodeCanonEv(string input, out string normalized, out byte ptpByte)
+    {
+        string trimmed = input.Trim().Replace(',', '.');
+        switch (trimmed)
+        {
+            case "-2":
+            case "-2.0":
+                normalized = "-2.0"; ptpByte = 0xF0; return true;
+            case "-1.7":
+                normalized = "-1.7"; ptpByte = 0xF3; return true;
+            case "-1.3":
+                normalized = "-1.3"; ptpByte = 0xF5; return true;
+            case "-1":
+            case "-1.0":
+                normalized = "-1.0"; ptpByte = 0xF8; return true;
+            case "-0.7":
+                normalized = "-0.7"; ptpByte = 0xFB; return true;
+            case "-0.3":
+                normalized = "-0.3"; ptpByte = 0xFD; return true;
+            case "0":
+            case "0.0":
+            case "+0":
+            case "+0.0":
+                normalized = "0"; ptpByte = 0x00; return true;
+            case "0.3":
+            case "+0.3":
+                normalized = "+0.3"; ptpByte = 0x03; return true;
+            case "0.7":
+            case "+0.7":
+                normalized = "+0.7"; ptpByte = 0x05; return true;
+            case "1":
+            case "1.0":
+            case "+1":
+            case "+1.0":
+                normalized = "+1.0"; ptpByte = 0x08; return true;
+            case "1.3":
+            case "+1.3":
+                normalized = "+1.3"; ptpByte = 0x0B; return true;
+            case "1.7":
+            case "+1.7":
+                normalized = "+1.7"; ptpByte = 0x0D; return true;
+            case "2":
+            case "2.0":
+            case "+2":
+            case "+2.0":
+                normalized = "+2.0"; ptpByte = 0x10; return true;
+            default:
+                normalized = string.Empty;
+                ptpByte = 0;
+                return false;
+        }
+    }
+
+    private static string? TryDecodeCanonEv(uint raw) => (raw & 0xFFu) switch
+    {
+        0xF0u => "-2.0",
+        0xF3u => "-1.7",
+        0xF4u => "-1.5",
+        0xF5u => "-1.3",
+        0xF8u => "-1.0",
+        0xFBu => "-0.7",
+        0xFCu => "-0.5",
+        0xFDu => "-0.3",
+        0x00u => "0",
+        0x03u => "+0.3",
+        0x04u => "+0.5",
+        0x05u => "+0.7",
+        0x08u => "+1.0",
+        0x0Bu => "+1.3",
+        0x0Cu => "+1.5",
+        0x0Du => "+1.7",
+        0x10u => "+2.0",
         _ => null,
     };
 

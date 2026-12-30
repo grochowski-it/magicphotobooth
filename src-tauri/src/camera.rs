@@ -66,6 +66,8 @@ struct SidecarHealthPayload {
     #[serde(default)]
     iso: Option<u32>,
     #[serde(default)]
+    exposure_compensation: Option<String>,
+    #[serde(default)]
     lens_manual_focus: Option<bool>,
     #[serde(default)]
     last_af_in_focus: Option<bool>,
@@ -94,6 +96,7 @@ pub struct CameraStatus {
     pub shutter_source: Option<String>,
     pub aperture: Option<String>,
     pub iso: Option<u32>,
+    pub exposure_compensation: Option<String>,
     pub lens_manual_focus: Option<bool>,
     pub af_mode: Option<String>,
     pub effective_af_system: Option<String>,
@@ -124,6 +127,7 @@ impl CameraStatus {
             shutter_source: None,
             aperture: None,
             iso: None,
+            exposure_compensation: None,
             lens_manual_focus: None,
             af_mode: None,
             effective_af_system: None,
@@ -151,6 +155,7 @@ impl CameraStatus {
             shutter_source: clean_optional_text(payload.shutter_source),
             aperture: clean_optional_text(payload.aperture),
             iso: payload.iso,
+            exposure_compensation: clean_optional_text(payload.exposure_compensation),
             lens_manual_focus: payload.lens_manual_focus,
             af_mode: clean_optional_text(payload.af_mode),
             effective_af_system: clean_optional_text(payload.effective_af_system),
@@ -489,6 +494,40 @@ impl CameraClient {
         let trimmed = body.trim();
         if trimmed.is_empty() {
             Ok(normalized)
+        } else {
+            Ok(trimmed.to_owned())
+        }
+    }
+
+    /// Sets Canon EOS Exposure Compensation (`0xD104`, `-2.0`..`+2.0` in 1/3 EV steps) over USB WPD.
+    pub async fn set_ev(&self, ev: &str) -> Result<String, CommandError> {
+        let normalized = ev.trim().replace(',', ".");
+        let canonical = match normalized.as_str() {
+            "-2" | "-2.0" => "-2.0",
+            "-1.7" => "-1.7",
+            "-1.3" => "-1.3",
+            "-1" | "-1.0" => "-1.0",
+            "-0.7" => "-0.7",
+            "-0.3" => "-0.3",
+            "0" | "0.0" | "+0" | "+0.0" => "0",
+            "0.3" | "+0.3" => "+0.3",
+            "0.7" | "+0.7" => "+0.7",
+            "1" | "1.0" | "+1" | "+1.0" => "+1.0",
+            "1.3" | "+1.3" => "+1.3",
+            "1.7" | "+1.7" => "+1.7",
+            "2" | "2.0" | "+2" | "+2.0" => "+2.0",
+            _ => {
+                return Err(CommandError::CameraRequestFailed(format!(
+                    "unsupported camera exposure compensation: {ev}"
+                )));
+            }
+        };
+        let encoded = canonical.replace('+', "%2B");
+        let path = format!("/?CMD=SetEv&param1={encoded}");
+        let body = self.get_text(&path, COMMAND_TIMEOUT).await?;
+        let trimmed = body.trim();
+        if trimmed.is_empty() {
+            Ok(canonical.to_owned())
         } else {
             Ok(trimmed.to_owned())
         }

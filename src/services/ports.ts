@@ -1,5 +1,11 @@
 import type { Result } from '@/domain/result'
-import type { CameraAfMode, CameraIsoOption, CameraTvOption, PrintLayout } from '@/domain/types'
+import type {
+  CameraAfMode,
+  CameraEvOption,
+  CameraIsoOption,
+  CameraTvOption,
+  PrintLayout,
+} from '@/domain/types'
 import type { BackendError } from '@/services/ipc'
 
 export type UnlistenFn = () => void
@@ -31,6 +37,7 @@ export interface CameraStatus {
   readonly shutterSource?: string | null
   readonly aperture?: string | null
   readonly iso?: number | null
+  readonly exposureCompensation?: string | null
   readonly lensManualFocus?: boolean | null
   readonly afMode?: string | null
   readonly effectiveAfSystem?: string | null
@@ -194,6 +201,7 @@ export interface CameraPort {
   readonly setAfMode: (mode: CameraAfMode) => Promise<Result<string, BackendError>>
   readonly setTv: (tv: CameraTvOption) => Promise<Result<string, BackendError>>
   readonly setIso: (iso: CameraIsoOption) => Promise<Result<string, BackendError>>
+  readonly setEv: (ev: CameraEvOption) => Promise<Result<string, BackendError>>
   readonly getLastCaptured: () => Promise<Result<string, BackendError>>
   readonly fetchPreviewImage: () => Promise<Result<ArrayBuffer, BackendError>>
   readonly fetchCapturedImage: (filename: string) => Promise<Result<ArrayBuffer, BackendError>>

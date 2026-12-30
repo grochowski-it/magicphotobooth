@@ -13,6 +13,9 @@ import {
   normalizeLandscapeGeometry,
   normalizeStripGeometry,
   type CameraAfMode,
+  type CameraEvOption,
+  type CameraIsoOption,
+  type CameraTvOption,
   type LandscapeGeometryConfig,
   type PrintLayout,
   type SheetGeometryConfig,
@@ -25,6 +28,9 @@ import {
   fetchCameraCapturedImage,
   getLastCapturedFilename,
   setCameraAfMode,
+  setCameraEv,
+  setCameraIso,
+  setCameraTv,
   triggerCameraAutofocus,
   triggerCameraCapture,
   type CameraStatus,
@@ -410,6 +416,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const isRunningTestShot = shallowRef<boolean>(false)
   const isRunningTestPrint = shallowRef<boolean>(false)
   const isRestartingCamera = shallowRef<boolean>(false)
+  const isApplyingExposure = shallowRef<boolean>(false)
 
   let autoSaveTimer: number | null = null
   let eventNameDebounceTimer: number | null = null
@@ -1112,6 +1119,63 @@ export const useSettingsStore = defineStore('settings', () => {
     flashAutoSaved(res.value ? 'Włączono autostart Windows' : 'Wyłączono autostart Windows')
   }
 
+  async function applyCameraEv(ev: CameraEvOption): Promise<boolean> {
+    if (isApplyingExposure.value) return false
+    isApplyingExposure.value = true
+    lastSettingsError.value = null
+    hardwarePollErrorActive = false
+    try {
+      const res = await setCameraEv(ev)
+      if (!res.ok) {
+        setSettingsError(res.error.message)
+        return false
+      }
+      flashAutoSaved(`Jasność aparatu: ${res.value === '0' ? '0.0' : res.value} EV`)
+      await refreshHardwareStatus()
+      return true
+    } finally {
+      isApplyingExposure.value = false
+    }
+  }
+
+  async function applyCameraTv(tv: CameraTvOption): Promise<boolean> {
+    if (isApplyingExposure.value) return false
+    isApplyingExposure.value = true
+    lastSettingsError.value = null
+    hardwarePollErrorActive = false
+    try {
+      const res = await setCameraTv(tv)
+      if (!res.ok) {
+        setSettingsError(res.error.message)
+        return false
+      }
+      flashAutoSaved(`Migawka aparatu: ${res.value} s`)
+      await refreshHardwareStatus()
+      return true
+    } finally {
+      isApplyingExposure.value = false
+    }
+  }
+
+  async function applyCameraIso(iso: CameraIsoOption): Promise<boolean> {
+    if (isApplyingExposure.value) return false
+    isApplyingExposure.value = true
+    lastSettingsError.value = null
+    hardwarePollErrorActive = false
+    try {
+      const res = await setCameraIso(iso)
+      if (!res.ok) {
+        setSettingsError(res.error.message)
+        return false
+      }
+      flashAutoSaved(`ISO aparatu: ${res.value === 'auto' ? 'Auto' : res.value}`)
+      await refreshHardwareStatus()
+      return true
+    } finally {
+      isApplyingExposure.value = false
+    }
+  }
+
   async function softRestartCamera(): Promise<boolean> {
     isRestartingCamera.value = true
     lastSettingsError.value = null
@@ -1354,6 +1418,7 @@ export const useSettingsStore = defineStore('settings', () => {
     isRunningTestShot,
     isRunningTestPrint,
     isRestartingCamera,
+    isApplyingExposure,
     activeLayoutSpec,
     isCameraConnected,
     isPrinterReady,
@@ -1387,6 +1452,9 @@ export const useSettingsStore = defineStore('settings', () => {
     toggleHotspotAutoStart,
     regenerateHotspotPassphrase,
     toggleAutostart,
+    applyCameraEv,
+    applyCameraTv,
+    applyCameraIso,
     softRestartCamera,
     quitToWindowsDesktop,
     runStudioTestShot,

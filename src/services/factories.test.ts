@@ -221,17 +221,21 @@ describe('Mock Camera Adapter — happy path & all backend fault modes', () => {
     expect(setTvRes).toEqual({ ok: true, value: '1/60' })
     const setIsoRes = await ports.camera.setIso('800')
     expect(setIsoRes).toEqual({ ok: true, value: '800' })
+    const setEvRes = await ports.camera.setEv('-1.0')
+    expect(setEvRes).toEqual({ ok: true, value: '-1.0' })
     const afterExposure = await ports.camera.checkStatus()
     expect(afterExposure.ok).toBe(true)
     if (afterExposure.ok) {
       expect(afterExposure.value.shutterSpeed).toBe('1/60')
       expect(afterExposure.value.shutterSpeedUs).toBe(16667)
       expect(afterExposure.value.iso).toBe(800)
+      expect(afterExposure.value.exposureCompensation).toBe('-1.0')
     }
 
     setMockFaultState({ cameraFault: 'basic_zone_slow_shutter' })
     expect((await ports.camera.setTv('1/80')).ok).toBe(false)
     expect((await ports.camera.setIso('auto')).ok).toBe(false)
+    expect((await ports.camera.setEv('-1.0')).ok).toBe(false)
     const basicZone = await ports.camera.checkStatus()
     expect(basicZone.ok).toBe(true)
     if (basicZone.ok) {

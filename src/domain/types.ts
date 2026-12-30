@@ -198,8 +198,69 @@ export const DEFAULT_SLIDESHOW_IDLE_SECONDS: SlideshowIdleSeconds = 60
 export type CameraAfMode = 'quick' | 'live_face' | 'manual'
 export const DEFAULT_AF_MODE: CameraAfMode = 'quick'
 
-export type CameraTvOption = '1/40' | '1/50' | '1/60' | '1/80' | '1/100' | '1/125'
-export type CameraIsoOption = 'auto' | '400' | '800' | '1600' | '3200' | '6400'
+export type CameraTvOption =
+  | '1/40'
+  | '1/50'
+  | '1/60'
+  | '1/80'
+  | '1/100'
+  | '1/125'
+  | '1/160'
+  | '1/200'
+
+export type CameraIsoOption = 'auto' | '100' | '200' | '400' | '800' | '1600' | '3200' | '6400'
+
+export type CameraEvOption =
+  | '-2.0'
+  | '-1.7'
+  | '-1.3'
+  | '-1.0'
+  | '-0.7'
+  | '-0.3'
+  | '0'
+  | '+0.3'
+  | '+0.7'
+  | '+1.0'
+  | '+1.3'
+  | '+1.7'
+  | '+2.0'
+
+export const CAMERA_EV_OPTIONS: readonly CameraEvOption[] = [
+  '-2.0',
+  '-1.7',
+  '-1.3',
+  '-1.0',
+  '-0.7',
+  '-0.3',
+  '0',
+  '+0.3',
+  '+0.7',
+  '+1.0',
+  '+1.3',
+  '+1.7',
+  '+2.0',
+] as const
+
+export const CAMERA_TV_OPTIONS: readonly CameraTvOption[] = [
+  '1/40',
+  '1/50',
+  '1/60',
+  '1/80',
+  '1/100',
+  '1/125',
+  '1/160',
+  '1/200',
+] as const
+
+export const CAMERA_ISO_OPTIONS: readonly CameraIsoOption[] = [
+  'auto',
+  '100',
+  '200',
+  '400',
+  '800',
+  '1600',
+  '3200',
+] as const
 
 export interface LayoutSpec {
   readonly id: PrintLayout

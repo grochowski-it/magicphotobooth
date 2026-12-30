@@ -1,5 +1,10 @@
 import type { Result } from '@/domain/result'
-import type { CameraAfMode, CameraIsoOption, CameraTvOption } from '@/domain/types'
+import type {
+  CameraAfMode,
+  CameraEvOption,
+  CameraIsoOption,
+  CameraTvOption,
+} from '@/domain/types'
 import { getHardwarePorts } from '@/services/factories'
 import type { BackendError } from '@/services/ipc'
 import type { CameraStatus } from '@/services/ports'
@@ -42,6 +47,10 @@ export function setCameraTv(tv: CameraTvOption): Promise<Result<string, BackendE
 
 export function setCameraIso(iso: CameraIsoOption): Promise<Result<string, BackendError>> {
   return getHardwarePorts().camera.setIso(iso)
+}
+
+export function setCameraEv(ev: CameraEvOption): Promise<Result<string, BackendError>> {
+  return getHardwarePorts().camera.setEv(ev)
 }
 
 export function getLastCapturedFilename(): Promise<Result<string, BackendError>> {
