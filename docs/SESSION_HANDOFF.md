@@ -1,6 +1,6 @@
 # SESSION_HANDOFF.md — Pełne przejęcie projektu MagicPhotobooth dla kolejnego agenta
 
-> **Data synchronizacji:** `2026-12-30` · **Gałąź:** `main` (Pakiety A + B + C + D ukończone i zweryfikowane, drzewo czyste) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`) · **Instalator:** `src-tauri/target/release/bundle/msi/MagicPhotobooth_0.1.0_x64_pl-PL.msi` (`offlineInstaller`).
+> **Data synchronizacji (`ZAPIS`):** `2026-12-30 18:32 CET` · **Gałąź:** `main` (`bb5184a` wypchnięte na `origin/main`, `210578f..bb5184a`) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`) · **Instalator:** `src-tauri/target/release/bundle/msi/MagicPhotobooth_0.1.0_x64_pl-PL.msi` (`289,37 MiB`, `offlineInstaller`).
 
 ---
 
@@ -44,6 +44,5 @@ $env:INCLUDE = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\V
 ---
 
 ## 3. Następny konkretny krok
-1. Opcjonalnie zainstalować nowy **`src-tauri/target/release/bundle/msi/MagicPhotobooth_0.1.0_x64_pl-PL.msi`** i (po uprzednim ostrzeżeniu Mateusza o ruchu sprzętu) wykonać 1 próbny strzał Canon EOS 1300D + 1 próbny wydruk `2×6` na `DS-RX1` dla fizycznego potwierdzenia natywnego Win32 FFI (`TFSM+0x78`) i wielostopniowego skalowania.
-2. Po jawnym potwierdzeniu Mateusza wypchnąć `main` na `origin` (`PR Reviewer` przeszedł z werdyktem `APPROVE`).
-3. W kolejnej turze wrócić do odroczonej listy Pilota PWA z [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).
+1. Zebrać feedback Mateusza po instalacji **`src-tauri/target/release/bundle/msi/MagicPhotobooth_0.1.0_x64_pl-PL.msi`**: nowy 4-sekcyjny Panel Operatora, próbne zdjęcie Canon EOS 1300D (AF + jakość prosto z aparatu) oraz próbny wydruk `2×6` na `DS-RX1` (natywny Win32 FFI `TFSM+0x78` + wielostopniowy downscaling 50%). *(Przed jakimkolwiek zdalnym/terminalowym ruchem sprzętu zawsze uprzedź Mateusza!)*
+2. W razie uwag ze stanowiska — nanieść chirurgiczne poprawki; gdy jakość zdjęć i wydruków będzie potwierdzona, można przejść do odroczonej listy Pilota PWA w [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).

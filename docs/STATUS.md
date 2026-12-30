@@ -27,4 +27,4 @@
   - Odchudzony 4-sekcyjny `OperatorDrawer.vue` bez ręcznych suwaków `Tv`/`ISO`/`AF`/`Denoise`, z przyciskiem `Spróbuj ponownie` na ekranie błędu ujęcia, resetem 90 s timera bezczynności, monotonicznym `activePrintId` + `45 s` failsafe/anulowaniem w `PrintView`, bezpiecznym `cancelSession` i blokadą startu bez podłączonego aparatu.
 - **Pilot PWA / HTTPS CA / mDNS / SoftAP / WiX Firewall (odroczony):**
   - Zgodnie z decyzją Mateusza celowo nieruszany w tej fazie stabilizacji; pełna lista znalezionych problemów zapisana w [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).
-- **Następny konkretny krok:** Opcjonalna instalacja nowego `.msi` i fizyczny test 1 wydruku `2×6` na `DS-RX1` + 1 strzału Canon EOS 1300D, a następnie `git push origin main` po jawnym potwierdzeniu Mateusza.
+- **Następny konkretny krok:** Mateusz zainstalował/instaluje gotowy `MagicPhotobooth_0.1.0_x64_pl-PL.msi` (`bb5184a` wypchnięty na `origin/main` `210578f..bb5184a`); zebrać jego raport z testu na żywo (Panel Operatora, próbne zdjęcie Canon EOS 1300D, próbny wydruk `2×6` na `DS-RX1` z natywnym Win32 `TFSM+0x78` i skalowaniem 50%).
