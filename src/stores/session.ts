@@ -33,6 +33,8 @@ import { renderPrintSheet, type ComposedSheet } from '@/services/sheetRenderer'
 import { useSettingsStore } from '@/stores/settings'
 
 const LIVE_VIEW_INTERVAL_MS = 120
+const LIVE_VIEW_START_MAX_ATTEMPTS = 3
+const LIVE_VIEW_START_RETRY_MS = 250
 const LIVE_VIEW_FIRST_FRAME_MAX_ATTEMPTS = 14
 const LIVE_VIEW_FIRST_FRAME_RETRY_MS = 160
 const COUNTDOWN_TICK_MS = 1000
@@ -73,6 +75,7 @@ export const useSessionStore = defineStore('session', () => {
 
   const state = shallowRef<SessionState>(INITIAL_SESSION_STATE)
   const liveViewUrl = shallowRef<string | null>(null)
+  const isCountdownTicking = shallowRef<boolean>(false)
   const composedSheet = shallowRef<ComposedSheet | null>(null)
   const isComposing = shallowRef<boolean>(false)
   const inactivitySecondsRemaining = shallowRef<number | null>(null)
@@ -186,6 +189,9 @@ export const useSessionStore = defineStore('session', () => {
       return false
     }
     state.value = next.value
+    if (next.value.kind !== 'countdown') {
+      isCountdownTicking.value = false
+    }
     syncInactivityTimer(next.value)
     syncPilotState()
     return true
@@ -207,6 +213,7 @@ export const useSessionStore = defineStore('session', () => {
   )
 
   function clearTimers(): void {
+    isCountdownTicking.value = false
     if (countdownTimerId !== null) {
       window.clearTimeout(countdownTimerId)
       countdownTimerId = null
@@ -291,17 +298,36 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
-  async function startLiveViewLoop(token: number): Promise<void> {
+  async function startLiveViewLoop(token: number): Promise<boolean> {
     clearLiveViewFrame()
     const lvToken = liveViewToken
     if (pendingStopLvPromise) {
       await pendingStopLvPromise
-      if (token !== runToken || lvToken !== liveViewToken) return
+      if (token !== runToken || lvToken !== liveViewToken) return false
     }
-    await startCameraLiveView()
-    if (token !== runToken || lvToken !== liveViewToken) {
-      requestCameraLiveViewStop()
-      return
+
+    let lvStarted = false
+    for (let attempt = 1; attempt <= LIVE_VIEW_START_MAX_ATTEMPTS; attempt += 1) {
+      if (token !== runToken || lvToken !== liveViewToken) return false
+      const startRes = await startCameraLiveView()
+      if (token !== runToken || lvToken !== liveViewToken) {
+        if (startRes.ok) {
+          requestCameraLiveViewStop()
+        }
+        return false
+      }
+      if (startRes.ok) {
+        lvStarted = true
+        break
+      }
+      if (attempt < LIVE_VIEW_START_MAX_ATTEMPTS) {
+        await delay(LIVE_VIEW_START_RETRY_MS)
+        if (token !== runToken || lvToken !== liveViewToken) return false
+      }
+    }
+
+    if (!lvStarted) {
+      return false
     }
 
     const pullFrame = (): Promise<boolean> => {
@@ -332,18 +358,29 @@ export const useSessionStore = defineStore('session', () => {
       return inFlight
     }
 
-    // Wait briefly until the first real Live View JPEG renders before starting the 3-2-1 countdown.
+    // Wait briefly until the first real Live View JPEG renders before starting the 4-3-2-1 countdown.
     for (let attempt = 0; attempt < LIVE_VIEW_FIRST_FRAME_MAX_ATTEMPTS; attempt++) {
-      if (token !== runToken || lvToken !== liveViewToken) return
+      if (token !== runToken || lvToken !== liveViewToken) {
+        requestCameraLiveViewStop()
+        return false
+      }
       const gotFrame = await pullFrame()
+      if (token !== runToken || lvToken !== liveViewToken) {
+        requestCameraLiveViewStop()
+        return false
+      }
       if (gotFrame) break
       await delay(LIVE_VIEW_FIRST_FRAME_RETRY_MS)
+      if (token !== runToken || lvToken !== liveViewToken) {
+        requestCameraLiveViewStop()
+        return false
+      }
     }
-    if (token !== runToken || lvToken !== liveViewToken) return
 
     liveViewTimerId = window.setInterval(() => {
       void pullFrame()
     }, LIVE_VIEW_INTERVAL_MS)
+    return true
   }
 
   async function waitForCapturedFilename(
@@ -413,7 +450,7 @@ export const useSessionStore = defineStore('session', () => {
     let lastError = 'Nie udało się pobrać pliku zdjęcia z aparatu'
 
     for (let attempt = 0; attempt <= IMAGE_DUPLICATE_RETRY_COUNT; attempt++) {
-      const imageRes = await fetchCameraCapturedImage(capturedName)
+      const imageRes = await fetchCameraCapturedImage(capturedName, settings.autoDenoiseEnabled)
       if (token !== runToken) {
         return { ok: false, message: 'Sesja została anulowana' }
       }
@@ -491,6 +528,7 @@ export const useSessionStore = defineStore('session', () => {
       if (state.value.kind === 'countdown') {
         scheduleNextCountdownTick(token, countdownStartMs, tickIndex + 1)
       } else if (state.value.kind === 'shutter_iris') {
+        isCountdownTicking.value = false
         pauseLiveViewLoop()
         void finishShutterAndAwaitCapture(token)
       }
@@ -498,6 +536,7 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   function launchCountdownSequence(): void {
+    isCountdownTicking.value = false
     clearTimers()
     pendingCapturePromise = null
     runToken += 1
@@ -515,6 +554,7 @@ export const useSessionStore = defineStore('session', () => {
       const countdownStartMs = performance.now()
       const countdownZeroAtMs = countdownStartMs + timing.visualDurationMs
 
+      isCountdownTicking.value = true
       scheduleNextCountdownTick(token, countdownStartMs, 1)
 
       // Schedule non-blocking AF near the end of the countdown so focus locks right before
@@ -797,6 +837,7 @@ export const useSessionStore = defineStore('session', () => {
   return {
     state,
     liveViewUrl,
+    isCountdownTicking,
     composedSheet,
     isComposing,
     inactivitySecondsRemaining,

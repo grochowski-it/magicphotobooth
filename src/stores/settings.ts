@@ -84,6 +84,8 @@ interface PersistedSettings {
   readonly autoPowerOffConfirmed?: boolean
   readonly afMode?: CameraAfMode
   readonly useAutofocus?: boolean
+  readonly autoDenoiseEnabled?: boolean
+  readonly screenSoftboxEnabled?: boolean
   readonly frame4x6DataUrl?: string | null
   readonly frame2x6DataUrl?: string | null
   readonly frame2x6IsBuiltInMock?: boolean
@@ -119,6 +121,10 @@ function parsePersistedRecord(raw: string, includeDelay: boolean): PersistedSett
       typeof rec.autoPowerOffConfirmed === 'boolean' ? rec.autoPowerOffConfirmed : undefined,
     afMode: parsePersistedAfMode(rec.afMode),
     useAutofocus: typeof rec.useAutofocus === 'boolean' ? rec.useAutofocus : undefined,
+    autoDenoiseEnabled:
+      typeof rec.autoDenoiseEnabled === 'boolean' ? rec.autoDenoiseEnabled : undefined,
+    screenSoftboxEnabled:
+      typeof rec.screenSoftboxEnabled === 'boolean' ? rec.screenSoftboxEnabled : undefined,
     frame4x6DataUrl: typeof rec.frame4x6DataUrl === 'string' ? rec.frame4x6DataUrl : null,
     frame2x6DataUrl: typeof rec.frame2x6DataUrl === 'string' ? rec.frame2x6DataUrl : null,
     frame2x6IsBuiltInMock:
@@ -210,6 +216,8 @@ export const useSettingsStore = defineStore('settings', () => {
     initial.afMode ?? (initial.useAutofocus === false ? 'manual' : DEFAULT_AF_MODE),
   )
   const useAutofocus = computed<boolean>(() => afMode.value !== 'manual')
+  const autoDenoiseEnabled = shallowRef<boolean>(initial.autoDenoiseEnabled ?? true)
+  const screenSoftboxEnabled = shallowRef<boolean>(initial.screenSoftboxEnabled ?? true)
   const frame4x6DataUrl = shallowRef<string | null>(initial.frame4x6DataUrl ?? null)
   const frame2x6DataUrl = shallowRef<string | null>(initial.frame2x6DataUrl ?? null)
   const frame2x6IsBuiltInMock = shallowRef<boolean>(initial.frame2x6IsBuiltInMock ?? false)
@@ -317,6 +325,8 @@ export const useSettingsStore = defineStore('settings', () => {
       autoPowerOffConfirmed: autoPowerOffConfirmed.value,
       afMode: afMode.value,
       useAutofocus: useAutofocus.value,
+      autoDenoiseEnabled: autoDenoiseEnabled.value,
+      screenSoftboxEnabled: screenSoftboxEnabled.value,
       frame4x6DataUrl: frame4x6DataUrl.value,
       frame2x6DataUrl: frame2x6DataUrl.value,
       frame2x6IsBuiltInMock: frame2x6IsBuiltInMock.value,
@@ -366,6 +376,16 @@ export const useSettingsStore = defineStore('settings', () => {
   function setSlideshowIdleSeconds(seconds: SlideshowIdleSeconds): void {
     if (slideshowIdleSeconds.value === seconds) return
     slideshowIdleSeconds.value = seconds
+    persist(true)
+  }
+
+  function setAutoDenoiseEnabled(enabled: boolean): void {
+    autoDenoiseEnabled.value = enabled
+    persist(true)
+  }
+
+  function setScreenSoftboxEnabled(enabled: boolean): void {
+    screenSoftboxEnabled.value = enabled
     persist(true)
   }
 
@@ -862,7 +882,7 @@ export const useSettingsStore = defineStore('settings', () => {
         return false
       }
 
-      const imgRes = await fetchCameraCapturedImage(capturedName)
+      const imgRes = await fetchCameraCapturedImage(capturedName, autoDenoiseEnabled.value)
       if (!imgRes.ok) {
         lastSettingsError.value = imgRes.error.message
         testShotInfo.value = 'Nie udało się pobrać pliku zdjęcia'
@@ -970,6 +990,8 @@ export const useSettingsStore = defineStore('settings', () => {
     autoPowerOffConfirmed,
     afMode,
     useAutofocus,
+    autoDenoiseEnabled,
+    screenSoftboxEnabled,
     frame4x6DataUrl,
     frame2x6DataUrl,
     frame4x6VeilUrl,
@@ -1010,6 +1032,8 @@ export const useSettingsStore = defineStore('settings', () => {
     setSelectedLayout,
     setStripVerticalAlign,
     setSlideshowIdleSeconds,
+    setAutoDenoiseEnabled,
+    setScreenSoftboxEnabled,
     setAutoPowerOffConfirmed,
     setAfMode,
     setUseAutofocus,

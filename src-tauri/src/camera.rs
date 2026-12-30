@@ -10,7 +10,7 @@ pub const DEFAULT_CAMERA_BASE_URL: &str = "http://127.0.0.1:5513";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
-const LIVEVIEW_START_TIMEOUT: Duration = Duration::from_secs(8);
+const LIVEVIEW_START_TIMEOUT: Duration = Duration::from_secs(10);
 const AF_TIMEOUT: Duration = Duration::from_secs(10);
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(15);
 const STATUS_TIMEOUT: Duration = Duration::from_secs(2);

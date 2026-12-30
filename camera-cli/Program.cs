@@ -838,7 +838,9 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private const int MaxCachedImages = 4;
     private const int EventPollIntervalMs = 50;
     private const int ConditionPollIntervalMs = 15;
-    private const int LiveViewStartTimeoutMs = 2500;
+    private const int LiveViewStartTimeoutMs = 4000;
+    private const int LiveViewStartMaxAttempts = 3;
+    private const int LiveViewStartRetryBackoffMs = 200;
     private const int LiveViewFramePollBudgetMs = 250;
     private const int LiveViewFramePollStepMs = 25;
     private const int StaleFrameCacheMaxAgeMs = 2000;
@@ -853,11 +855,14 @@ internal sealed class CameraSessionManager : IAsyncDisposable
     private const ushort PtpPropIso = 0xD103;
     private const ushort PtpPropAeMode = 0xD105;
     private const ushort PtpPropAfMode = 0xD108;
+    private const ushort PtpPropPictureStyle = 0xD110;
     private const ushort PtpPropLensStatus = 0xD1A8;
     private const ushort PtpPropEvfState = 0xD1B7;
     private const ushort PtpPropEvfAfSystem = 0xD1BA;
     private const ushort PtpPropSaveTo = 0xD11C;
     private const ushort PtpPropAvailableShots = 0xD11B;
+    private const uint PictureStylePortrait = 0x82u;
+    private const uint PictureStyleAuto = 0x87u;
     private const uint EvfStateReady = 1u;
     private const uint EvfStateOff = 2u;
     private const uint SaveToHostReady = 4u;
@@ -1380,6 +1385,8 @@ internal sealed class CameraSessionManager : IAsyncDisposable
                 return (false, _lastError ?? "Camera disconnected");
             }
 
+            await _camera.DrainEventsAsync(ct);
+
             if (ReadCameraStatus() != 0u)
             {
                 await WaitForConditionPolledAsync(
@@ -1391,10 +1398,24 @@ internal sealed class CameraSessionManager : IAsyncDisposable
 
             if (!_liveViewActive)
             {
-                var err = await _camera.StartLiveViewAsync(ct);
-                if (err is not EdsError.OK)
+                EdsError err = EdsError.DeviceBusy;
+                for (int attempt = 1; attempt <= LiveViewStartMaxAttempts; attempt++)
                 {
-                    return (false, $"StartLiveView returned {err}");
+                    err = await _camera.StartLiveViewAsync(ct);
+                    if (err is EdsError.OK)
+                    {
+                        break;
+                    }
+
+                    if (err is not EdsError.DeviceBusy || attempt == LiveViewStartMaxAttempts)
+                    {
+                        return (false, $"StartLiveView returned {err} (attempt {attempt}/{LiveViewStartMaxAttempts})");
+                    }
+
+                    Console.WriteLine(
+                        $"StartLiveView returned DeviceBusy (attempt {attempt}/{LiveViewStartMaxAttempts}), draining events and retrying in {LiveViewStartRetryBackoffMs} ms...");
+                    await _camera.DrainEventsAsync(ct);
+                    await Task.Delay(LiveViewStartRetryBackoffMs, ct);
                 }
 
                 _liveViewActive = true;
@@ -1404,6 +1425,7 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             var (gotFrame, frameErr) = await WaitForFirstFreshLiveViewFrameLockedAsync(ct);
             if (!gotFrame)
             {
+                await CancelAfAndStopLiveViewLockedAsync(ct);
                 return (false, frameErr ?? "Live View started but no fresh frame arrived");
             }
 
@@ -2148,6 +2170,53 @@ internal sealed class CameraSessionManager : IAsyncDisposable
             {
                 var setDriveErr = await cam.SetDriveModeAsync(EdsDriveMode.SingleShooting, ct);
                 Console.WriteLine($"DriveMode was {driveMode}, switched to SingleShooting -> {setDriveErr}");
+            }
+
+            // Best-effort PictureStyle: switch Auto (0x87) -> Portrait (0x82) ONLY in Creative Zone
+            // when 0x82 is explicitly allowed by the body. Never override operator's Standard/User Def
+            // and never touch Basic Zone or Neutral (0x84).
+            try
+            {
+                bool? isBasicZone;
+                lock (_stateLock) isBasicZone = _isBasicZone;
+
+                if (isBasicZone != false)
+                {
+                    Console.WriteLine(
+                        $"PictureStyle check skipped: camera is in Basic/unknown AE zone (isBasicZone={(isBasicZone.HasValue ? isBasicZone.Value.ToString() : "null")})");
+                }
+                else
+                {
+                    uint[]? allowedStyles = await cam.GetRawAllowedValuesAsync(PtpPropPictureStyle, ct);
+                    bool portraitAllowed = allowedStyles is not null
+                        && Array.IndexOf(allowedStyles, PictureStylePortrait) >= 0;
+                    if (!portraitAllowed)
+                    {
+                        Console.WriteLine("PictureStyle check skipped: Portrait (0x82) not in AllowedValues(0xD110)");
+                    }
+                    else
+                    {
+                        var (psErr, currentStyle) = await cam.GetRawPropertyAsync(PtpPropPictureStyle, ct);
+                        if (psErr is not EdsError.OK)
+                        {
+                            Console.WriteLine($"PictureStyle check skipped: GetRawProperty(0xD110) returned {psErr}");
+                        }
+                        else if (currentStyle != PictureStyleAuto)
+                        {
+                            Console.WriteLine(
+                                $"PictureStyle preserved: current=0x{currentStyle:X2} (only Auto 0x87 is auto-switched to Portrait 0x82)");
+                        }
+                        else
+                        {
+                            var setPsErr = await cam.SetRawPropertyAsync(PtpPropPictureStyle, PictureStylePortrait, ct);
+                            Console.WriteLine($"PictureStyle was Auto (0x87), switched to Portrait (0x82) -> {setPsErr}");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"PictureStyle check skipped (non-fatal): {ex.Message}");
             }
 
             if (_afMode is "quick" or "live_face")

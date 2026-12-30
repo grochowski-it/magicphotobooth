@@ -1191,7 +1191,7 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
         }
       }
       return null
-    })(async (filename: string) => {
+    })(async (filename: string, _autoDenoise?: boolean) => {
       if (getFault().archiveFault === 'write_failed') {
         diagnostics.push(
           'error',

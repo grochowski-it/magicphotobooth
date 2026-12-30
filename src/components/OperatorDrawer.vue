@@ -112,6 +112,8 @@ const {
   eventName,
   autoPowerOffConfirmed,
   afMode,
+  autoDenoiseEnabled,
+  screenSoftboxEnabled,
   frame4x6DataUrl,
   frame2x6DataUrl,
   cameraStatus,
@@ -142,6 +144,8 @@ const {
   adjustCountdownDelay,
   setAutoPowerOffConfirmed,
   setAfMode,
+  setAutoDenoiseEnabled,
+  setScreenSoftboxEnabled,
   applyCameraTv,
   applyCameraIso,
   runCameraAutofocus,
@@ -1546,6 +1550,39 @@ async function handleExitToDesktop(): Promise<void> {
                 </div>
               </div>
             </div>
+          </div>
+
+          <!-- Doświetlenie ekranem (Softbox) i Odszumianie Auto ISO (ADR-0008) -->
+          <div class="flex flex-col gap-2">
+            <label
+              data-testid="toggle-screen-softbox"
+              class="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-surface-deep px-4 py-2.5 text-sm text-foreground"
+            >
+              <span>Doświetlenie ekranem (Softbox)</span>
+              <input
+                type="checkbox"
+                :checked="screenSoftboxEnabled"
+                class="size-5 shrink-0 accent-[#D6BA73]"
+                @change="(e) => setScreenSoftboxEnabled((e.target as HTMLInputElement).checked)"
+              />
+            </label>
+
+            <label
+              data-testid="toggle-auto-denoise"
+              class="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-surface-deep px-4 py-2.5 text-sm text-foreground"
+            >
+              <span>Odszumianie zdjęć Auto ISO</span>
+              <input
+                type="checkbox"
+                :checked="autoDenoiseEnabled"
+                class="size-5 shrink-0 accent-[#D6BA73]"
+                @change="(e) => setAutoDenoiseEnabled((e.target as HTMLInputElement).checked)"
+              />
+            </label>
+
+            <p class="px-1 text-[11px] leading-relaxed text-text-meta">
+              Menu aparatu (tryb Tv): ALO → Wyłącz, C.Fn-5 Redukcja zakł. High ISO → Standard
+            </p>
           </div>
 
           <!-- Strażnik ostrości i ekspozycji (Preflight Guard) -->

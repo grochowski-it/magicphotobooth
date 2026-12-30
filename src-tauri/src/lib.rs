@@ -1,5 +1,6 @@
 mod archive;
 mod camera;
+mod denoise;
 mod diagnostics;
 mod error;
 mod hotspot;
@@ -226,6 +227,7 @@ async fn camera_captured_image(
     archive_event: State<'_, ArchiveEventState>,
     diagnostics: State<'_, Arc<Mutex<DiagnosticBuffer>>>,
     filename: String,
+    auto_denoise: Option<bool>,
 ) -> Result<Response, CommandError> {
     let bytes = camera.fetch_captured_image(&filename).await?;
     let event_name = archive_event.0.lock().await.clone();
@@ -234,21 +236,61 @@ async fn camera_captured_image(
         &today_date_prefix(),
         &event_name,
     );
-    // Archive full-res original camera JPEG into C:\Zapisy z fotobudki\<date>\RAW\ and surface any error.
-    if let Err(err) = save_archive_jpeg(
-        PathBuf::from(paths.raw_dir),
-        "raw".to_owned(),
-        bytes.clone(),
-    )
-    .await
-    {
+    let should_denoise = auto_denoise.unwrap_or(true);
+    let raw_bytes_for_archive = bytes.clone();
+    let denoise_input = should_denoise.then(|| bytes.clone());
+
+    // Archive untouched 5184×3456 RAW JPEG and run ISO-adaptive denoise concurrently.
+    let (archive_res, denoise_res) = tokio::join!(
+        save_archive_jpeg(
+            PathBuf::from(paths.raw_dir),
+            "raw".to_owned(),
+            raw_bytes_for_archive,
+        ),
+        async move {
+            let input = denoise_input?;
+            let task_res =
+                tauri::async_runtime::spawn_blocking(move || denoise::denoise_jpeg_bytes(&input))
+                    .await;
+            Some(match task_res {
+                Ok(inner) => inner,
+                Err(err) => Err(format!("denoise worker task failed: {err}")),
+            })
+        }
+    );
+
+    if let Err(err) = archive_res {
         diagnostics.lock().await.push(
             DiagnosticLevel::Error,
             "archive",
             format!("Nie udało się zapisać zdjęcia RAW w archiwum: {err}"),
         );
     }
-    Ok(Response::new(bytes))
+
+    let response_bytes = match denoise_res {
+        Some(Ok(outcome)) => {
+            log::info!(
+                "denoise: applied={} iso={:?} dims={}x{} elapsed={}ms",
+                outcome.applied,
+                outcome.iso,
+                outcome.width,
+                outcome.height,
+                outcome.elapsed_ms
+            );
+            outcome.bytes
+        }
+        Some(Err(err)) => {
+            diagnostics.lock().await.push(
+                DiagnosticLevel::Warn,
+                "denoise",
+                format!("Odszumianie Auto ISO pominięte (użyto oryginału): {err}"),
+            );
+            bytes
+        }
+        None => bytes,
+    };
+
+    Ok(Response::new(response_bytes))
 }
 
 #[tauri::command]

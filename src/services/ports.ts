@@ -186,7 +186,10 @@ export interface CameraPort {
   readonly setIso: (iso: CameraIsoOption) => Promise<Result<string, BackendError>>
   readonly getLastCaptured: () => Promise<Result<string, BackendError>>
   readonly fetchPreviewImage: () => Promise<Result<ArrayBuffer, BackendError>>
-  readonly fetchCapturedImage: (filename: string) => Promise<Result<ArrayBuffer, BackendError>>
+  readonly fetchCapturedImage: (
+    filename: string,
+    autoDenoise?: boolean,
+  ) => Promise<Result<ArrayBuffer, BackendError>>
   readonly minimizeWindows: () => Promise<Result<void, BackendError>>
 }
 

@@ -123,10 +123,13 @@ export function createTauriCameraPort(): CameraPort {
         'Nie udało się pobrać podglądu wykonanego zdjęcia',
       )
     },
-    fetchCapturedImage(filename: string): Promise<Result<ArrayBuffer, BackendError>> {
+    fetchCapturedImage(
+      filename: string,
+      autoDenoise?: boolean,
+    ): Promise<Result<ArrayBuffer, BackendError>> {
       return invokeResult<ArrayBuffer>(
         'camera_captured_image',
-        { filename },
+        autoDenoise === undefined ? { filename } : { filename, autoDenoise },
         'Nie udało się pobrać pełnego zdjęcia z aparatu',
       )
     },
