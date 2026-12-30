@@ -19,8 +19,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{Mutex, Notify};
 
 use crate::archive::{
-    ArchivePaths, DEFAULT_ARCHIVE_ROOT, ensure_archive_dirs, resolve_archive_paths,
-    save_archive_jpeg, today_date_prefix,
+    ArchivePaths, DEFAULT_ARCHIVE_ROOT, ensure_archive_dirs, list_archive_jpegs, read_archive_jpeg,
+    resolve_archive_paths, save_archive_jpeg, today_date_prefix,
 };
 use crate::camera::{
     CameraClient, CameraPreflightSeverity, CameraPreflightWarning, CameraStatus,
@@ -574,6 +574,34 @@ async fn archive_set_event_name(
     .await
 }
 
+#[tauri::command]
+async fn archive_list_raw_photos(
+    archive_event: State<'_, ArchiveEventState>,
+) -> Result<Vec<String>, CommandError> {
+    let event_name = archive_event.0.lock().await.clone();
+    let paths = resolve_archive_paths(
+        &PathBuf::from(DEFAULT_ARCHIVE_ROOT),
+        &today_date_prefix(),
+        &event_name,
+    );
+    list_archive_jpegs(PathBuf::from(paths.raw_dir)).await
+}
+
+#[tauri::command]
+async fn archive_read_raw_photo(
+    archive_event: State<'_, ArchiveEventState>,
+    filename: String,
+) -> Result<Response, CommandError> {
+    let event_name = archive_event.0.lock().await.clone();
+    let paths = resolve_archive_paths(
+        &PathBuf::from(DEFAULT_ARCHIVE_ROOT),
+        &today_date_prefix(),
+        &event_name,
+    );
+    let bytes = read_archive_jpeg(PathBuf::from(paths.raw_dir), filename).await?;
+    Ok(Response::new(bytes))
+}
+
 async fn sync_hotspot_into_remote(
     hotspot: &HotspotController,
     remote_state: &Arc<Mutex<RemoteState>>,
@@ -888,6 +916,8 @@ pub fn run() {
             orchestrator_set_autostart,
             archive_get_paths,
             archive_set_event_name,
+            archive_list_raw_photos,
+            archive_read_raw_photo,
             orchestrator_exit_to_desktop,
         ]);
 

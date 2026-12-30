@@ -1,6 +1,6 @@
 use std::fs::{self, File};
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::io::{ErrorKind, Write};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -175,6 +175,133 @@ pub async fn save_archive_jpeg(
     .map_err(|err| CommandError::Internal(format!("archive write task failed: {err}")))?
 }
 
+/// Validates that `filename` is a safe single-segment JPEG basename (blocks path traversal,
+/// hidden/temp `.part` files, drive/ADS colons, and control characters).
+pub fn is_safe_archive_jpeg_name(filename: &str) -> bool {
+    if filename.is_empty() || filename.starts_with('.') || filename.contains("..") {
+        return false;
+    }
+    if filename
+        .chars()
+        .any(|ch| ch == '/' || ch == '\\' || ch == ':' || ch.is_control())
+    {
+        return false;
+    }
+    let mut components = Path::new(filename).components();
+    if !matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    ) {
+        return false;
+    }
+
+    let lower = filename.to_ascii_lowercase();
+    (lower.ends_with(".jpg") && lower.len() > 4) || (lower.ends_with(".jpeg") && lower.len() > 5)
+}
+
+/// Lists safe archived JPEG basenames in `raw_dir`, sorted chronologically ascending.
+/// Returns an empty list without error when the directory does not exist yet.
+pub async fn list_archive_jpegs(raw_dir: PathBuf) -> Result<Vec<String>, CommandError> {
+    tokio::task::spawn_blocking(move || {
+        let entries = match fs::read_dir(&raw_dir) {
+            Ok(rd) => rd,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => {
+                return Err(CommandError::PrinterIo(format!(
+                    "cannot read RAW archive directory {}: {err}",
+                    raw_dir.display()
+                )));
+            }
+        };
+
+        let mut items: Vec<(u128, String)> = Vec::new();
+        for entry_res in entries {
+            let Ok(entry) = entry_res else {
+                continue;
+            };
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if !is_safe_archive_jpeg_name(&name) {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let modified_ns = meta
+                .modified()
+                .ok()
+                .and_then(|ts| ts.duration_since(UNIX_EPOCH).ok())
+                .map(|dur| dur.as_nanos())
+                .unwrap_or(0);
+            items.push((modified_ns, name));
+        }
+
+        items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        Ok(items.into_iter().map(|(_, name)| name).collect())
+    })
+    .await
+    .map_err(|err| CommandError::Internal(format!("archive list task failed: {err}")))?
+}
+
+/// Reads a single archived RAW JPEG from `raw_dir` after strict basename validation
+/// and JPEG SOI (`0xFF 0xD8`) header verification.
+pub async fn read_archive_jpeg(
+    raw_dir: PathBuf,
+    filename: String,
+) -> Result<Vec<u8>, CommandError> {
+    if !is_safe_archive_jpeg_name(&filename) {
+        return Err(CommandError::PrinterInvalidInput(format!(
+            "invalid archive JPEG filename: {filename}"
+        )));
+    }
+
+    tokio::task::spawn_blocking(move || {
+        let target_path = raw_dir.join(&filename);
+        let meta = fs::metadata(&target_path).map_err(|err| {
+            CommandError::PrinterIo(format!(
+                "cannot access archived JPEG {}: {err}",
+                target_path.display()
+            ))
+        })?;
+        if !meta.is_file() {
+            return Err(CommandError::PrinterIo(format!(
+                "archived path is not a regular file: {}",
+                target_path.display()
+            )));
+        }
+
+        if let (Ok(canon_dir), Ok(canon_file)) =
+            (fs::canonicalize(&raw_dir), fs::canonicalize(&target_path))
+            && !canon_file.starts_with(&canon_dir)
+        {
+            return Err(CommandError::PrinterInvalidInput(format!(
+                "archive filename escapes RAW directory: {filename}"
+            )));
+        }
+
+        let bytes = fs::read(&target_path).map_err(|err| {
+            CommandError::PrinterIo(format!(
+                "cannot read archived JPEG {}: {err}",
+                target_path.display()
+            ))
+        })?;
+
+        if bytes.len() < 2 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+            return Err(CommandError::PrinterIo(format!(
+                "archived file {filename} is not a valid JPEG"
+            )));
+        }
+
+        Ok(bytes)
+    })
+    .await
+    .map_err(|err| CommandError::Internal(format!("archive read task failed: {err}")))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +341,96 @@ mod tests {
         assert!(Path::new(&saved_raw).is_file());
 
         let _ = fs::remove_dir_all(&temp_root);
+    }
+
+    #[tokio::test]
+    async fn list_archive_jpegs_returns_empty_for_missing_directory() {
+        let missing = std::env::temp_dir().join(format!("mpb_missing_{}", Uuid::new_v4()));
+        let files = list_archive_jpegs(missing)
+            .await
+            .expect("missing directory should return empty list");
+        assert!(files.is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_archive_jpegs_filters_temp_dirs_and_sorts_chronologically() {
+        let temp_raw = std::env::temp_dir().join(format!("mpb_list_{}", Uuid::new_v4()));
+        fs::create_dir_all(&temp_raw).expect("create temp raw dir");
+
+        // Entries that MUST be ignored.
+        fs::write(temp_raw.join(".tmp_raw_1.jpg.part"), MINIMAL_JPEG).expect("write temp part");
+        fs::write(temp_raw.join(".hidden.jpg"), MINIMAL_JPEG).expect("write hidden jpeg");
+        fs::write(temp_raw.join("notes.txt"), b"not a photo").expect("write text");
+        fs::create_dir_all(temp_raw.join("subdir.jpg")).expect("create subdir ending with .jpg");
+
+        // Valid RAW JPEGs written sequentially.
+        fs::write(temp_raw.join("raw_1000_aaaaaa.jpg"), MINIMAL_JPEG).expect("write first");
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        fs::write(temp_raw.join("raw_2000_bbbbbb.jpg"), MINIMAL_JPEG).expect("write second");
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        fs::write(temp_raw.join("raw_3000_cccccc.JPEG"), MINIMAL_JPEG).expect("write third");
+
+        let files = list_archive_jpegs(temp_raw.clone())
+            .await
+            .expect("list archive jpegs");
+        assert_eq!(
+            files,
+            vec![
+                "raw_1000_aaaaaa.jpg",
+                "raw_2000_bbbbbb.jpg",
+                "raw_3000_cccccc.JPEG",
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&temp_raw);
+    }
+
+    #[tokio::test]
+    async fn read_archive_jpeg_rejects_traversal_and_reads_valid_file() {
+        let temp_raw = std::env::temp_dir().join(format!("mpb_read_{}", Uuid::new_v4()));
+        fs::create_dir_all(&temp_raw).expect("create temp raw dir");
+
+        for unsafe_name in [
+            "",
+            "../secret.jpg",
+            "a/b.jpg",
+            r"a\b.jpg",
+            ".hidden.jpg",
+            "file.txt",
+            "C:drive.jpg",
+            "bad\0name.jpg",
+        ] {
+            assert!(
+                !is_safe_archive_jpeg_name(unsafe_name),
+                "expected unsafe name to be rejected: {unsafe_name:?}"
+            );
+            let err = read_archive_jpeg(temp_raw.clone(), unsafe_name.to_owned())
+                .await
+                .expect_err("unsafe filename must fail");
+            assert!(matches!(err, CommandError::PrinterInvalidInput(_)));
+        }
+
+        // Missing legal file -> PrinterIo
+        let missing_err = read_archive_jpeg(temp_raw.clone(), "missing.jpg".to_owned())
+            .await
+            .expect_err("missing file must fail");
+        assert!(matches!(missing_err, CommandError::PrinterIo(_)));
+
+        // Corrupt non-JPEG header -> PrinterIo
+        fs::write(temp_raw.join("corrupt.jpg"), b"NOT_A_JPEG").expect("write corrupt");
+        let corrupt_err = read_archive_jpeg(temp_raw.clone(), "corrupt.jpg".to_owned())
+            .await
+            .expect_err("corrupt jpeg must fail");
+        assert!(matches!(corrupt_err, CommandError::PrinterIo(_)));
+
+        // Legal JPEG -> returns exact bytes
+        fs::write(temp_raw.join("raw_1735511000000_abc123.jpg"), MINIMAL_JPEG)
+            .expect("write valid jpeg");
+        let bytes = read_archive_jpeg(temp_raw.clone(), "raw_1735511000000_abc123.jpg".to_owned())
+            .await
+            .expect("valid jpeg reads cleanly");
+        assert_eq!(bytes, MINIMAL_JPEG);
+
+        let _ = fs::remove_dir_all(&temp_raw);
     }
 }

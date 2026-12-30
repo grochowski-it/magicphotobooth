@@ -39,6 +39,16 @@ export function setArchiveEventName(
   return getHardwarePorts().printer.setArchiveEventName(eventName)
 }
 
+export function listRawArchivePhotos(): Promise<Result<readonly string[], BackendError>> {
+  return getHardwarePorts().printer.listRawArchivePhotos()
+}
+
+export function readRawArchivePhoto(
+  filename: string,
+): Promise<Result<ArrayBuffer, BackendError>> {
+  return getHardwarePorts().printer.readRawArchivePhoto(filename)
+}
+
 export function getHfpFolders(): Promise<Result<HfpFolderStatus, BackendError>> {
   return getHardwarePorts().printer.getHfpFolders()
 }

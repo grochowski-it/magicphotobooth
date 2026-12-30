@@ -757,6 +757,14 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
   let lastCapturedFilename: string | null = null
   let _afMode: CameraAfMode = DEFAULT_AF_MODE
   const capturedFrames = new Map<string, ArrayBuffer>()
+  const mockRawArchive: {
+    readonly filename: string
+    bytes: ArrayBuffer | null
+    readonly label: string
+  }[] = [
+    { filename: 'RAW_0001_MOCK.JPG', bytes: null, label: 'PAMIĄTKA WESELNA #1' },
+    { filename: 'RAW_0002_MOCK.JPG', bytes: null, label: 'PAMIĄTKA WESELNA #2' },
+  ]
 
   let queueName = 'DS-RX1'
   let folder4x6 = DEFAULT_HFP_4X6_DIR
@@ -1064,6 +1072,14 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
           capturedFrames.delete(oldestKey)
         }
       }
+      mockRawArchive.push({
+        filename,
+        bytes: buffer.slice(0),
+        label: `UJĘCIE ${shotSeq}`,
+      })
+      if (mockRawArchive.length > 40) {
+        mockRawArchive.shift()
+      }
       lastCapturedFilename = filename
       return ok(filename)
     },
@@ -1303,6 +1319,24 @@ export function createMockHardwarePorts(options: MockHardwareOptions = {}): Hard
       archiveEventName = eventName
       return ok(buildArchivePaths())
     }),
+
+    async listRawArchivePhotos(): Promise<Result<readonly string[], BackendError>> {
+      return ok(mockRawArchive.map((entry) => entry.filename))
+    },
+
+    async readRawArchivePhoto(filename: string): Promise<Result<ArrayBuffer, BackendError>> {
+      const entry = mockRawArchive.find((item) => item.filename === filename)
+      if (!entry) {
+        return err({
+          kind: 'printer_io',
+          message: `Nie znaleziono zdjęcia RAW "${filename}" w archiwum (TRYB MOCK)`,
+        })
+      }
+      if (entry.bytes === null) {
+        entry.bytes = await stream.renderFrameJpeg(1920, 1280, 0.9, entry.label)
+      }
+      return ok(entry.bytes.slice(0))
+    },
   }
 
   const orchestrator: OrchestratorPort = {

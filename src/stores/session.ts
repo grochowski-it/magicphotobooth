@@ -240,9 +240,17 @@ export const useSessionStore = defineStore('session', () => {
 
   function requestCameraLiveViewStop(): void {
     const prev = pendingStopLvPromise
+    const inFlightLv = liveViewInFlightPromise
     const next = (async (): Promise<void> => {
       if (prev) {
         await prev
+      }
+      if (inFlightLv) {
+        try {
+          await inFlightLv
+        } catch {
+          // Ignore aborted in-flight frame poll.
+        }
       }
       try {
         await stopCameraLiveView()
@@ -291,7 +299,10 @@ export const useSessionStore = defineStore('session', () => {
       if (token !== runToken || lvToken !== liveViewToken) return
     }
     await startCameraLiveView()
-    if (token !== runToken || lvToken !== liveViewToken) return
+    if (token !== runToken || lvToken !== liveViewToken) {
+      requestCameraLiveViewStop()
+      return
+    }
 
     const pullFrame = (): Promise<boolean> => {
       if (liveViewBusy || token !== runToken || lvToken !== liveViewToken) {
@@ -446,6 +457,8 @@ export const useSessionStore = defineStore('session', () => {
 
     const outcome = await capturePromise
     if (token !== runToken) {
+      clearLiveViewFrame()
+      requestCameraLiveViewStop()
       if (outcome.ok) {
         URL.revokeObjectURL(outcome.shot.previewUrl)
       }
@@ -478,6 +491,7 @@ export const useSessionStore = defineStore('session', () => {
       if (state.value.kind === 'countdown') {
         scheduleNextCountdownTick(token, countdownStartMs, tickIndex + 1)
       } else if (state.value.kind === 'shutter_iris') {
+        pauseLiveViewLoop()
         void finishShutterAndAwaitCapture(token)
       }
     }, waitMs)

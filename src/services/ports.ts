@@ -204,6 +204,8 @@ export interface PrinterPort {
   ) => Promise<Result<HfpFolderStatus, BackendError>>
   readonly getArchivePaths: () => Promise<Result<ArchivePaths, BackendError>>
   readonly setArchiveEventName: (eventName: string) => Promise<Result<ArchivePaths, BackendError>>
+  readonly listRawArchivePhotos: () => Promise<Result<readonly string[], BackendError>>
+  readonly readRawArchivePhoto: (filename: string) => Promise<Result<ArrayBuffer, BackendError>>
 }
 
 export interface OrchestratorPort {

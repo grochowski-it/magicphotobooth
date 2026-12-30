@@ -197,6 +197,20 @@ export function createTauriPrinterPort(): PrinterPort {
         'Nie udało się zapisać nazwy imprezy w folderze archiwum',
       )
     },
+    listRawArchivePhotos(): Promise<Result<readonly string[], BackendError>> {
+      return invokeResult<string[]>(
+        'archive_list_raw_photos',
+        undefined,
+        'Nie udało się odczytać listy zdjęć z folderu RAW',
+      )
+    },
+    readRawArchivePhoto(filename: string): Promise<Result<ArrayBuffer, BackendError>> {
+      return invokeResult<ArrayBuffer>(
+        'archive_read_raw_photo',
+        { filename },
+        'Nie udało się odczytać zdjęcia z folderu RAW',
+      )
+    },
   }
 }
 

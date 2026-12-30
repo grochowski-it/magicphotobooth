@@ -492,7 +492,10 @@ pub async fn run_server(
                                     Ok::<
                                         (NetworkWatcherState, Option<Result<(), String>>),
                                         crate::tls::TlsError,
-                                    >((next_state, mdns_outcome))
+                                    >((
+                                        next_state,
+                                        mdns_outcome,
+                                    ))
                                 })
                                 .await;
 
@@ -2532,7 +2535,10 @@ mod tests {
         ips.insert(Ipv4Addr::new(10, 0, 0, 8));
         ips.insert(Ipv4Addr::new(192, 168, 50, 12));
 
-        assert_eq!(select_best_lan_ipv4(&ips), Some(Ipv4Addr::new(192, 168, 50, 12)));
+        assert_eq!(
+            select_best_lan_ipv4(&ips),
+            Some(Ipv4Addr::new(192, 168, 50, 12))
+        );
 
         ips.remove(&Ipv4Addr::new(192, 168, 50, 12));
         assert_eq!(select_best_lan_ipv4(&ips), Some(Ipv4Addr::new(10, 0, 0, 8)));

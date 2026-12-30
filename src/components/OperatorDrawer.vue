@@ -60,11 +60,22 @@ import {
   MIN_COUNTDOWN_DELAY_MS,
   type CameraAfMode,
   type PrintLayout,
+  type SlideshowIdleSeconds,
   type StripVerticalAlign,
 } from '@/domain/types'
 import { isMockHardwareEnabled } from '@/services/factories'
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
+
+const SLIDESHOW_IDLE_OPTIONS: readonly {
+  readonly value: SlideshowIdleSeconds
+  readonly label: string
+}[] = [
+  { value: 0, label: 'Wyłączony' },
+  { value: 30, label: '30 s' },
+  { value: 60, label: '60 s' },
+  { value: 120, label: '120 s' },
+]
 
 const open = defineModel<boolean>('open', { required: true })
 
@@ -76,6 +87,7 @@ const isMockMode = isMockHardwareEnabled()
 const {
   selectedLayout,
   stripVerticalAlign,
+  slideshowIdleSeconds,
   countdownDelayMs,
   eventName,
   autoPowerOffConfirmed,
@@ -104,6 +116,7 @@ const {
 const {
   setSelectedLayout,
   setStripVerticalAlign,
+  setSlideshowIdleSeconds,
   setCountdownDelayMs,
   adjustCountdownDelay,
   setAutoPowerOffConfirmed,
@@ -1299,6 +1312,48 @@ async function handleExitToDesktop(): Promise<void> {
                 class="size-full object-contain"
               />
             </div>
+          </div>
+        </section>
+
+        <!-- 3c. Pokaz slajdów RAW (wygaszacz na bezczynności) -->
+        <section class="flex flex-col gap-3 rounded-xl border border-border bg-surface-deep p-4">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <ImageIcon class="size-4 shrink-0 text-primary" />
+              <span class="text-base font-medium text-foreground">
+                Pokaz slajdów (wygaszacz RAW)
+              </span>
+            </div>
+            <Badge :variant="slideshowIdleSeconds > 0 ? 'success' : 'secondary'">
+              {{ slideshowIdleSeconds > 0 ? `Po ${slideshowIdleSeconds} s` : 'Wyłączony' }}
+            </Badge>
+          </div>
+
+          <p class="text-xs leading-relaxed text-muted-foreground">
+            Pokaz zdjęć z folderu RAW na pełnym ekranie po bezczynności (bez elementów GUI; dotknięcie wraca na ekran startowy).
+          </p>
+
+          <div
+            role="radiogroup"
+            aria-label="Czas bezczynności do pokazu slajdów RAW"
+            class="grid grid-cols-2 gap-2 sm:grid-cols-4"
+          >
+            <button
+              v-for="opt in SLIDESHOW_IDLE_OPTIONS"
+              :key="opt.value"
+              type="button"
+              role="radio"
+              :aria-checked="slideshowIdleSeconds === opt.value"
+              :class="[
+                'touch-target flex min-h-11 items-center justify-center rounded-xl border px-3 text-sm font-medium transition-colors tabular-nums',
+                slideshowIdleSeconds === opt.value
+                  ? 'border-primary bg-primary/15 text-display-gold'
+                  : 'border-border bg-card/70 text-foreground/85 hover:border-primary/45',
+              ]"
+              @click="setSlideshowIdleSeconds(opt.value)"
+            >
+              {{ opt.label }}
+            </button>
           </div>
         </section>
 

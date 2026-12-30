@@ -5,10 +5,12 @@ import {
   clampCountdownDelayMs,
   DEFAULT_AF_MODE,
   DEFAULT_CALIBRATION_SETTINGS,
+  DEFAULT_SLIDESHOW_IDLE_SECONDS,
   DEFAULT_STRIP_VERTICAL_ALIGN,
   getLayoutSpec,
   type CameraAfMode,
   type PrintLayout,
+  type SlideshowIdleSeconds,
   type StripVerticalAlign,
 } from '@/domain/types'
 import {
@@ -65,13 +67,15 @@ import {
   renderPrintSheet,
 } from '@/services/sheetRenderer'
 
-const STORAGE_KEY = 'magicphotobooth.settings.v5'
+const STORAGE_KEY = 'magicphotobooth.settings.v6'
+const LEGACY_STORAGE_KEY_V5 = 'magicphotobooth.settings.v5'
 const LEGACY_STORAGE_KEY_V4 = 'magicphotobooth.settings.v4'
 
 interface PersistedSettings {
   readonly countdownDelayMs?: number
   readonly selectedLayout?: PrintLayout
   readonly stripVerticalAlign?: StripVerticalAlign
+  readonly slideshowIdleSeconds?: SlideshowIdleSeconds
   readonly eventName?: string
   readonly autoPowerOffConfirmed?: boolean
   readonly afMode?: CameraAfMode
@@ -89,6 +93,10 @@ function parsePersistedStripVerticalAlign(value: unknown): StripVerticalAlign | 
   return value === 'top' || value === 'center' || value === 'bottom' ? value : undefined
 }
 
+function parsePersistedSlideshowIdleSeconds(value: unknown): SlideshowIdleSeconds | undefined {
+  return value === 0 || value === 30 || value === 60 || value === 120 ? value : undefined
+}
+
 function parsePersistedRecord(raw: string, includeDelay: boolean): PersistedSettings {
   const parsed: unknown = JSON.parse(raw)
   if (typeof parsed !== 'object' || parsed === null) return {}
@@ -101,6 +109,7 @@ function parsePersistedRecord(raw: string, includeDelay: boolean): PersistedSett
         ? rec.selectedLayout
         : undefined,
     stripVerticalAlign: parsePersistedStripVerticalAlign(rec.stripVerticalAlign),
+    slideshowIdleSeconds: parsePersistedSlideshowIdleSeconds(rec.slideshowIdleSeconds),
     eventName: typeof rec.eventName === 'string' ? rec.eventName : undefined,
     autoPowerOffConfirmed:
       typeof rec.autoPowerOffConfirmed === 'boolean' ? rec.autoPowerOffConfirmed : undefined,
@@ -115,15 +124,18 @@ function parsePersistedRecord(raw: string, includeDelay: boolean): PersistedSett
 
 function readPersistedSettings(): PersistedSettings {
   try {
-    const rawV5 = window.localStorage.getItem(STORAGE_KEY)
-    if (rawV5) {
-      return parsePersistedRecord(rawV5, true)
+    const rawV6 = window.localStorage.getItem(STORAGE_KEY)
+    if (rawV6) {
+      return parsePersistedRecord(rawV6, true)
     }
-    // One-time migration from v4: keep frames/event/layout/AF preferences while intentionally
-    // resetting legacy countdownDelayMs (e.g. 740/280 ms) to the clean 120 ms WPD default.
-    const rawV4 = window.localStorage.getItem(LEGACY_STORAGE_KEY_V4)
-    if (rawV4) {
-      const migrated = parsePersistedRecord(rawV4, false)
+    // One-time migration from v5/v4: preserve frames, event name, layout, strip alignment,
+    // slideshow preference, and AF mode while resetting countdownDelayMs from legacy 120 ms
+    // to 450 ms (Wariant Y: StopLiveView ~376 ms + OVF shutter ~60 ms).
+    const rawLegacy =
+      window.localStorage.getItem(LEGACY_STORAGE_KEY_V5) ??
+      window.localStorage.getItem(LEGACY_STORAGE_KEY_V4)
+    if (rawLegacy) {
+      const migrated = parsePersistedRecord(rawLegacy, false)
       writePersistedSettings({
         ...migrated,
         countdownDelayMs: DEFAULT_CALIBRATION_SETTINGS.countdownDelayMs,
@@ -184,6 +196,9 @@ export const useSettingsStore = defineStore('settings', () => {
   )
   const stripVerticalAlign = shallowRef<StripVerticalAlign>(
     initial.stripVerticalAlign ?? DEFAULT_STRIP_VERTICAL_ALIGN,
+  )
+  const slideshowIdleSeconds = shallowRef<SlideshowIdleSeconds>(
+    initial.slideshowIdleSeconds ?? DEFAULT_SLIDESHOW_IDLE_SECONDS,
   )
   const eventName = shallowRef<string>(initial.eventName ?? '')
   const autoPowerOffConfirmed = shallowRef<boolean>(initial.autoPowerOffConfirmed ?? false)
@@ -292,6 +307,7 @@ export const useSettingsStore = defineStore('settings', () => {
       countdownDelayMs: countdownDelayMs.value,
       selectedLayout: selectedLayout.value,
       stripVerticalAlign: stripVerticalAlign.value,
+      slideshowIdleSeconds: slideshowIdleSeconds.value,
       eventName: eventName.value,
       autoPowerOffConfirmed: autoPowerOffConfirmed.value,
       afMode: afMode.value,
@@ -340,6 +356,12 @@ export const useSettingsStore = defineStore('settings', () => {
     } else {
       void recomputeFrame2x6Overlays()
     }
+  }
+
+  function setSlideshowIdleSeconds(seconds: SlideshowIdleSeconds): void {
+    if (slideshowIdleSeconds.value === seconds) return
+    slideshowIdleSeconds.value = seconds
+    persist(true)
   }
 
   async function setAfMode(mode: CameraAfMode): Promise<void> {
@@ -896,6 +918,7 @@ export const useSettingsStore = defineStore('settings', () => {
     copies,
     selectedLayout,
     stripVerticalAlign,
+    slideshowIdleSeconds,
     eventName,
     autoPowerOffConfirmed,
     afMode,
@@ -938,6 +961,7 @@ export const useSettingsStore = defineStore('settings', () => {
     decrementCopies,
     setSelectedLayout,
     setStripVerticalAlign,
+    setSlideshowIdleSeconds,
     setAutoPowerOffConfirmed,
     setAfMode,
     setUseAutofocus,

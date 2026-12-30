@@ -3,10 +3,12 @@ import { computed, onMounted, onUnmounted, shallowRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { SlidersHorizontalIcon } from '@lucide/vue'
 import { cn } from 'cn'
+import FullscreenSlideshow from '@/components/FullscreenSlideshow.vue'
 import OperatorDrawer from '@/components/OperatorDrawer.vue'
 import PrintView from '@/views/PrintView.vue'
 import SessionView from '@/views/SessionView.vue'
 import StartView from '@/views/StartView.vue'
+import { listRawArchivePhotos } from '@/services/printer'
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -18,7 +20,7 @@ const sessionStore = useSessionStore()
 const settingsStore = useSettingsStore()
 
 const { state, remoteDrawerDismissTick } = storeToRefs(sessionStore)
-const { diagnosticLogs } = storeToRefs(settingsStore)
+const { diagnosticLogs, slideshowIdleSeconds } = storeToRefs(settingsStore)
 const { initRemoteTriggerListener, disposeRemoteTriggerListener } = sessionStore
 const { hydrateBackendConfig, refreshHardwareStatus, refreshDiagnostics } = settingsStore
 
@@ -26,17 +28,12 @@ const isOperatorOpen = shallowRef(false)
 const isHoldingOperator = shallowRef(false)
 const holdProgress = shallowRef(0)
 const tapHintVisible = shallowRef(false)
-
-watch(
-  [() => state.value.kind, remoteDrawerDismissTick],
-  ([nextKind, nextTick], [, prevTick]) => {
-    if (nextKind === 'countdown' || nextTick !== prevTick) {
-      isOperatorOpen.value = false
-    }
-  },
-)
+const isSlideshowActive = shallowRef(false)
+const slideshowFilenames = shallowRef<readonly string[]>([])
 
 let statusPollId: number | null = null
+let slideshowIdleTimerId: number | null = null
+let slideshowArmToken = 0
 let holdRafId: number | null = null
 let holdStartedAt = 0
 let tapHintTimer: number | null = null
@@ -44,6 +41,103 @@ let activePointerId: number | null = null
 let holdStartX = 0
 let holdStartY = 0
 let capturedEl: HTMLElement | null = null
+
+function clearSlideshowIdleTimer(): void {
+  slideshowArmToken += 1
+  if (slideshowIdleTimerId !== null) {
+    window.clearTimeout(slideshowIdleTimerId)
+    slideshowIdleTimerId = null
+  }
+}
+
+function dismissSlideshowImmediately(): void {
+  if (!isSlideshowActive.value) return
+  isSlideshowActive.value = false
+  slideshowFilenames.value = []
+}
+
+function armSlideshowIdleTimer(): void {
+  clearSlideshowIdleTimer()
+  const idleSeconds = slideshowIdleSeconds.value
+  if (
+    idleSeconds <= 0 ||
+    state.value.kind !== 'idle' ||
+    isOperatorOpen.value ||
+    isHoldingOperator.value ||
+    isSlideshowActive.value
+  ) {
+    return
+  }
+
+  const token = slideshowArmToken
+  slideshowIdleTimerId = window.setTimeout(() => {
+    slideshowIdleTimerId = null
+    if (
+      token !== slideshowArmToken ||
+      state.value.kind !== 'idle' ||
+      isOperatorOpen.value ||
+      isHoldingOperator.value ||
+      isSlideshowActive.value ||
+      slideshowIdleSeconds.value <= 0
+    ) {
+      return
+    }
+    void (async () => {
+      const res = await listRawArchivePhotos()
+      if (
+        token !== slideshowArmToken ||
+        state.value.kind !== 'idle' ||
+        isOperatorOpen.value ||
+        isHoldingOperator.value ||
+        isSlideshowActive.value ||
+        slideshowIdleSeconds.value <= 0
+      ) {
+        return
+      }
+      if (res.ok && res.value.length > 0) {
+        slideshowFilenames.value = res.value
+        isSlideshowActive.value = true
+      } else {
+        armSlideshowIdleTimer()
+      }
+    })()
+  }, idleSeconds * 1000)
+}
+
+function handleSlideshowDismiss(): void {
+  dismissSlideshowImmediately()
+  armSlideshowIdleTimer()
+}
+
+function handleGlobalUserActivity(): void {
+  if (!isSlideshowActive.value) {
+    armSlideshowIdleTimer()
+  }
+}
+
+watch(
+  [() => state.value.kind, remoteDrawerDismissTick],
+  ([nextKind, nextTick], [, prevTick]) => {
+    if (nextKind === 'countdown' || nextTick !== prevTick) {
+      isOperatorOpen.value = false
+    }
+    if (nextKind !== 'idle' || nextTick !== prevTick) {
+      dismissSlideshowImmediately()
+      clearSlideshowIdleTimer()
+    } else {
+      armSlideshowIdleTimer()
+    }
+  },
+)
+
+watch([isOperatorOpen, isHoldingOperator, slideshowIdleSeconds], () => {
+  if (isOperatorOpen.value || isHoldingOperator.value || slideshowIdleSeconds.value <= 0) {
+    dismissSlideshowImmediately()
+    clearSlideshowIdleTimer()
+  } else {
+    armSlideshowIdleTimer()
+  }
+})
 
 const activeAlertCount = computed(
   () => diagnosticLogs.value.filter((entry) => !entry.resolved).length,
@@ -160,8 +254,16 @@ function handleOperatorPointerCancel(event: PointerEvent): void {
 function handleKeydown(event: KeyboardEvent): void {
   if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'o') {
     event.preventDefault()
+    dismissSlideshowImmediately()
     isOperatorOpen.value = !isOperatorOpen.value
+    return
   }
+  if (isSlideshowActive.value) {
+    event.preventDefault()
+    handleSlideshowDismiss()
+    return
+  }
+  armSlideshowIdleTimer()
 }
 
 onMounted(() => {
@@ -172,6 +274,11 @@ onMounted(() => {
   })()
   void initRemoteTriggerListener()
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('pointerdown', handleGlobalUserActivity, {
+    capture: true,
+    passive: true,
+  })
+  armSlideshowIdleTimer()
   statusPollId = window.setInterval(() => {
     if (state.value.kind === 'idle') {
       void refreshHardwareStatus()
@@ -182,11 +289,13 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopOperatorHold(false)
+  clearSlideshowIdleTimer()
   if (tapHintTimer !== null) {
     window.clearTimeout(tapHintTimer)
     tapHintTimer = null
   }
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('pointerdown', handleGlobalUserActivity, { capture: true })
   if (statusPollId !== null) {
     window.clearInterval(statusPollId)
     statusPollId = null
@@ -253,6 +362,12 @@ onUnmounted(() => {
       </span>
     </button>
   </div>
+
+  <FullscreenSlideshow
+    v-if="isSlideshowActive"
+    :initial-filenames="slideshowFilenames"
+    @dismiss="handleSlideshowDismiss"
+  />
 
   <OperatorDrawer v-model:open="isOperatorOpen" />
 </template>

@@ -29,7 +29,10 @@ fn is_advertisable_ipv4(ip: Ipv4Addr) -> bool {
 /// - When `pinned_ip = Some(softap_ip)` (usable IPv4), returns **only** `[IpAddr::V4(softap_ip)]`
 ///   so `fotobudka.local.` never leaks home Wi-Fi or virtual adapter IPs to SoftAP phones.
 /// - When `pinned_ip = None`, returns all usable IPv4 addresses from `ips`.
-pub fn resolve_advertised_ips(ips: &BTreeSet<Ipv4Addr>, pinned_ip: Option<Ipv4Addr>) -> Vec<IpAddr> {
+pub fn resolve_advertised_ips(
+    ips: &BTreeSet<Ipv4Addr>,
+    pinned_ip: Option<Ipv4Addr>,
+) -> Vec<IpAddr> {
     if let Some(ip) = pinned_ip.filter(|&ip| is_advertisable_ipv4(ip)) {
         return vec![IpAddr::V4(ip)];
     }

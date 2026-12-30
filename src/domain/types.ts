@@ -3,6 +3,9 @@ export type PrintLayout = 'portrait_4x6' | 'strips_2x6'
 export type StripVerticalAlign = 'top' | 'center' | 'bottom'
 export const DEFAULT_STRIP_VERTICAL_ALIGN: StripVerticalAlign = 'top'
 
+export type SlideshowIdleSeconds = 0 | 30 | 60 | 120
+export const DEFAULT_SLIDESHOW_IDLE_SECONDS: SlideshowIdleSeconds = 60
+
 export type CameraAfMode = 'quick' | 'live_face' | 'manual'
 export const DEFAULT_AF_MODE: CameraAfMode = 'quick'
 
@@ -41,7 +44,7 @@ export const LAYOUT_SPECS: Readonly<Record<PrintLayout, LayoutSpec>> = {
 } as const
 
 export const DEFAULT_COUNTDOWN_SECONDS = 4
-export const DEFAULT_COUNTDOWN_DELAY_MS = 120
+export const DEFAULT_COUNTDOWN_DELAY_MS = 450
 export const MIN_COUNTDOWN_DELAY_MS = 0
 export const MAX_COUNTDOWN_DELAY_MS = 3000
 export const COUNTDOWN_DELAY_STEP_MS = 50
