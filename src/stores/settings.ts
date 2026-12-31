@@ -4,9 +4,12 @@ import { buildSheetPlan, type SheetPlan } from '@/domain/compositor'
 import {
   clampCopies,
   clampCountdownDelayMs,
+  clampCountdownSeconds,
+  clampLookAtLensSeconds,
   DEFAULT_AF_MODE,
   DEFAULT_CALIBRATION_SETTINGS,
   DEFAULT_LANDSCAPE_GEOMETRY,
+  DEFAULT_LOOK_AT_LENS_SECONDS,
   DEFAULT_SLIDESHOW_IDLE_SECONDS,
   DEFAULT_STRIP_GEOMETRY,
   getLayoutSpec,
@@ -96,6 +99,8 @@ const EVENT_NAME_DEBOUNCE_MS = 700
 /** Lightweight metadata stored in localStorage (custom PNG frames live on disk via Tauri archive). */
 interface PersistedSettings {
   readonly countdownDelayMs?: number
+  readonly countdownSeconds?: number
+  readonly lookAtLensSeconds?: number
   readonly selectedLayout?: PrintLayout
   readonly stripVerticalAlign?: StripVerticalAlign
   readonly stripGeometry?: Partial<StripGeometryConfig>
@@ -161,6 +166,10 @@ function parsePersistedRecord(
     settings: {
       countdownDelayMs:
         includeDelay && typeof rec.countdownDelayMs === 'number' ? rec.countdownDelayMs : undefined,
+      countdownSeconds:
+        typeof rec.countdownSeconds === 'number' ? rec.countdownSeconds : undefined,
+      lookAtLensSeconds:
+        typeof rec.lookAtLensSeconds === 'number' ? rec.lookAtLensSeconds : undefined,
       selectedLayout:
         rec.selectedLayout === 'portrait_4x6' || rec.selectedLayout === 'strips_2x6'
           ? rec.selectedLayout
@@ -349,7 +358,14 @@ export const useSettingsStore = defineStore('settings', () => {
       initial.countdownDelayMs ?? DEFAULT_CALIBRATION_SETTINGS.countdownDelayMs,
     ),
   )
-  const countdownSeconds = shallowRef<number>(DEFAULT_CALIBRATION_SETTINGS.countdownSeconds)
+  const countdownSeconds = shallowRef<number>(
+    clampCountdownSeconds(
+      initial.countdownSeconds ?? DEFAULT_CALIBRATION_SETTINGS.countdownSeconds,
+    ),
+  )
+  const lookAtLensSeconds = shallowRef<number>(
+    clampLookAtLensSeconds(initial.lookAtLensSeconds ?? DEFAULT_LOOK_AT_LENS_SECONDS),
+  )
   const copies = shallowRef<number>(DEFAULT_CALIBRATION_SETTINGS.copies)
   const selectedLayout = shallowRef<PrintLayout>(
     initial.selectedLayout ?? DEFAULT_CALIBRATION_SETTINGS.selectedLayout,
@@ -511,6 +527,8 @@ export const useSettingsStore = defineStore('settings', () => {
   function persist(showNotice = false): boolean {
     const res = writePersistedSettings({
       countdownDelayMs: countdownDelayMs.value,
+      countdownSeconds: countdownSeconds.value,
+      lookAtLensSeconds: lookAtLensSeconds.value,
       selectedLayout: selectedLayout.value,
       stripVerticalAlign: stripGeometry.value.verticalAlign,
       stripGeometry: stripGeometry.value,
@@ -533,6 +551,20 @@ export const useSettingsStore = defineStore('settings', () => {
 
   function setCountdownDelayMs(ms: number): void {
     countdownDelayMs.value = clampCountdownDelayMs(ms)
+    persist(true)
+  }
+
+  function setCountdownSeconds(seconds: number): void {
+    const clamped = clampCountdownSeconds(seconds)
+    if (countdownSeconds.value === clamped) return
+    countdownSeconds.value = clamped
+    persist(true)
+  }
+
+  function setLookAtLensSeconds(seconds: number): void {
+    const clamped = clampLookAtLensSeconds(seconds)
+    if (lookAtLensSeconds.value === clamped) return
+    lookAtLensSeconds.value = clamped
     persist(true)
   }
 
@@ -1384,6 +1416,7 @@ export const useSettingsStore = defineStore('settings', () => {
   return {
     countdownDelayMs,
     countdownSeconds,
+    lookAtLensSeconds,
     copies,
     selectedLayout,
     stripGeometry,
@@ -1425,6 +1458,8 @@ export const useSettingsStore = defineStore('settings', () => {
     activeFrameDataUrl,
     totalPhysicalPieces,
     setCountdownDelayMs,
+    setCountdownSeconds,
+    setLookAtLensSeconds,
     adjustCountdownDelay,
     setCopies,
     incrementCopies,

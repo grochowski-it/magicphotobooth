@@ -333,4 +333,37 @@ describe('settings store (frame disk storage, v6->v7 migration, debounce & guard
       height: 1240,
     })
   })
+
+  it('persists, clamps, and rehydrates configurable countdownSeconds and lookAtLensSeconds', () => {
+    const storage = createMemoryStorage()
+    installWindow(storage)
+    setHardwarePortsForTests(createMockHardwarePorts({ printDelayMs: 0, enableWebcam: false }))
+
+    const settings = useSettingsStore()
+    expect(settings.countdownSeconds).toBe(4)
+    expect(settings.lookAtLensSeconds).toBe(2)
+
+    settings.setCountdownSeconds(6)
+    settings.setLookAtLensSeconds(3)
+    expect(settings.countdownSeconds).toBe(6)
+    expect(settings.lookAtLensSeconds).toBe(3)
+
+    // Clamping bounds
+    settings.setCountdownSeconds(99)
+    expect(settings.countdownSeconds).toBe(10)
+    settings.setCountdownSeconds(1)
+    expect(settings.countdownSeconds).toBe(2)
+    settings.setLookAtLensSeconds(99)
+    expect(settings.lookAtLensSeconds).toBe(6)
+    settings.setLookAtLensSeconds(-5)
+    expect(settings.lookAtLensSeconds).toBe(0)
+
+    settings.setCountdownSeconds(5)
+    settings.setLookAtLensSeconds(4)
+
+    setActivePinia(createPinia())
+    const rebooted = useSettingsStore()
+    expect(rebooted.countdownSeconds).toBe(5)
+    expect(rebooted.lookAtLensSeconds).toBe(4)
+  })
 })

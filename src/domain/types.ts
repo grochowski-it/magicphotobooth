@@ -297,6 +297,15 @@ export const LAYOUT_SPECS: Readonly<Record<PrintLayout, LayoutSpec>> = {
 } as const
 
 export const DEFAULT_COUNTDOWN_SECONDS = 4
+export const MIN_COUNTDOWN_SECONDS = 2
+export const MAX_COUNTDOWN_SECONDS = 10
+export const COUNTDOWN_SECONDS_OPTIONS = [2, 3, 4, 5, 6, 8] as const
+
+export const DEFAULT_LOOK_AT_LENS_SECONDS = 2
+export const MIN_LOOK_AT_LENS_SECONDS = 0
+export const MAX_LOOK_AT_LENS_SECONDS = 6
+export const LOOK_AT_LENS_SECONDS_OPTIONS = [0, 1, 2, 3, 4, 5] as const
+
 export const DEFAULT_COUNTDOWN_DELAY_MS = 450
 export const MIN_COUNTDOWN_DELAY_MS = 0
 export const MAX_COUNTDOWN_DELAY_MS = 3000
@@ -325,6 +334,22 @@ export const DEFAULT_CALIBRATION_SETTINGS: CalibrationSettings = {
   selectedLayout: 'strips_2x6',
   folder4x6: DEFAULT_HFP_4X6_DIR,
   folder2x6: DEFAULT_HFP_2X6_DIR,
+}
+
+/** Clamps countdown duration into [2, 10] seconds. */
+export function clampCountdownSeconds(seconds: number): number {
+  if (!Number.isFinite(seconds)) {
+    return DEFAULT_COUNTDOWN_SECONDS
+  }
+  return Math.min(MAX_COUNTDOWN_SECONDS, Math.max(MIN_COUNTDOWN_SECONDS, Math.round(seconds)))
+}
+
+/** Clamps "Tu patrzymy!" pre-countdown overlay duration into [0, 6] seconds (0 = disabled). */
+export function clampLookAtLensSeconds(seconds: number): number {
+  if (!Number.isFinite(seconds)) {
+    return DEFAULT_LOOK_AT_LENS_SECONDS
+  }
+  return Math.min(MAX_LOOK_AT_LENS_SECONDS, Math.max(MIN_LOOK_AT_LENS_SECONDS, Math.round(seconds)))
 }
 
 /** Clamps and rounds stopwatch delay compensation into [0, 3000] ms. */

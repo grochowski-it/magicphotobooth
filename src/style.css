@@ -75,6 +75,16 @@
   height: auto;
 }
 
+.operator-fullscreen {
+  font-size: 1.125rem;
+}
+
+.operator-fullscreen [data-slot="badge"],
+.operator-fullscreen [data-slot="button"],
+.operator-fullscreen [data-slot="input"] {
+  font-size: 1.125rem;
+}
+
 @theme inline {
   --font-sans: Lora, "Lora Fallback: Arial", sans-serif;
   --font-heading: var(--font-sans);

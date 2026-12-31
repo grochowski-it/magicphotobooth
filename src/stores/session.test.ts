@@ -100,6 +100,8 @@ describe('session store LV retry, capture cancel safety, retake & print guards',
     }
 
     setHardwarePortsForTests({ ...basePorts, camera })
+    const settings = useSettingsStore()
+    settings.setLookAtLensSeconds(0)
     const session = useSessionStore()
 
     session.startSession('portrait_4x6')
@@ -138,6 +140,8 @@ describe('session store LV retry, capture cancel safety, retake & print guards',
     }
 
     setHardwarePortsForTests({ ...basePorts, camera })
+    const settings = useSettingsStore()
+    settings.setLookAtLensSeconds(0)
     const session = useSessionStore()
 
     session.startSession('portrait_4x6')
@@ -173,6 +177,8 @@ describe('session store LV retry, capture cancel safety, retake & print guards',
     }
 
     setHardwarePortsForTests({ ...basePorts, camera })
+    const settings = useSettingsStore()
+    settings.setLookAtLensSeconds(0)
     const session = useSessionStore()
 
     session.startSession('portrait_4x6')
@@ -220,6 +226,7 @@ describe('session store LV retry, capture cancel safety, retake & print guards',
     setHardwarePortsForTests({ ...basePorts, camera })
     const settings = useSettingsStore()
     const session = useSessionStore()
+    settings.setLookAtLensSeconds(0)
     settings.setCountdownDelayMs(450)
 
     session.startSession('portrait_4x6')
@@ -257,6 +264,7 @@ describe('session store LV retry, capture cancel safety, retake & print guards',
     setHardwarePortsForTests({ ...basePorts, camera })
     const settings = useSettingsStore()
     const session = useSessionStore()
+    settings.setLookAtLensSeconds(0)
     settings.setCountdownDelayMs(0)
 
     session.startSession('strips_2x6')
@@ -312,6 +320,7 @@ describe('session store LV retry, capture cancel safety, retake & print guards',
 
     const settings = useSettingsStore()
     const session = useSessionStore()
+    settings.setLookAtLensSeconds(0)
     settings.setCountdownDelayMs(0)
 
     // Reach summary via portrait_4x6 (1 shot)
@@ -353,5 +362,55 @@ describe('session store LV retry, capture cancel safety, retake & print guards',
     expect(session.state.kind).toBe('printed')
 
     session.cancelSession()
+  })
+
+  it('shows full-screen look-at-lens overlay for configured seconds before starting configurable countdown and cancels cleanly', async () => {
+    const basePorts = createMockHardwarePorts({ printDelayMs: 0, enableWebcam: false })
+    setHardwarePortsForTests(basePorts)
+
+    const settings = useSettingsStore()
+    const session = useSessionStore()
+    settings.setLookAtLensSeconds(3)
+    settings.setCountdownSeconds(6)
+
+    session.startSession('portrait_4x6')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(session.state.kind).toBe('countdown')
+    if (session.state.kind === 'countdown') {
+      expect(session.state.secondsRemaining).toBe(6)
+    }
+    expect(session.isLookAtLensActive).toBe(true)
+    expect(session.isCountdownTicking).toBe(false)
+
+    // Still showing "Tu patrzymy!" just before 3 s elapse
+    await vi.advanceTimersByTimeAsync(2900)
+    expect(session.isLookAtLensActive).toBe(true)
+    expect(session.isCountdownTicking).toBe(false)
+
+    // At 3 s overlay hides and 6-second countdown begins
+    await vi.advanceTimersByTimeAsync(100)
+    expect(session.isLookAtLensActive).toBe(false)
+    expect(session.isCountdownTicking).toBe(true)
+    if (session.state.kind === 'countdown') {
+      expect(session.state.secondsRemaining).toBe(6)
+    }
+
+    await vi.advanceTimersByTimeAsync(1000)
+    if (session.state.kind === 'countdown') {
+      expect(session.state.secondsRemaining).toBe(5)
+    }
+
+    session.cancelSession()
+    expect(session.state.kind).toBe('idle')
+    expect(session.isLookAtLensActive).toBe(false)
+    expect(session.isCountdownTicking).toBe(false)
+
+    // Cancelling while look-at-lens overlay is active clears it immediately
+    session.startSession('portrait_4x6')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(session.isLookAtLensActive).toBe(true)
+    session.cancelSession()
+    expect(session.isLookAtLensActive).toBe(false)
+    expect(session.state.kind).toBe('idle')
   })
 })

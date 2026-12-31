@@ -51,8 +51,8 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits)
         data-slot="sheet-close"
         as-child
       >
-        <Button variant="ghost" class="touch-target absolute top-3 right-3 size-12" size="icon-lg">
-          <XIcon class="size-5" />
+        <Button variant="ghost" class="touch-target absolute top-4 right-5 size-14" size="icon-lg">
+          <XIcon class="size-7" />
           <span class="sr-only">Close</span>
         </Button>
       </DialogClose>

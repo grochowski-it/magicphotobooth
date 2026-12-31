@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
-import { ApertureIcon, ArrowUpIcon, CheckIcon, RotateCcwIcon } from '@lucide/vue'
+import { ApertureIcon, CheckIcon, RotateCcwIcon } from '@lucide/vue'
 import { cn } from 'cn'
 import ViewfinderCorners from '@/components/ViewfinderCorners.vue'
 import { Button } from '@/components/ui/button'
@@ -11,8 +11,14 @@ import { useSettingsStore } from '@/stores/settings'
 const sessionStore = useSessionStore()
 const settingsStore = useSettingsStore()
 
-const { state, liveViewUrl, isCountdownTicking, isChromeHidden, inactivitySecondsRemaining } =
-  storeToRefs(sessionStore)
+const {
+  state,
+  liveViewUrl,
+  isLookAtLensActive,
+  isCountdownTicking,
+  isChromeHidden,
+  inactivitySecondsRemaining,
+} = storeToRefs(sessionStore)
 const { acceptCurrentShot, retakeCurrentShot, cancelSession, resetInactivityTimer } = sessionStore
 const {
   countdownSeconds,
@@ -134,13 +140,6 @@ const activeReviewFrameUrl = computed<string | null>(() => {
           Zdjęcie {{ currentShotNumber }} z {{ totalShots }}
         </span>
       </div>
-
-      <div
-        class="flex items-center gap-2.5 rounded-full border-2 border-primary/65 bg-surface-deep/90 px-[clamp(1.25rem,3vmin,2.25rem)] py-[clamp(0.5rem,1.2vmin,0.875rem)] text-[length:var(--text-cta)] font-semibold text-display-gold backdrop-blur-sm"
-      >
-        <ArrowUpIcon class="size-[clamp(1.25rem,2.4vmin,1.75rem)] shrink-0" />
-        <span>Patrz w obiektyw</span>
-      </div>
     </header>
 
     <div
@@ -248,6 +247,39 @@ const activeReviewFrameUrl = computed<string | null>(() => {
       >
         Zapisuję zdjęcie {{ currentShotNumber }} z {{ totalShots }}…
       </div>
+    </div>
+
+    <!-- Pełnoekranowy overlay „Tu patrzymy!” z zakrzywioną strzałką wektorową przed startem odliczania -->
+    <div
+      v-if="state.kind === 'countdown' && isLookAtLensActive"
+      data-testid="look-at-lens-overlay"
+      class="pointer-events-none fixed inset-0 z-30 flex flex-col items-center justify-center gap-[clamp(1.25rem,3vmin,2.5rem)] bg-surface-deep/80 px-8 text-center backdrop-blur-[6px]"
+    >
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 180 180"
+        fill="none"
+        class="h-[clamp(7.5rem,24vmin,15rem)] w-auto text-display-gold drop-shadow-[0_8px_28px_rgba(11,18,32,0.92)]"
+      >
+        <path
+          d="M64 162 C 126 142, 130 82, 90 24"
+          stroke="currentColor"
+          stroke-width="9"
+          stroke-linecap="round"
+        />
+        <path
+          d="M62 56 Q 76 38 90 20 Q 104 38 118 56"
+          stroke="currentColor"
+          stroke-width="9"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <p
+        class="font-sans text-[clamp(3.25rem,10vmin,7rem)] font-bold leading-[1.06] tracking-[-0.02em] text-display-gold drop-shadow-[0_8px_32px_rgba(11,18,32,0.95)]"
+      >
+        Tu patrzymy!
+      </p>
     </div>
   </div>
 

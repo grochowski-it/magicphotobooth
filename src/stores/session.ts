@@ -76,6 +76,7 @@ export const useSessionStore = defineStore('session', () => {
 
   const state = shallowRef<SessionState>(INITIAL_SESSION_STATE)
   const liveViewUrl = shallowRef<string | null>(null)
+  const isLookAtLensActive = shallowRef<boolean>(false)
   const isCountdownTicking = shallowRef<boolean>(false)
   const composedSheet = shallowRef<ComposedSheet | null>(null)
   const isComposing = shallowRef<boolean>(false)
@@ -84,6 +85,7 @@ export const useSessionStore = defineStore('session', () => {
 
   let runToken = 0
   let liveViewToken = 0
+  let lookAtLensTimerId: number | null = null
   let countdownTimerId: number | null = null
   let preTriggerTimerId: number | null = null
   let afTriggerTimerId: number | null = null
@@ -207,6 +209,7 @@ export const useSessionStore = defineStore('session', () => {
     }
     state.value = next.value
     if (next.value.kind !== 'countdown') {
+      isLookAtLensActive.value = false
       isCountdownTicking.value = false
     }
     syncInactivityTimer(next.value)
@@ -230,7 +233,12 @@ export const useSessionStore = defineStore('session', () => {
   )
 
   function clearTimers(): void {
+    isLookAtLensActive.value = false
     isCountdownTicking.value = false
+    if (lookAtLensTimerId !== null) {
+      window.clearTimeout(lookAtLensTimerId)
+      lookAtLensTimerId = null
+    }
     if (countdownTimerId !== null) {
       window.clearTimeout(countdownTimerId)
       countdownTimerId = null
@@ -565,6 +573,7 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   function launchCountdownSequence(): void {
+    isLookAtLensActive.value = false
     isCountdownTicking.value = false
     clearTimers()
     pendingCapturePromise = null
@@ -579,6 +588,22 @@ export const useSessionStore = defineStore('session', () => {
     void (async () => {
       await startLiveViewLoop(token)
       if (token !== runToken || state.value.kind !== 'countdown') return
+
+      const lookAtLensMs = Math.max(0, settings.lookAtLensSeconds) * 1000
+      if (lookAtLensMs > 0) {
+        isLookAtLensActive.value = true
+        await new Promise<void>((resolve) => {
+          lookAtLensTimerId = window.setTimeout(() => {
+            lookAtLensTimerId = null
+            resolve()
+          }, lookAtLensMs)
+        })
+        if (token !== runToken || state.value.kind !== 'countdown') {
+          isLookAtLensActive.value = false
+          return
+        }
+        isLookAtLensActive.value = false
+      }
 
       const countdownStartMs = performance.now()
       const countdownZeroAtMs = countdownStartMs + timing.visualDurationMs
@@ -925,6 +950,7 @@ export const useSessionStore = defineStore('session', () => {
   return {
     state,
     liveViewUrl,
+    isLookAtLensActive,
     isCountdownTicking,
     composedSheet,
     isComposing,
