@@ -1,9 +1,8 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -34,9 +33,16 @@ const DEVMODEW_DMSIZE_OFFSET: usize = 68;
 /// DNP DS-RX1 / DS-RX1HS firmware reports `MQTY` and `MQTY_DEFAULT` with a +50 print offset
 /// (e.g. `MDEF0750` = 700-print 4×6 roll, `MQTY0050` = 0 prints remaining).
 const DNP_RX1_MEDIA_OFFSET: u32 = 50;
+/// Total wall-clock budget for a full 5-command DNP USBPRINT telemetry session (well under 5 s inspect timeout).
+const USBPRINT_SESSION_BUDGET: Duration = Duration::from_millis(2500);
 
-static PRINT_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+/// Serializes Win32 USBPRINT raw telemetry I/O against direct GDI printing (`spawn_blocking` only, never held across `.await`).
+static USBPRINT_IO_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static LAST_DNP_TELEMETRY: OnceLock<Mutex<Option<DnpUsbTelemetry>>> = OnceLock::new();
+
+fn usbprint_io_lock() -> &'static Mutex<()> {
+    USBPRINT_IO_LOCK.get_or_init(|| Mutex::new(()))
+}
 
 fn last_telemetry_store() -> &'static Mutex<Option<DnpUsbTelemetry>> {
     LAST_DNP_TELEMETRY.get_or_init(|| Mutex::new(None))
@@ -52,21 +58,6 @@ fn read_cached_telemetry() -> Option<DnpUsbTelemetry> {
 fn write_cached_telemetry(next: Option<DnpUsbTelemetry>) {
     if let Ok(mut guard) = last_telemetry_store().lock() {
         *guard = next;
-    }
-}
-
-struct PrintInFlightGuard;
-
-impl PrintInFlightGuard {
-    fn acquire() -> Self {
-        PRINT_IN_FLIGHT.store(true, Ordering::Release);
-        Self
-    }
-}
-
-impl Drop for PrintInFlightGuard {
-    fn drop(&mut self) {
-        PRINT_IN_FLIGHT.store(false, Ordering::Release);
     }
 }
 
@@ -809,7 +800,9 @@ mod win32_print {
                     None,
                 )
             };
-            if required_size == 0 || required_size > 16 * 1024 {
+            let cb_size =
+                u32::try_from(std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>()).ok()?;
+            if required_size < cb_size || required_size > 16 * 1024 {
                 continue;
             }
 
@@ -818,8 +811,6 @@ mod win32_print {
             let detail_ptr = detail_buf
                 .as_mut_ptr()
                 .cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
-            let cb_size =
-                u32::try_from(std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>()).ok()?;
             unsafe {
                 (*detail_ptr).cbSize = cb_size;
             }
@@ -859,6 +850,17 @@ mod win32_print {
         None
     }
 
+    fn remaining_timeout_ms(deadline: Instant) -> Option<u32> {
+        let remaining = deadline.checked_duration_since(Instant::now())?;
+        let ms = u32::try_from(
+            remaining
+                .as_millis()
+                .min(u128::from(USBPRINT_IO_TIMEOUT_MS)),
+        )
+        .unwrap_or(USBPRINT_IO_TIMEOUT_MS);
+        (ms > 0).then_some(ms)
+    }
+
     fn usbprint_write_all(handle: HANDLE, data: &[u8], timeout_ms: u32) -> Result<(), ()> {
         let ev = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.map_err(|_| ())?;
         let _ev_guard = HandleGuard(ev);
@@ -868,20 +870,25 @@ mod win32_print {
             ..Default::default()
         });
         let mut written = 0u32;
-        let write_res =
-            unsafe { WriteFile(handle, Some(data), Some(&mut written), Some(&mut *ov)) };
-        if let Err(err) = write_res {
-            if err.code() != ERROR_IO_PENDING.to_hresult() {
-                return Err(());
+        // Win32 requires lpNumberOfBytesWritten = None when writing with FILE_FLAG_OVERLAPPED.
+        match unsafe { WriteFile(handle, Some(data), None, Some(&mut *ov)) } {
+            Ok(()) => {
+                unsafe { GetOverlappedResult(handle, &*ov, &mut written, false) }
+                    .map_err(|_| ())?;
             }
-            let wait = unsafe { WaitForSingleObject(ev, timeout_ms) };
-            if wait != WAIT_OBJECT_0 {
-                let _ = unsafe { CancelIoEx(handle, Some(&*ov)) };
-                let mut dummy = 0u32;
-                let _ = unsafe { GetOverlappedResult(handle, &*ov, &mut dummy, true) };
-                return Err(());
+            Err(err) => {
+                if err.code() != ERROR_IO_PENDING.to_hresult() {
+                    return Err(());
+                }
+                let wait = unsafe { WaitForSingleObject(ev, timeout_ms) };
+                if wait != WAIT_OBJECT_0 {
+                    let _ = unsafe { CancelIoEx(handle, Some(&*ov)) };
+                    let mut dummy = 0u32;
+                    let _ = unsafe { GetOverlappedResult(handle, &*ov, &mut dummy, true) };
+                    return Err(());
+                }
+                unsafe { GetOverlappedResult(handle, &*ov, &mut written, true) }.map_err(|_| ())?;
             }
-            unsafe { GetOverlappedResult(handle, &*ov, &mut written, true) }.map_err(|_| ())?;
         }
         if written as usize == data.len() {
             Ok(())
@@ -899,30 +906,41 @@ mod win32_print {
             ..Default::default()
         });
         let mut read = 0u32;
-        let read_res = unsafe { ReadFile(handle, Some(buf), Some(&mut read), Some(&mut *ov)) };
-        if let Err(err) = read_res {
-            if err.code() != ERROR_IO_PENDING.to_hresult() {
-                return Err(());
+        // Win32 requires lpNumberOfBytesRead = None when reading with FILE_FLAG_OVERLAPPED.
+        match unsafe { ReadFile(handle, Some(buf), None, Some(&mut *ov)) } {
+            Ok(()) => {
+                unsafe { GetOverlappedResult(handle, &*ov, &mut read, false) }.map_err(|_| ())?;
             }
-            let wait = unsafe { WaitForSingleObject(ev, timeout_ms) };
-            if wait != WAIT_OBJECT_0 {
-                let _ = unsafe { CancelIoEx(handle, Some(&*ov)) };
-                let mut dummy = 0u32;
-                let _ = unsafe { GetOverlappedResult(handle, &*ov, &mut dummy, true) };
-                return Err(());
+            Err(err) => {
+                if err.code() != ERROR_IO_PENDING.to_hresult() {
+                    return Err(());
+                }
+                let wait = unsafe { WaitForSingleObject(ev, timeout_ms) };
+                if wait != WAIT_OBJECT_0 {
+                    let _ = unsafe { CancelIoEx(handle, Some(&*ov)) };
+                    let mut dummy = 0u32;
+                    let _ = unsafe { GetOverlappedResult(handle, &*ov, &mut dummy, true) };
+                    return Err(());
+                }
+                unsafe { GetOverlappedResult(handle, &*ov, &mut read, true) }.map_err(|_| ())?;
             }
-            unsafe { GetOverlappedResult(handle, &*ov, &mut read, true) }.map_err(|_| ())?;
         }
         Ok(read as usize)
     }
 
-    fn query_dnp_command(handle: HANDLE, arg1: &str, arg2: &str) -> Option<Vec<u8>> {
+    fn query_dnp_command(
+        handle: HANDLE,
+        arg1: &str,
+        arg2: &str,
+        deadline: Instant,
+    ) -> Option<Vec<u8>> {
         let cmd = build_dnp_query_cmd(arg1, arg2);
-        usbprint_write_all(handle, &cmd, USBPRINT_IO_TIMEOUT_MS).ok()?;
+        usbprint_write_all(handle, &cmd, remaining_timeout_ms(deadline)?).ok()?;
 
         // DNP 2-phase response: first 8 ASCII bytes = payload length (e.g. "00000012"), then payload bytes.
         let mut hdr_buf = [0u8; 64];
-        let hdr_len = usbprint_read_chunk(handle, &mut hdr_buf, USBPRINT_IO_TIMEOUT_MS).ok()?;
+        let hdr_len =
+            usbprint_read_chunk(handle, &mut hdr_buf, remaining_timeout_ms(deadline)?).ok()?;
         if hdr_len == 0 {
             return None;
         }
@@ -935,8 +953,12 @@ mod win32_print {
         let mut payload = vec![0u8; expected_len];
         let mut offset = 0usize;
         while offset < expected_len {
-            let n =
-                usbprint_read_chunk(handle, &mut payload[offset..], USBPRINT_IO_TIMEOUT_MS).ok()?;
+            let n = usbprint_read_chunk(
+                handle,
+                &mut payload[offset..],
+                remaining_timeout_ms(deadline)?,
+            )
+            .ok()?;
             if n == 0 {
                 return None;
             }
@@ -946,6 +968,7 @@ mod win32_print {
     }
 
     pub(super) fn query_dnp_usbprint_telemetry() -> Option<DnpUsbTelemetry> {
+        let deadline = Instant::now() + USBPRINT_SESSION_BUDGET;
         let device_path = find_dnp_usbprint_device_path()?;
         let wide_path = to_wide_null(&device_path);
         let handle = unsafe {
@@ -965,11 +988,11 @@ mod win32_print {
         }
         let _handle_guard = HandleGuard(handle);
 
-        let status_bytes = query_dnp_command(handle, "STATUS", "");
-        let fw_bytes = query_dnp_command(handle, "INFO", "FVER");
-        let media_bytes = query_dnp_command(handle, "INFO", "MEDIA");
-        let mqty_bytes = query_dnp_command(handle, "INFO", "MQTY");
-        let mdef_bytes = query_dnp_command(handle, "INFO", "MQTY_DEFAULT");
+        let status_bytes = query_dnp_command(handle, "STATUS", "", deadline);
+        let fw_bytes = query_dnp_command(handle, "INFO", "FVER", deadline);
+        let media_bytes = query_dnp_command(handle, "INFO", "MEDIA", deadline);
+        let mqty_bytes = query_dnp_command(handle, "INFO", "MQTY", deadline);
+        let mdef_bytes = query_dnp_command(handle, "INFO", "MQTY_DEFAULT", deadline);
 
         let parsed_status = status_bytes.as_deref().and_then(parse_dnp_status_code);
         let firmware_version = fw_bytes
@@ -1259,9 +1282,11 @@ mod win32_print {
             return status;
         }
 
-        // Never contend with active print jobs over USBPRINT — reuse cached telemetry while busy.
+        // Never contend with active print jobs over USBPRINT — `try_lock` skips telemetry immediately
+        // when printing holds `USBPRINT_IO_LOCK`, while printing waits on `.lock()` until any open
+        // raw USBPRINT handle closes (eliminating TOCTOU races on the DNP USB pipe).
         if status.jobs == 0
-            && !PRINT_IN_FLIGHT.load(Ordering::Acquire)
+            && let Ok(_io_guard) = usbprint_io_lock().try_lock()
             && let Some(live) = query_dnp_usbprint_telemetry()
         {
             write_cached_telemetry(Some(live.clone()));
@@ -1281,7 +1306,9 @@ mod win32_print {
         jpeg_bytes: Vec<u8>,
         copies: u8,
     ) -> Result<PrintJobResult, CommandError> {
-        let _in_flight = PrintInFlightGuard::acquire();
+        let _io_guard = usbprint_io_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _com = ComGuard::init_sta()?;
 
         let status = inspect_spooler_status_only(queue_name.clone());

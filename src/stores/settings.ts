@@ -827,7 +827,12 @@ export const useSettingsStore = defineStore('settings', () => {
               if (normalized.duplicated || normalized.bleedAutoFilled) {
                 const extracted = extractPngBase64FromDataUrl(normalized.dataUrl)
                 if (extracted.ok) {
-                  void saveCustomFrame('2x6', extracted.base64)
+                  const base64ToPersist = extracted.base64
+                  void enqueueFrameDiskOp('strips_2x6', async () => {
+                    if (frame2x6WriteGen !== 0) return false
+                    const res = await saveCustomFrame('2x6', base64ToPersist)
+                    return res.ok
+                  })
                 }
               }
             }
