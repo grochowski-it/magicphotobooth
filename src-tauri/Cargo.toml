@@ -1,6 +1,6 @@
 [package]
 name = "magicphotobooth"
-version = "0.1.2"
+version = "0.1.3"
 description = "MagicPhotobooth Tauri 2.0 kiosk application"
 authors = ["grochowski.it"]
 license = "MIT"

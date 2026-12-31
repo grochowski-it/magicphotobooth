@@ -824,7 +824,7 @@ export const useSettingsStore = defineStore('settings', () => {
             const normalized = await normalizeStripFrameUpload(rawUrl)
             if (frame2x6WriteGen === 0) {
               frame2x6DataUrl.value = normalized.dataUrl
-              if (normalized.duplicated) {
+              if (normalized.duplicated || normalized.bleedAutoFilled) {
                 const extracted = extractPngBase64FromDataUrl(normalized.dataUrl)
                 if (extracted.ok) {
                   void saveCustomFrame('2x6', extracted.base64)

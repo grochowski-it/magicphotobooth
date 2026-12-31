@@ -365,12 +365,18 @@ function healTransparentOuterBleed(
     return null
   }
 
+  ctx.save()
   ctx.imageSmoothingEnabled = false
+  // Use `destination-over` so any decorative artwork (e.g. fireworks) extending into the bleed
+  // stays untouched on top while ONLY transparent holes in the outer 24 px bleed get filled.
+  ctx.globalCompositeOperation = 'destination-over'
+
+  const MAX_BLEED_SCAN_EXTRA_PX = 16
 
   // 1. Left bleed band [0..24]
   const leftOuter = colStats(0, OUTER_BLEED_Y_PX, h - OUTER_BLEED_Y_PX)
-  if (leftOuter.emptyFrac >= 0.9) {
-    const srcX = findFirstSolidCol(1, OUTER_BLEED_X_PX + 10, 1)
+  if (leftOuter.emptyFrac >= 0.3) {
+    const srcX = findFirstSolidCol(1, OUTER_BLEED_X_PX + MAX_BLEED_SCAN_EXTRA_PX, 1)
     if (srcX !== null) {
       ctx.drawImage(canvas, srcX, 0, 1, h, 0, 0, srcX, h)
       healedAny = true
@@ -379,8 +385,8 @@ function healTransparentOuterBleed(
 
   // 2. Right bleed band [1216..1240]
   const rightOuter = colStats(w - 1, OUTER_BLEED_Y_PX, h - OUTER_BLEED_Y_PX)
-  if (rightOuter.emptyFrac >= 0.9) {
-    const srcX = findFirstSolidCol(w - 2, w - OUTER_BLEED_X_PX - 11, -1)
+  if (rightOuter.emptyFrac >= 0.3) {
+    const srcX = findFirstSolidCol(w - 2, w - OUTER_BLEED_X_PX - MAX_BLEED_SCAN_EXTRA_PX - 1, -1)
     if (srcX !== null) {
       ctx.drawImage(canvas, srcX, 0, 1, h, srcX + 1, 0, w - (srcX + 1), h)
       healedAny = true
@@ -389,8 +395,8 @@ function healTransparentOuterBleed(
 
   // 3. Top bleed band [0..24] (runs after left/right so corners get full-width color)
   const topOuter = rowStats(0, OUTER_BLEED_X_PX, w - OUTER_BLEED_X_PX)
-  if (topOuter.emptyFrac >= 0.9) {
-    const srcY = findFirstSolidRow(1, OUTER_BLEED_Y_PX + 10, 1)
+  if (topOuter.emptyFrac >= 0.3) {
+    const srcY = findFirstSolidRow(1, OUTER_BLEED_Y_PX + MAX_BLEED_SCAN_EXTRA_PX, 1)
     if (srcY !== null) {
       ctx.drawImage(canvas, 0, srcY, w, 1, 0, 0, w, srcY)
       healedAny = true
@@ -399,14 +405,15 @@ function healTransparentOuterBleed(
 
   // 4. Bottom bleed band [1820..1844]
   const bottomOuter = rowStats(h - 1, OUTER_BLEED_X_PX, w - OUTER_BLEED_X_PX)
-  if (bottomOuter.emptyFrac >= 0.9) {
-    const srcY = findFirstSolidRow(h - 2, h - OUTER_BLEED_Y_PX - 11, -1)
+  if (bottomOuter.emptyFrac >= 0.3) {
+    const srcY = findFirstSolidRow(h - 2, h - OUTER_BLEED_Y_PX - MAX_BLEED_SCAN_EXTRA_PX - 1, -1)
     if (srcY !== null) {
       ctx.drawImage(canvas, 0, srcY, w, 1, 0, srcY + 1, w, h - (srcY + 1))
       healedAny = true
     }
   }
 
+  ctx.restore()
   return healedAny
 }
 
