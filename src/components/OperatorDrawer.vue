@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, shallowRef, useTemplateRef, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import QRCode from 'qrcode'
 import {
@@ -226,6 +226,60 @@ let exitTimer: number | null = null
 
 watch(selectedLayout, (nextLayout) => {
   geometryEditorLayout.value = nextLayout
+})
+
+const windowWidth = shallowRef<number>(typeof window !== 'undefined' ? window.innerWidth : 1920)
+const windowHeight = shallowRef<number>(typeof window !== 'undefined' ? window.innerHeight : 1080)
+
+function syncWindowDimensions(): void {
+  if (typeof window === 'undefined') return
+  windowWidth.value = window.innerWidth
+  windowHeight.value = window.innerHeight
+}
+
+function describeAspectRatio(width: number, height: number): string {
+  if (width <= 0 || height <= 0) return '—'
+  const r = width / height
+  const known: readonly { readonly label: string; readonly value: number }[] = [
+    { label: '16:9', value: 16 / 9 },
+    { label: '16:10', value: 16 / 10 },
+    { label: '3:2', value: 3 / 2 },
+    { label: '4:3', value: 4 / 3 },
+    { label: '5:4', value: 5 / 4 },
+    { label: '1:1', value: 1 },
+    { label: '4:5', value: 4 / 5 },
+    { label: '3:4', value: 3 / 4 },
+    { label: '2:3', value: 2 / 3 },
+    { label: '9:16', value: 9 / 16 },
+  ]
+  for (const k of known) {
+    if (Math.abs(r - k.value) / k.value < 0.045) {
+      return k.label
+    }
+  }
+  return `${r.toFixed(2)}:1`
+}
+
+const activeScreenVsPhotoNotice = computed(() => {
+  const winW = windowWidth.value
+  const winH = windowHeight.value
+  const slot =
+    selectedLayout.value === 'portrait_4x6' ? activeLandscapeSlot.value : activeStripSlot.value
+  if (!slot || winW <= 0 || winH <= 0 || slot.height <= 0) return null
+
+  const winRatio = winW / winH
+  const slotRatio = slot.width / slot.height
+  const diff = Math.abs(winRatio - slotRatio) / Math.max(winRatio, slotRatio)
+  const winLabel = describeAspectRatio(winW, winH)
+  const slotLabel = describeAspectRatio(slot.width, slot.height)
+  const needsCropLines = diff > 0.06
+
+  return {
+    needsCropLines,
+    text: needsCropLines
+      ? `Okno aplikacji: ${winW}×${winH} (${winLabel}) vs kadr zdjęcia ${slotLabel} — w podglądzie na żywo aktywne są linie ograniczające kadrowania (bez nakładania ozdobników ramki).`
+      : `Okno aplikacji: ${winW}×${winH} (${winLabel}) — proporcje zbliżone do kadru zdjęcia (${slotLabel}).`,
+  }
 })
 
 const isSessionIdle = computed(() => sessionState.value.kind === 'idle')
@@ -676,7 +730,13 @@ watch(open, (isOpen) => {
   }
 })
 
+onMounted(() => {
+  syncWindowDimensions()
+  window.addEventListener('resize', syncWindowDimensions)
+})
+
 onUnmounted(() => {
+  window.removeEventListener('resize', syncWindowDimensions)
   if (exitTimer !== null) {
     window.clearTimeout(exitTimer)
     exitTimer = null
@@ -1584,6 +1644,19 @@ async function handleExitToDesktop(): Promise<void> {
                 Spad stały: {{ OUTER_BLEED_X_PX }} px ({{ pxToMm(OUTER_BLEED_X_PX) }} mm · DNP)
               </span>
             </div>
+
+            <p
+              v-if="activeScreenVsPhotoNotice"
+              data-testid="screen-vs-photo-aspect-notice"
+              :class="[
+                'rounded-xl border px-3.5 py-2.5 text-lg leading-snug tabular-nums',
+                activeScreenVsPhotoNotice.needsCropLines
+                  ? 'border-amber-500/45 bg-amber-500/10 text-amber-200'
+                  : 'border-border bg-card/60 text-muted-foreground',
+              ]"
+            >
+              {{ activeScreenVsPhotoNotice.text }}
+            </p>
 
             <div class="flex items-center justify-between gap-2">
               <div class="grid flex-1 grid-cols-2 gap-2" role="tablist" aria-label="Wybierz format do konfiguracji geometrii">

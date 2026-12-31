@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, shallowRef } from 'vue'
 import { storeToRefs } from 'pinia'
 import { ApertureIcon, CheckIcon, RotateCcwIcon } from '@lucide/vue'
 import { cn } from 'cn'
 import ViewfinderCorners from '@/components/ViewfinderCorners.vue'
 import { Button } from '@/components/ui/button'
+import { computeCoverCrop } from '@/domain/compositor'
 import { useSessionStore } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settings'
 
@@ -24,12 +25,18 @@ const {
   countdownSeconds,
   stripSheetPlan,
   landscapeSheetPlan,
-  frame4x6DataUrl,
-  frame4x6SlotColorUrl,
-  frame4x6VeilUrl,
-  stripSlotColorUrls,
-  stripSlotVeilUrls,
 } = storeToRefs(settingsStore)
+
+const liveViewNaturalWidth = shallowRef<number>(3)
+const liveViewNaturalHeight = shallowRef<number>(2)
+
+function handleLiveViewLoad(event: Event): void {
+  const img = event.target as HTMLImageElement | null
+  if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    liveViewNaturalWidth.value = img.naturalWidth
+    liveViewNaturalHeight.value = img.naturalHeight
+  }
+}
 
 const currentShotNumber = computed(() => {
   if (
@@ -63,50 +70,68 @@ const ringDashOffset = computed(() => {
   return ringCircumference * (1 - fraction)
 })
 
-// Exact WYSIWYG aspect ratio derived dynamically from buildSheetPlan() (single source of truth).
-const activeWysiwygRatio = computed<number>(() => {
+const activePhotoSlot = computed(() => {
   if (state.value.kind !== 'idle' && state.value.layout === 'portrait_4x6') {
-    const slot = landscapeSheetPlan.value?.slots[0]?.dest
-    return slot && slot.height > 0 ? slot.width / slot.height : 1844 / 1240
+    return landscapeSheetPlan.value?.slots[0]?.dest ?? { x: 0, y: 0, width: 1844, height: 1240 }
   }
-  const slot = stripSheetPlan.value?.slots[0]?.dest
-  return slot && slot.height > 0 ? slot.width / slot.height : 532 / 418
+  return stripSheetPlan.value?.slots[0]?.dest ?? { x: 56, y: 56, width: 532, height: 418 }
+})
+
+// Exact target photo aspect ratio derived dynamically from buildSheetPlan() (single source of truth).
+const activeWysiwygRatio = computed<number>(() => {
+  const slot = activePhotoSlot.value
+  return slot.height > 0 ? slot.width / slot.height : 532 / 418
 })
 
 const activeWysiwygStyle = computed<Record<string, string>>(() => ({
   '--wysiwyg-ratio': String(activeWysiwygRatio.value),
 }))
 
-const activeLiveViewVeilUrl = computed<string | null>(() => {
-  const cur = state.value
-  if (cur.kind === 'idle') return null
-  if (cur.layout === 'portrait_4x6') {
-    return frame4x6VeilUrl.value
-  }
-  if (
-    cur.kind === 'countdown' ||
-    cur.kind === 'shutter_iris' ||
-    cur.kind === 'capturing'
-  ) {
-    return stripSlotVeilUrls.value?.[cur.shotIndex] ?? null
-  }
-  return null
+// Live View container ratio matching actual camera feed (Canon 3:2) so guests are never cut off
+// on portrait (9:16) or ultrawide screens, with exact crop boundary lines drawn on top.
+const liveViewStageStyle = computed<Record<string, string>>(() => {
+  const ratio =
+    liveViewNaturalHeight.value > 0
+      ? liveViewNaturalWidth.value / liveViewNaturalHeight.value
+      : 1.5
+  return { '--wysiwyg-ratio': String(ratio) }
 })
 
-const showSafeMarginGuide4x6 = computed<boolean>(() => {
-  if (state.value.kind === 'idle' || state.value.layout !== 'portrait_4x6') return false
-  if (frame4x6DataUrl.value) return false
-  const plan = landscapeSheetPlan.value
-  return !plan || (plan.marginX === 0 && plan.marginY === 0 && plan.extraBottomMargin === 0)
-})
+interface NormalizedCropBox {
+  readonly leftPct: number
+  readonly topPct: number
+  readonly widthPct: number
+  readonly heightPct: number
+  readonly rightPct: number
+  readonly bottomPct: number
+  readonly hasCropDiff: boolean
+}
 
-const activeReviewFrameUrl = computed<string | null>(() => {
-  const cur = state.value
-  if (cur.kind !== 'review') return null
-  if (cur.layout === 'portrait_4x6') {
-    return frame4x6SlotColorUrl.value ?? frame4x6DataUrl.value
+const liveViewCropBox = computed<NormalizedCropBox>(() => {
+  const srcW = liveViewNaturalWidth.value
+  const srcH = liveViewNaturalHeight.value
+  const slot = activePhotoSlot.value
+  const cropRes = computeCoverCrop(srcW, srcH, slot.width, slot.height)
+  if (!cropRes.ok) {
+    return {
+      leftPct: 0,
+      topPct: 0,
+      widthPct: 100,
+      heightPct: 100,
+      rightPct: 0,
+      bottomPct: 0,
+      hasCropDiff: false,
+    }
   }
-  return stripSlotColorUrls.value?.[cur.shotIndex] ?? null
+  const c = cropRes.value
+  const leftPct = (c.x / srcW) * 100
+  const topPct = (c.y / srcH) * 100
+  const widthPct = (c.width / srcW) * 100
+  const heightPct = (c.height / srcH) * 100
+  const rightPct = Math.max(0, 100 - leftPct - widthPct)
+  const bottomPct = Math.max(0, 100 - topPct - heightPct)
+  const hasCropDiff = leftPct > 0.5 || topPct > 0.5 || rightPct > 0.5 || bottomPct > 0.5
+  return { leftPct, topPct, widthPct, heightPct, rightPct, bottomPct, hasCropDiff }
 })
 </script>
 
@@ -143,19 +168,18 @@ const activeReviewFrameUrl = computed<string | null>(() => {
     </header>
 
     <div
-      class="wysiwyg-stage relative flex min-h-0 w-full flex-1 items-center justify-center p-[var(--kiosk-edge)] pt-2 portrait-stack:pb-[calc(var(--kiosk-edge)+3.75rem)]"
+      class="wysiwyg-stage relative flex min-h-0 w-full flex-1 items-center justify-center p-2 sm:p-4 portrait-stack:pb-[calc(var(--kiosk-edge)+3.5rem)]"
     >
-      <ViewfinderCorners />
-
       <div
-        class="wysiwyg-dynamic relative flex items-center justify-center overflow-hidden rounded-xl border-2 border-primary/55 bg-background/30"
-        :style="activeWysiwygStyle"
+        class="wysiwyg-dynamic relative flex items-center justify-center overflow-hidden rounded-xl bg-background/30"
+        :style="liveViewStageStyle"
       >
         <img
           v-if="liveViewUrl"
           :src="liveViewUrl"
           alt="Podgląd na żywo"
-          class="h-full w-full scale-x-[-1] object-cover"
+          class="h-full w-full scale-x-[-1] object-fill"
+          @load="handleLiveViewLoad"
         />
         <div
           v-else
@@ -182,16 +206,51 @@ const activeReviewFrameUrl = computed<string | null>(() => {
           </span>
         </div>
 
-        <img
-          v-if="activeLiveViewVeilUrl"
-          :src="activeLiveViewVeilUrl"
-          alt=""
-          class="pointer-events-none absolute inset-0 z-10 h-full w-full scale-x-[-1] object-fill"
-        />
+        <!-- Czyste linie ograniczające kadru (ignorują ozdobniki ramki PNG — pokazują dokładny obszar, który nie zostanie ucięty) -->
+        <template v-if="liveViewCropBox.hasCropDiff">
+          <div
+            v-if="liveViewCropBox.topPct > 0.5"
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-x-0 top-0 z-10 bg-surface-deep/70"
+            :style="{ height: `${liveViewCropBox.topPct}%` }"
+          />
+          <div
+            v-if="liveViewCropBox.bottomPct > 0.5"
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-surface-deep/70"
+            :style="{ height: `${liveViewCropBox.bottomPct}%` }"
+          />
+          <div
+            v-if="liveViewCropBox.leftPct > 0.5"
+            aria-hidden="true"
+            class="pointer-events-none absolute left-0 z-10 bg-surface-deep/70"
+            :style="{
+              top: `${liveViewCropBox.topPct}%`,
+              height: `${liveViewCropBox.heightPct}%`,
+              width: `${liveViewCropBox.leftPct}%`,
+            }"
+          />
+          <div
+            v-if="liveViewCropBox.rightPct > 0.5"
+            aria-hidden="true"
+            class="pointer-events-none absolute right-0 z-10 bg-surface-deep/70"
+            :style="{
+              top: `${liveViewCropBox.topPct}%`,
+              height: `${liveViewCropBox.heightPct}%`,
+              width: `${liveViewCropBox.rightPct}%`,
+            }"
+          />
+        </template>
         <div
-          v-else-if="showSafeMarginGuide4x6"
+          data-testid="liveview-crop-guide"
           aria-hidden="true"
-          class="pointer-events-none absolute inset-x-[3.04%] inset-y-[4.52%] z-10 rounded-[4px] border border-dashed border-primary/35"
+          class="pointer-events-none absolute z-10 border-2 border-dashed border-display-gold/85"
+          :style="{
+            left: `${liveViewCropBox.leftPct}%`,
+            top: `${liveViewCropBox.topPct}%`,
+            width: `${liveViewCropBox.widthPct}%`,
+            height: `${liveViewCropBox.heightPct}%`,
+          }"
         />
       </div>
 
@@ -307,12 +366,6 @@ const activeReviewFrameUrl = computed<string | null>(() => {
             :src="state.previewShot.previewUrl"
             :alt="`Podgląd zdjęcia ${state.shotIndex + 1}`"
             class="h-full w-full object-cover"
-          />
-          <img
-            v-if="activeReviewFrameUrl"
-            :src="activeReviewFrameUrl"
-            alt=""
-            class="pointer-events-none absolute inset-0 z-10 h-full w-full object-fill"
           />
         </div>
       </div>

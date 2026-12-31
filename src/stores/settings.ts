@@ -78,8 +78,6 @@ import {
 } from '@/services/remote'
 import {
   bytesToBase64,
-  extractLandscapeSlotOverlay,
-  extractStripSlotOverlays,
   normalizeStripFrameUpload,
   renderPrintSheet,
 } from '@/services/sheetRenderer'
@@ -409,12 +407,6 @@ export const useSettingsStore = defineStore('settings', () => {
     pendingLegacyFrames?.frame2x6DataUrl ?? null,
   )
   const frame2x6IsBuiltInMock = shallowRef<boolean>(initial.frame2x6IsBuiltInMock ?? false)
-  const frame4x6SlotColorUrl = shallowRef<string | null>(null)
-  const frame4x6VeilUrl = shallowRef<string | null>(null)
-  const stripSlotColorUrls = shallowRef<readonly [string, string, string] | null>(null)
-  const stripSlotVeilUrls = shallowRef<
-    readonly [string | null, string | null, string | null] | null
-  >(null)
 
   const cameraStatus = shallowRef<CameraStatus | null>(null)
   const printerStatus = shallowRef<DirectPrinterStatus | null>(null)
@@ -438,8 +430,6 @@ export const useSettingsStore = defineStore('settings', () => {
   let eventNameDebounceTimer: number | null = null
   let eventNameSyncSeq = 0
   let lastSyncedAfMode: CameraAfMode | null = null
-  let frame4x6OverlayGen = 0
-  let frame2x6OverlayGen = 0
   let frame4x6WriteGen = 0
   let frame2x6WriteGen = 0
   let frame4x6OpChain: Promise<void> = Promise.resolve()
@@ -468,39 +458,6 @@ export const useSettingsStore = defineStore('settings', () => {
       frame2x6OpChain = settled
     }
     return run
-  }
-
-  async function recomputeFrame4x6Overlays(): Promise<void> {
-    const gen = ++frame4x6OverlayGen
-    const url = frame4x6DataUrl.value
-    if (!url) {
-      frame4x6SlotColorUrl.value = null
-      frame4x6VeilUrl.value = null
-      return
-    }
-    const overlay = await extractLandscapeSlotOverlay(url, { landscape: landscapeGeometry.value })
-    if (gen !== frame4x6OverlayGen) return
-    frame4x6SlotColorUrl.value = overlay?.colorUrl ?? url
-    frame4x6VeilUrl.value = overlay?.veilUrl ?? null
-  }
-
-  async function recomputeFrame2x6Overlays(): Promise<void> {
-    const gen = ++frame2x6OverlayGen
-    const url = frame2x6DataUrl.value
-    if (!url) {
-      stripSlotColorUrls.value = null
-      stripSlotVeilUrls.value = null
-      return
-    }
-    const overlays = await extractStripSlotOverlays(url, { strip: stripGeometry.value })
-    if (gen !== frame2x6OverlayGen) return
-    if (!overlays) {
-      stripSlotColorUrls.value = null
-      stripSlotVeilUrls.value = null
-      return
-    }
-    stripSlotColorUrls.value = overlays.colorUrls
-    stripSlotVeilUrls.value = overlays.veilUrls
   }
 
   const activeLayoutSpec = computed(() => getLayoutSpec(selectedLayout.value))
@@ -611,8 +568,6 @@ export const useSettingsStore = defineStore('settings', () => {
     persist(true)
     if (alignOnlyChanged && frame2x6IsBuiltInMock.value && frame2x6DataUrl.value) {
       void loadMockFrameForLayout('strips_2x6')
-    } else {
-      void recomputeFrame2x6Overlays()
     }
   }
 
@@ -638,7 +593,6 @@ export const useSettingsStore = defineStore('settings', () => {
     }
     landscapeGeometry.value = next
     persist(true)
-    void recomputeFrame4x6Overlays()
   }
 
   function resetLandscapeGeometry(): void {
@@ -692,11 +646,9 @@ export const useSettingsStore = defineStore('settings', () => {
         }
         if (layout === 'portrait_4x6') {
           frame4x6DataUrl.value = null
-          void recomputeFrame4x6Overlays()
         } else {
           frame2x6DataUrl.value = null
           frame2x6IsBuiltInMock.value = false
-          void recomputeFrame2x6Overlays()
         }
         persist(true)
         return true
@@ -712,11 +664,9 @@ export const useSettingsStore = defineStore('settings', () => {
       const normalizedUrl = toPngDataUrl(extractedBase64)
       if (layout === 'portrait_4x6') {
         frame4x6DataUrl.value = normalizedUrl
-        void recomputeFrame4x6Overlays()
       } else {
         frame2x6DataUrl.value = normalizedUrl
         frame2x6IsBuiltInMock.value = isBuiltInMock
-        void recomputeFrame2x6Overlays()
       }
       persist(true)
       return true
@@ -891,11 +841,6 @@ export const useSettingsStore = defineStore('settings', () => {
         }
       }
     }
-
-    await Promise.all([
-      frame4x6DataUrl.value ? recomputeFrame4x6Overlays() : Promise.resolve(),
-      frame2x6DataUrl.value ? recomputeFrame2x6Overlays() : Promise.resolve(),
-    ])
   }
 
   async function hydrateBackendConfig(): Promise<void> {
@@ -1432,10 +1377,6 @@ export const useSettingsStore = defineStore('settings', () => {
     useAutofocus,
     frame4x6DataUrl,
     frame2x6DataUrl,
-    frame4x6SlotColorUrl,
-    frame4x6VeilUrl,
-    stripSlotColorUrls,
-    stripSlotVeilUrls,
     cameraStatus,
     printerStatus,
     archivePaths,
