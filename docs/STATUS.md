@@ -1,4 +1,4 @@
-# STATUS — MagicPhotobooth MVP (`0.1.3`, 31.12.2026)
+# STATUS — MagicPhotobooth MVP (`0.1.4`, 31.12.2026)
 
 - **Cel główny:** Stabilna, gotowa na wesele aplikacja fotobudki Tauri 2.0 (`.msi` `offlineInstaller`) na stanowisku Windows 10 (dev/build: natywny Windows 11) z priorytetem na jakość zdjęć Canon EOS 1300D, jakość wydruków DNP DS-RX1HS, customowe ramki PNG i bezproblemową obsługę operatora.
 
@@ -10,9 +10,9 @@
 - [x] **Krok 4:** Backend Rust (`camera.rs` z EV `0xD104` / `Tv` / `ISO`, natywny Win32 `printer.rs` z `USBPRINT` licznikiem papieru/folii i mutexem `USBPRINT_IO_LOCK` bez `powershell.exe`/`csc.exe`, lokalna data sesji i atomowe pliki ramek w `archive.rs`, single-flight `orchestrator.rs`, rotacyjne logi produkcyjne `tauri-plugin-log`, `capabilities/default.json` least-privilege ACL).
 - [x] **Krok 5:** Funkcyjny kompozytor TS (`1844 × 1240 px` dla `15×10`, `1240 × 1844 px` dla `2× 5×15`, dynamiczne proporcje `auto`/`16:9`/`3:2`/`4:3`/`5:4`/`1:1`, suwaki marginesów/odstępu/Polaroid ze stałym spadem DNP `24 px`, `patchJpegDpi` 300 DPI), wielostopniowy downscaling 50% + składanie 1:1 1-paskowych ramek `644×1844` + `destination-over` bleed-heal (`sheetRenderer.ts`), szablony DTP PNG 300 DPI z `alpha = 0` (`frameTemplateGenerator.ts`), maszyna stanów sesji (`session.ts`) oraz testy Vitest (`52/52`) i `cargo test` (`43/43`).
 - [x] **Krok 6:** Interfejs kiosku *Editorial Atelier* (`StartView`, czysty Live View z geometrycznymi liniami kadru `computeCoverCrop()` i pełnoekranowym overlayem „Tu patrzymy!” z konfigurowalnym odliczaniem w `SessionView 2A/2B`, `PrintView`, `FullscreenSlideshow`, pełnoekranowy `OperatorDrawer` z czcionką `≥ 18 px` i detektorem okna `W×H`, `CanonAutoPowerOffGuide` z `Obiektyw: AF` i czcionką `≥ 18 px`, tree-shaken mocki poza produkcyjnym bundle'em).
-- [x] **Krok 7 (kod i build `.msi` `0.1.3`):** Wszystkie funkcje stabilizacyjne i ergonomiczne ukończone, zweryfikowane pełnymi bramkami i audytem `PR Reviewer`, zbudowany produkcyjny `MagicPhotobooth_0.1.3_x64_pl-PL.msi` (`offlineInstaller`).
+- [x] **Krok 7 (kod i build `.msi` `0.1.4`):** Wszystkie funkcje stabilizacyjne i ergonomiczne ukończone, zweryfikowane pełnymi bramkami i audytem `PR Reviewer` (`APPROVE`), zbudowany produkcyjny `MagicPhotobooth_0.1.4_x64_pl-PL.msi` (`offlineInstaller`).
 
-## Bieżący status techniczny (2026-12-31 — gałąź `main`, wersja `0.1.3`)
+## Bieżący status techniczny (2026-12-31 — gałąź `main`, wersja `0.1.4`)
 - **Aparat Canon EOS 1300D (`ADR-0005` — ZERO `digiCamControl`, ZERO stratnego `denoise.rs`):**
   - Sidecar NativeAOT `magicphotobooth-camera.exe` (`Zero-LGPL 0 LibUsb`), bindowanie `:5513` przed WPD, `404` przy braku pliku, automatyczne `ISO Auto` i `PictureStyle = Portrait` w Creative Zone, korekcja jasności `EV` (`0xD104`, `-2..+2`) + opcjonalne `Tv`/`ISO`, szybki 9-pkt `Quick AF`, Wariant Y (`DEFAULT_COUNTDOWN_DELAY_MS = 450`), watchdog `KeepDeviceOnAsync`, `StopLiveViewAsync` retry, single-flight `SidecarSupervisor` + log `camera-sidecar.log` + `/shutdown` w `RunEvent::Exit`.
   - Oryginalny, nietknięty JPEG `5184×3456` sRGB prosto z aparatu trafia do `RAW/` oraz do podglądu/kompozytora (potwierdzono badawczo, że `16:9` na 1300D to wyłącznie crop w Live View, niedostępny w OVF / Wariancie Y).
@@ -27,4 +27,4 @@
   - Czysty Live View z geometrycznymi liniami kadru `computeCoverCrop()` (bez zasłon/konturów ramki PNG), czysty podgląd akceptacji (`Podstan 2B`), pełna kompozycja z ramką w `PrintView.vue`.
 - **Pilot PWA / HTTPS CA / mDNS / SoftAP / WiX Firewall (odroczony):**
   - Zgodnie z decyzją Mateusza celowo nieruszany w tej fazie stabilizacji; pełna lista znalezionych problemów zapisana w [`docs/PILOT_PWA_BACKLOG.md`](./PILOT_PWA_BACKLOG.md).
-- **Następny konkretny krok (2026-12-31 17:36):** Po zamknięciu 5 blokerów `PR Reviewer` (mutex `USBPRINT_IO_LOCK` bez TOCTOU, walidacja `required_size >= cb_size` + `OVERLAPPED None` + budżet `2.5 s` w `printer.rs`, kolejkowany zapis w `hydrateCustomFrames()`, synchronizacja `STATUS.md`/`SESSION_HANDOFF.md`, czysty working tree) i re-audycie `APPROVE` — oczekiwanie na zgodę Mateusza na `git push origin main` oraz lokalny rebuild/instalację `0.1.3`.
+- **Następny konkretny krok (2026-12-31 17:41):** Audyt `PR Reviewer` przeszedł z werdyktem **`APPROVE`**, podbito wersję na **`0.1.4`** i zbudowano `MagicPhotobooth_0.1.4_x64_pl-PL.msi` (zawiera wszystkie poprawki `printer.rs` i `settings.ts` z `17a46ce`). Oczekiwanie na instalację na stanowisku oraz zgodę Mateusza na `git push origin main`.

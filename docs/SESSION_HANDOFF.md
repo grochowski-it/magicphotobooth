@@ -1,6 +1,6 @@
 # SESSION_HANDOFF.md — Pełne przejęcie projektu MagicPhotobooth dla kolejnego agenta
 
-> **Data synchronizacji:** `2026-12-31 17:36 CET` · **Wersja:** `0.1.3` · **Gałąź:** `main` (szablon 1 paska `644×1844` + składanie 1:1 + `destination-over` bleed-heal, pełnoekranowy Panel Operatora `side="fullscreen"` `≥ 18 px`, czysty Live View z liniami kadru + czysty Review + detektor okna `W×H`, overlay „Tu patrzymy!” + konfigurowalne odliczanie, Wariant A, DNP USBPRINT papier/folia z `USBPRINT_IO_LOCK`, Canon `EV`/`Tv`/`ISO`) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`).
+> **Data synchronizacji:** `2026-12-31 17:41 CET` · **Wersja:** `0.1.4` · **Gałąź:** `main` (audyt `PR Reviewer`: `APPROVE`; szablon 1 paska `644×1844` + składanie 1:1 + `destination-over` bleed-heal, pełnoekranowy Panel Operatora `side="fullscreen"` `≥ 18 px`, czysty Live View z liniami kadru + czysty Review + detektor okna `W×H`, overlay „Tu patrzymy!” + konfigurowalne odliczanie, Wariant A, DNP USBPRINT papier/folia z `USBPRINT_IO_LOCK`, Canon `EV`/`Tv`/`ISO`) · **Gałąź backup (`digiCamControl`):** `feature-backup-working-copy` (`45536dc`).
 
 ---
 
