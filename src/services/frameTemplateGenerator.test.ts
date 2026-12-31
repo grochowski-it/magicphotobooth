@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { buildSheetPlan, OUTER_BLEED_X_PX, OUTER_BLEED_Y_PX } from '@/domain/compositor'
+import {
+  buildSheetPlan,
+  OUTER_BLEED_X_PX,
+  OUTER_BLEED_Y_PX,
+  STRIP_SINGLE_TEMPLATE_HEIGHT_PX,
+  STRIP_SINGLE_TEMPLATE_WIDTH_PX,
+  STRIP_VISIBLE_WIDTH_PX,
+} from '@/domain/compositor'
 import {
   buildFrameTemplateFilename,
   drawFrameTemplateToContext,
+  getFrameTemplateDimensions,
   patchPngDpi,
   TEMPLATE_FRAME_LIGHT_GREEN,
 } from '@/services/frameTemplateGenerator'
@@ -164,7 +172,13 @@ describe('frameTemplateGenerator (PNG pHYs 300 DPI & filenames)', () => {
     expect(Array.from(res)).toEqual(Array.from(nonPng))
   })
 
-  it('builds canonical Polish 300 DPI template filenames for default and custom aspect ratios', () => {
+  it('builds canonical Polish 300 DPI template filenames and canvas dimensions (single strip for 2x6)', () => {
+    expect(getFrameTemplateDimensions('portrait_4x6')).toEqual({ width: 1844, height: 1240 })
+    expect(getFrameTemplateDimensions('strips_2x6')).toEqual({
+      width: STRIP_SINGLE_TEMPLATE_WIDTH_PX,
+      height: STRIP_SINGLE_TEMPLATE_HEIGHT_PX,
+    })
+
     expect(buildFrameTemplateFilename('portrait_4x6', 'top')).toBe(
       'szablon-ramki-15x10-300dpi.png',
     )
@@ -177,19 +191,19 @@ describe('frameTemplateGenerator (PNG pHYs 300 DPI & filenames)', () => {
       }),
     ).toBe('szablon-ramki-15x10-4x3-300dpi.png')
     expect(buildFrameTemplateFilename('strips_2x6', 'top')).toBe(
-      'szablon-ramki-2x6-gora-300dpi.png',
+      'szablon-ramki-1pasek-5x15-gora-300dpi.png',
     )
     expect(buildFrameTemplateFilename('strips_2x6', 'center')).toBe(
-      'szablon-ramki-2x6-srodek-300dpi.png',
+      'szablon-ramki-1pasek-5x15-srodek-300dpi.png',
     )
     expect(buildFrameTemplateFilename('strips_2x6', 'bottom')).toBe(
-      'szablon-ramki-2x6-dol-300dpi.png',
+      'szablon-ramki-1pasek-5x15-dol-300dpi.png',
     )
     expect(
       buildFrameTemplateFilename('strips_2x6', {
         strip: { aspectRatio: '16:9', marginX: 32, marginY: 32, gap: 20, verticalAlign: 'bottom' },
       }),
-    ).toBe('szablon-ramki-2x6-16x9-dol-300dpi.png')
+    ).toBe('szablon-ramki-1pasek-5x15-16x9-dol-300dpi.png')
   })
 
   it('draws light-green printable frame space and clears every photo slot LAST for true alpha=0 transparency', () => {
@@ -266,7 +280,7 @@ describe('frameTemplateGenerator (PNG pHYs 300 DPI & filenames)', () => {
       return { ctx, ops }
     }
 
-    // 1. Dynamic 2x6 strips (16:9)
+    // 1. Dynamic single-strip 5x15 template (644×1844 with symmetrical 24 px bleed, 16:9 slots)
     const stripPlanRes = buildSheetPlan('strips_2x6', 3, {
       strip: { aspectRatio: '16:9', marginX: 40, marginY: 36, gap: 24, verticalAlign: 'top' },
     })
@@ -282,15 +296,15 @@ describe('frameTemplateGenerator (PNG pHYs 300 DPI & filenames)', () => {
         kind: 'fillRect',
         x: OUTER_BLEED_X_PX,
         y: OUTER_BLEED_Y_PX,
-        w: stripPlanRes.value.width - OUTER_BLEED_X_PX * 2,
-        h: stripPlanRes.value.height - OUTER_BLEED_Y_PX * 2,
+        w: STRIP_VISIBLE_WIDTH_PX,
+        h: STRIP_SINGLE_TEMPLATE_HEIGHT_PX - OUTER_BLEED_Y_PX * 2,
         fillStyle: TEMPLATE_FRAME_LIGHT_GREEN,
       })
 
-      // Final 6 operations MUST be the 6 exact photo-slot clearRect calls (zero pixels drawn on top!)
-      const trailingOps = ops.slice(-6)
+      // Final 3 operations MUST be the 3 exact single-strip photo-slot clearRect calls (zero pixels drawn on top!)
+      const trailingOps = ops.slice(-3)
       expect(trailingOps.map((op) => ({ kind: op.kind, x: op.x, y: op.y, w: op.w, h: op.h }))).toEqual(
-        stripPlanRes.value.slots.map((s) => ({
+        stripPlanRes.value.slots.slice(0, 3).map((s) => ({
           kind: 'clearRect',
           x: s.dest.x,
           y: s.dest.y,

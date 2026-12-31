@@ -3,6 +3,7 @@ import {
   buildSheetPlan,
   computeCoverCrop,
   isSingleStripFrameDimensions,
+  isSingleStripTemplateWithBleedDimensions,
   OUTER_BLEED_X_PX,
   OUTER_BLEED_Y_PX,
   patchJpegDpi,
@@ -14,6 +15,8 @@ import {
   SHEET_WIDTH_PX,
   STRIP_CUT_X_PX,
   STRIP_GAP_PX,
+  STRIP_SINGLE_TEMPLATE_HEIGHT_PX,
+  STRIP_SINGLE_TEMPLATE_WIDTH_PX,
   STRIP_SLOT_HEIGHT_PX,
   STRIP_SLOT_WIDTH_PX,
   VISIBLE_MARGIN_PX,
@@ -392,5 +395,20 @@ describe('calibration & copy clamping helpers', () => {
     expect(clampCopies(0)).toBe(1)
     expect(clampCopies(4)).toBe(4)
     expect(clampCopies(99)).toBe(6)
+  })
+
+  it('recognizes single-strip bleed template (644x1844) without confusing legacy bleedless sizes', () => {
+    expect(STRIP_SINGLE_TEMPLATE_WIDTH_PX).toBe(644)
+    expect(STRIP_SINGLE_TEMPLATE_HEIGHT_PX).toBe(1844)
+    expect(isSingleStripTemplateWithBleedDimensions(644, 1844)).toBe(true)
+    expect(isSingleStripTemplateWithBleedDimensions(1288, 3688)).toBe(true)
+    expect(isSingleStripTemplateWithBleedDimensions(322, 922)).toBe(true)
+    // Legacy bleedless single strips stay on the legacy duplication path
+    expect(isSingleStripTemplateWithBleedDimensions(555, 1600)).toBe(false)
+    expect(isSingleStripTemplateWithBleedDimensions(596, 1796)).toBe(false)
+    expect(isSingleStripTemplateWithBleedDimensions(600, 1800)).toBe(false)
+    // Full double-strip sheet is not a single strip
+    expect(isSingleStripTemplateWithBleedDimensions(1240, 1844)).toBe(false)
+    expect(isSingleStripFrameDimensions(644, 1844)).toBe(true)
   })
 })

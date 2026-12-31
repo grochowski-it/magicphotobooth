@@ -55,6 +55,14 @@ export const STRIP_RIGHT_ORIGIN_X_PX = STRIP_CUT_X_PX + VISIBLE_MARGIN_PX // 652
 export const STRIP_COPY_SHIFT_X_PX = STRIP_RIGHT_ORIGIN_X_PX - STRIP_LEFT_ORIGIN_X_PX // 596 px
 export const STRIP_VISIBLE_WIDTH_PX = STRIP_COPY_SHIFT_X_PX // 596 px (after 24 px outer bleed, 0 px center cut)
 export const STRIP_VISIBLE_HEIGHT_PX = SHEET_HEIGHT_PX - OUTER_BLEED_Y_PX * 2 // 1796 px (after 24 px top+bottom bleed)
+/**
+ * Single 5×15 cm strip editable template dimensions @ 300 DPI with symmetrical 24 px outer bleed
+ * on ALL 4 sides (`24 + 596 + 24 = 644 px`, `24 + 1796 + 24 = 1844 px`).
+ * Left-strip coordinates from `buildSheetPlan('strips_2x6', ...)` map 1:1 onto this canvas
+ * without any offset or scaling (symmetry axis `X = 322 px = 644 / 2`).
+ */
+export const STRIP_SINGLE_TEMPLATE_WIDTH_PX = STRIP_VISIBLE_WIDTH_PX + OUTER_BLEED_X_PX * 2 // 644 px
+export const STRIP_SINGLE_TEMPLATE_HEIGHT_PX = SHEET_HEIGHT_PX // 1844 px
 export const STRIP_LEFT_CENTER_X_PX = STRIP_LEFT_ORIGIN_X_PX + STRIP_SLOT_WIDTH_PX / 2 // 322 px
 export const STRIP_RIGHT_CENTER_X_PX = STRIP_RIGHT_ORIGIN_X_PX + STRIP_SLOT_WIDTH_PX / 2 // 918 px
 
@@ -69,7 +77,7 @@ export const MIN_FREE_ZONE_PX = 36
 export const LANDSCAPE_FREE_ZONE_GAP_PX = 20
 
 /**
- * Aspect-ratio cutoff separating a single 5×15 cm strip PNG (~1:3, e.g. 555×1600, 596×1796, 620×1844)
+ * Aspect-ratio cutoff separating a single 5×15 cm strip PNG (~1:3, e.g. 555×1600, 596×1796, 644×1844)
  * from a full double-strip 10×15 cm sheet PNG (~2:3, e.g. 1240×1844 -> 0.672).
  */
 export const SINGLE_STRIP_MAX_ASPECT = 0.5
@@ -79,6 +87,27 @@ export function isSingleStripFrameDimensions(width: number, height: number): boo
     return false
   }
   return width / height < SINGLE_STRIP_MAX_ASPECT
+}
+
+/**
+ * Recognizes a single 5×15 cm strip PNG exported from our 300 DPI bleed-compensated single-strip
+ * template (`644 × 1844 px`, or exact scaled multiples such as `322×922` / `1288×3688`).
+ * Intentionally excludes legacy bleedless single-strip sizes like `555×1600` or `596×1796`.
+ */
+export function isSingleStripTemplateWithBleedDimensions(width: number, height: number): boolean {
+  if (!isSingleStripFrameDimensions(width, height)) {
+    return false
+  }
+  const nearCanonical =
+    Math.abs(width - STRIP_SINGLE_TEMPLATE_WIDTH_PX) <= 2 &&
+    Math.abs(height - STRIP_SINGLE_TEMPLATE_HEIGHT_PX) <= 2
+  if (nearCanonical) {
+    return true
+  }
+  const exactRatio =
+    Math.round(width) * STRIP_SINGLE_TEMPLATE_HEIGHT_PX ===
+    Math.round(height) * STRIP_SINGLE_TEMPLATE_WIDTH_PX
+  return exactRatio
 }
 
 export const SHEET_PAPER_COLOR = '#F7F5EF'

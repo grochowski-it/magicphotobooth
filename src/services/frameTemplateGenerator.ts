@@ -1,10 +1,13 @@
 import {
   buildSheetPlan,
   SHEET_DPI,
-  STRIP_COPY_SHIFT_X_PX,
+  SHEET_LANDSCAPE_HEIGHT_PX,
+  SHEET_LANDSCAPE_WIDTH_PX,
   STRIP_CUT_X_PX,
   STRIP_LEFT_CENTER_X_PX,
-  STRIP_RIGHT_CENTER_X_PX,
+  STRIP_SINGLE_TEMPLATE_HEIGHT_PX,
+  STRIP_SINGLE_TEMPLATE_WIDTH_PX,
+  STRIP_VISIBLE_WIDTH_PX,
   type Rect,
   type SheetPlan,
   type SheetPlanOptions,
@@ -176,6 +179,23 @@ function alignSlug(align: StripVerticalAlign): string {
   }
 }
 
+/** Canonical 300 DPI template canvas dimensions (`1844×1240` for 15×10, single-strip `644×1844` for 5×15). */
+export function getFrameTemplateDimensions(layout: PrintLayout): {
+  readonly width: number
+  readonly height: number
+} {
+  if (layout === 'portrait_4x6') {
+    return {
+      width: SHEET_LANDSCAPE_WIDTH_PX,
+      height: SHEET_LANDSCAPE_HEIGHT_PX,
+    }
+  }
+  return {
+    width: STRIP_SINGLE_TEMPLATE_WIDTH_PX,
+    height: STRIP_SINGLE_TEMPLATE_HEIGHT_PX,
+  }
+}
+
 /** Canonical Polish filename for downloaded 300 DPI PNG frame templates. */
 export function buildFrameTemplateFilename(
   layout: PrintLayout,
@@ -186,7 +206,7 @@ export function buildFrameTemplateFilename(
   if (!planRes.ok) {
     return layout === 'portrait_4x6'
       ? 'szablon-ramki-15x10-300dpi.png'
-      : 'szablon-ramki-2x6-gora-300dpi.png'
+      : 'szablon-ramki-1pasek-5x15-gora-300dpi.png'
   }
 
   const plan = planRes.value
@@ -196,7 +216,7 @@ export function buildFrameTemplateFilename(
     return `szablon-ramki-15x10${ratioPart}-300dpi.png`
   }
 
-  return `szablon-ramki-2x6${ratioPart}-${alignSlug(plan.stripVerticalAlign)}-300dpi.png`
+  return `szablon-ramki-1pasek-5x15${ratioPart}-${alignSlug(plan.stripVerticalAlign)}-300dpi.png`
 }
 
 const FONT_SANS = 'system-ui, "Segoe UI", Arial, sans-serif'
@@ -204,28 +224,6 @@ const FONT_MONO = '"Cascadia Mono", Consolas, monospace'
 
 function pxToMmLabel(px: number): string {
   return ((px / SHEET_DPI) * 25.4).toFixed(1)
-}
-
-function drawRoundedRectPath(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-): void {
-  const r = Math.min(radius, width / 2, height / 2)
-  ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.lineTo(x + width - r, y)
-  ctx.quadraticCurveTo(x + width, y, x + width, y + r)
-  ctx.lineTo(x + width, y + height - r)
-  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height)
-  ctx.lineTo(x + r, y + height)
-  ctx.quadraticCurveTo(x, y + height, x, y + height - r)
-  ctx.lineTo(x, y + r)
-  ctx.quadraticCurveTo(x, y, x + r, y)
-  ctx.closePath()
 }
 
 function drawBleedBandWithHatch(
@@ -368,7 +366,7 @@ function renderPortrait4x6Template(ctx: CanvasRenderingContext2D, plan: SheetPla
     height,
     bleedX,
     bleedY,
-    `SPAD ${bleedX} px (STAŁY · UCINANY PRZEZ DNP) · 15×10 cm 300 DPI · ${slotDimsLabel} · ALPHA = 0 W OKNIE ZDJĘCIA`,
+    `SPAD ${bleedX} px (DNP) — ZAMALUJ TŁEM DO KRAWĘDZI, BEZ NAPISÓW/LOGO · ${slotDimsLabel} · ALPHA = 0 W OKNIE`,
   )
 
   // 3. Empty graphic zones (when margins / Polaroid band / aspect ratio leave printable space)
@@ -416,16 +414,23 @@ function renderPortrait4x6Template(ctx: CanvasRenderingContext2D, plan: SheetPla
 }
 
 function renderStrips2x6Template(ctx: CanvasRenderingContext2D, plan: SheetPlan): void {
-  const { width, height, bleedX, bleedY } = plan
+  // Single editable 5×15 cm strip with symmetrical 24 px outer bleed on all 4 edges (644 × 1844 px).
+  // Left-strip coordinates from `buildSheetPlan()` sit 1:1 on this canvas; on upload the app
+  // seamlessly places [0..620] on the left and [24..644] on the right around guillotine x = 620 px.
+  const width = STRIP_SINGLE_TEMPLATE_WIDTH_PX
+  const height = STRIP_SINGLE_TEMPLATE_HEIGHT_PX
+  const { bleedX, bleedY } = plan
+  const singleStripSlots = plan.slots.slice(0, 3)
+  const singleStripZones = plan.freeZones.filter((zone) => zone.x < STRIP_CUT_X_PX)
 
-  // 1. Light-green printable frame space for both 5×15 cm strips inside fixed 24 px bleed
+  // 1. Light-green printable frame space inside symmetrical 24 px outer bleed (596 × 1796 px)
   ctx.fillStyle = TEMPLATE_FRAME_LIGHT_GREEN
-  ctx.fillRect(bleedX, bleedY, width - bleedX * 2, height - bleedY * 2)
+  ctx.fillRect(bleedX, bleedY, STRIP_VISIBLE_WIDTH_PX, height - bleedY * 2)
 
-  // 2. Fixed 24 px outer bleed (red hatch + permanent warning text)
-  const firstSlot = plan.slots[0]?.dest
+  // 2. Fixed 24 px outer bleed on all 4 edges (red hatch + clear DTP instruction)
+  const firstSlot = singleStripSlots[0]?.dest
   const slotInfo = firstSlot
-    ? `OKNA ${firstSlot.width}×${firstSlot.height} px (${plan.aspectRatio === 'auto' ? 'Auto' : plan.aspectRatio})`
+    ? `${firstSlot.width}×${firstSlot.height} px`
     : ''
   drawBleedBandWithHatch(
     ctx,
@@ -433,26 +438,23 @@ function renderStrips2x6Template(ctx: CanvasRenderingContext2D, plan: SheetPlan)
     height,
     bleedX,
     bleedY,
-    `SPAD ${bleedX} px (STAŁY · DNP) · ${slotInfo} · MARG. ${plan.marginX}/${plan.marginY} px · ODSTĘP ${plan.gap} px · +${STRIP_COPY_SHIFT_X_PX} px`,
+    `SPAD ${bleedX} px — ZAMALUJ TŁEM DO KRAWĘDZI! (BEZ NAPISÓW) · ${slotInfo}`,
   )
 
-  // 3. Empty graphic zones derived directly from buildSheetPlan()
-  for (const zone of plan.freeZones) {
-    const isLeft = zone.x < STRIP_CUT_X_PX
-    const centerX = isLeft ? STRIP_LEFT_CENTER_X_PX : STRIP_RIGHT_CENTER_X_PX
+  // 3. Empty graphic zones for this single strip (1:1 from buildSheetPlan left strip)
+  for (const zone of singleStripZones) {
     const title =
       plan.stripVerticalAlign === 'center'
         ? zone.y < height / 2
           ? 'MIEJSCE NA GRAFIKĘ (GÓRA)'
           : 'MIEJSCE NA GRAFIKĘ (DÓŁ)'
         : 'PUSTE MIEJSCE NA GRAFIKĘ'
-    drawFreeGraphicZone(ctx, zone, title, `śr. X=${centerX}`)
+    drawFreeGraphicZone(ctx, zone, title, '1 pasek 644×1844 · tło do krawędzi')
   }
 
-  // 4. Inner margin guides for left and right strips
-  const leftInnerX = bleedX + plan.marginX
-  const rightInnerX = STRIP_CUT_X_PX + plan.marginX
-  const innerW = STRIP_CUT_X_PX - bleedX - plan.marginX * 2
+  // 4. Inner margin guide for the single strip
+  const innerX = bleedX + plan.marginX
+  const innerW = STRIP_VISIBLE_WIDTH_PX - plan.marginX * 2
   const innerY = bleedY + plan.marginY
   const innerH = height - innerY * 2
 
@@ -460,78 +462,52 @@ function renderStrips2x6Template(ctx: CanvasRenderingContext2D, plan: SheetPlan)
   ctx.strokeStyle = TEMPLATE_SAFE_LINE
   ctx.lineWidth = 2
   ctx.setLineDash([8, 8])
-  ctx.strokeRect(leftInnerX - 1, innerY - 1, innerW + 2, innerH + 2)
-  ctx.strokeRect(rightInnerX - 1, innerY - 1, innerW + 2, innerH + 2)
+  ctx.strokeRect(innerX - 1, innerY - 1, innerW + 2, innerH + 2)
   ctx.restore()
 
-  // 5. Symmetry axes X = 322 and X = 918 (automatically clipped out of photo slots by step 8 clearRect)
+  // 5. Symmetry axis X = 322 px (exact center of 644 px canvas; cleared inside photo windows below)
   ctx.save()
   ctx.strokeStyle = 'rgba(21, 128, 61, 0.45)'
   ctx.lineWidth = 1.5
   ctx.setLineDash([6, 8])
-  for (const axisX of [STRIP_LEFT_CENTER_X_PX, STRIP_RIGHT_CENTER_X_PX]) {
-    ctx.beginPath()
-    ctx.moveTo(axisX, bleedY)
-    ctx.lineTo(axisX, height - bleedY)
-    ctx.stroke()
-  }
+  ctx.beginPath()
+  ctx.moveTo(STRIP_LEFT_CENTER_X_PX, bleedY)
+  ctx.lineTo(STRIP_LEFT_CENTER_X_PX, height - bleedY)
+  ctx.stroke()
   ctx.restore()
 
-  // 6. Outer cut line (at bleed edge) + center guillotine cut line X = 620 px
+  // 6. Cut line around visible 596 × 1796 px strip ([24..620, 24..1820])
   ctx.save()
   ctx.strokeStyle = TEMPLATE_CUT_LINE
   ctx.lineWidth = 4
   ctx.setLineDash([16, 10])
-  ctx.strokeRect(bleedX - 2, bleedY - 2, width - (bleedX - 2) * 2, height - (bleedY - 2) * 2)
-
-  ctx.strokeStyle = TEMPLATE_GUILLOTINE_LINE
-  ctx.lineWidth = 5
-  ctx.setLineDash([20, 12])
-  ctx.beginPath()
-  ctx.moveTo(STRIP_CUT_X_PX, 0)
-  ctx.lineTo(STRIP_CUT_X_PX, height)
-  ctx.stroke()
+  ctx.strokeRect(
+    bleedX - 2,
+    bleedY - 2,
+    STRIP_VISIBLE_WIDTH_PX + 4,
+    height - (bleedY - 2) * 2,
+  )
   ctx.restore()
 
-  // Center guillotine pill badge along X = 620 px (drawn only when margins give room so it never enters photo slots)
-  if (plan.marginX >= 18) {
-    ctx.save()
-    ctx.translate(STRIP_CUT_X_PX, height / 2)
-    ctx.rotate(-Math.PI / 2)
-    const cutLabel = 'CIĘCIE GILOTYNĄ X = 620 px (0 px spadu)'
-    ctx.font = `700 16px ${FONT_SANS}`
-    const cutW = ctx.measureText(cutLabel).width + 28
-    const cutH = 28
-    drawRoundedRectPath(ctx, -cutW / 2, -cutH / 2, cutW, cutH, 14)
-    ctx.fillStyle = 'rgba(14, 23, 41, 0.94)'
-    ctx.fill()
-    ctx.strokeStyle = TEMPLATE_CUT_LINE
-    ctx.lineWidth = 2
-    ctx.stroke()
-    ctx.fillStyle = '#86EFAC'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-    ctx.fillText(cutLabel, 0, 1)
-    ctx.restore()
-  }
-
-  // 7. Crisp dark borders strictly OUTSIDE every photo cutout
-  for (const slot of plan.slots) {
+  // 7. Crisp dark borders strictly OUTSIDE the 3 photo cutouts
+  for (const slot of singleStripSlots) {
     drawOutsideSlotBorder(ctx, slot.dest)
   }
 
   // 8. Cut out TRUE alpha=0 photo windows LAST (guarantees 100% transparent pixels inside every slot)
-  for (const slot of plan.slots) {
+  for (const slot of singleStripSlots) {
     ctx.clearRect(slot.dest.x, slot.dest.y, slot.dest.width, slot.dest.height)
   }
 }
 
 /**
  * Draws the dynamic 300 DPI PNG frame template onto any 2D Canvas context from an immutable `SheetPlan`.
- * Separated from `canvas.toBlob` so both browser export and Node unit tests exercise the exact same code.
+ * For `portrait_4x6` draws onto `1844 × 1240 px`; for `strips_2x6` draws a single editable strip
+ * with symmetrical 24 px outer bleed (`644 × 1844 px`) that the uploader duplicates 1:1 onto `1240 × 1844 px`.
  */
 export function drawFrameTemplateToContext(ctx: CanvasRenderingContext2D, plan: SheetPlan): void {
-  ctx.clearRect(0, 0, plan.width, plan.height)
+  const dims = getFrameTemplateDimensions(plan.layout)
+  ctx.clearRect(0, 0, dims.width, dims.height)
   if (plan.layout === 'portrait_4x6') {
     renderPortrait4x6Template(ctx, plan)
   } else {
@@ -555,7 +531,7 @@ function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
 }
 
 /**
- * Renders a 1:1 300 DPI DTP template PNG (`1844×1240` for 15×10 or `1240×1844` for 2×6
+ * Renders a 1:1 300 DPI DTP template PNG (`1844×1240` for 15×10 or single-strip `644×1844` for 5×15
  * driven dynamically by `buildSheetPlan()`), with true `alpha = 0` photo cutouts,
  * light-green printable frame space, empty graphic zones, and fixed 24 px bleed/cut guides,
  * patches PNG `pHYs` metadata to `11811 px/m` (`300 DPI`), and returns ready-to-save bytes.
@@ -570,10 +546,11 @@ export async function renderFrameTemplatePng(
     throw new Error(planRes.error.message)
   }
   const plan = planRes.value
+  const dims = getFrameTemplateDimensions(layout)
 
   const canvas = document.createElement('canvas')
-  canvas.width = plan.width
-  canvas.height = plan.height
+  canvas.width = dims.width
+  canvas.height = dims.height
   try {
     const ctx = canvas.getContext('2d')
     if (!ctx) {

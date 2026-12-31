@@ -49,6 +49,8 @@ import {
   SHEET_WIDTH_PX,
   STRIP_COPY_SHIFT_X_PX,
   STRIP_CUT_X_PX,
+  STRIP_SINGLE_TEMPLATE_HEIGHT_PX,
+  STRIP_SINGLE_TEMPLATE_WIDTH_PX,
 } from '@/domain/compositor'
 import {
   CAMERA_EV_OPTIONS,
@@ -837,14 +839,22 @@ function handleFrameFileChange(layout: PrintLayout, event: Event): void {
           const saved = await setFrameForLayout(layout, normalized.dataUrl)
           if (!saved) return
           if (normalized.duplicated) {
-            frameNotice.value = `Wykryto ramkę 1 paska „${file.name}” (${normalized.sourceWidth}×${normalized.sourceHeight} px) — automatycznie powielono na 2 paski (${expectedW}×${expectedH} px).`
+            const bleedHint = normalized.bleedAutoFilled
+              ? ' (automatycznie dopełniono brakujący spad 24 px).'
+              : '.'
+            frameNotice.value = normalized.usedBleedTemplate
+              ? `Wykryto szablon 1 paska „${file.name}” (${normalized.sourceWidth}×${normalized.sourceHeight} px ze spadem) — złożono 1:1 na 2 paski (${expectedW}×${expectedH} px)${bleedHint}`
+              : `Wykryto ramkę 1 paska „${file.name}” (${normalized.sourceWidth}×${normalized.sourceHeight} px) — automatycznie powielono na 2 paski (${expectedW}×${expectedH} px)${bleedHint}`
           } else if (
             normalized.sourceWidth !== expectedW ||
             normalized.sourceHeight !== expectedH
           ) {
-            frameWarning.value = `Wgrana ramka ma wymiary ${normalized.sourceWidth}×${normalized.sourceHeight} px (zalecane 1 pasek 596×1796 px lub 2 paski ${expectedW}×${expectedH} px @ 300 DPI).`
+            frameWarning.value = `Wgrana ramka ma wymiary ${normalized.sourceWidth}×${normalized.sourceHeight} px (zalecane 1 pasek ze spadem ${STRIP_SINGLE_TEMPLATE_WIDTH_PX}×${STRIP_SINGLE_TEMPLATE_HEIGHT_PX} px lub 2 paski ${expectedW}×${expectedH} px @ 300 DPI).`
           } else {
-            frameNotice.value = `Ramka „${file.name}” (${normalized.sourceWidth}×${normalized.sourceHeight} px) zapisana i aktywna.`
+            const bleedHint = normalized.bleedAutoFilled
+              ? ' (automatycznie dopełniono brakujący spad 24 px).'
+              : '.'
+            frameNotice.value = `Ramka „${file.name}” (${normalized.sourceWidth}×${normalized.sourceHeight} px) zapisana i aktywna${bleedHint}`
           }
         })
         .catch(() => {
@@ -1524,7 +1534,7 @@ async function handleExitToDesktop(): Promise<void> {
 
             <div class="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-surface-deep p-3.5">
               <div class="flex items-center justify-between gap-2">
-                <span class="truncate text-lg font-medium text-foreground">2 paski 5×15 (1 pasek lub 1240×1844)</span>
+                <span class="truncate text-lg font-medium text-foreground">2 paski 5×15 (szablon 1 paska 644×1844)</span>
                 <Badge :variant="frame2x6DataUrl ? 'success' : 'secondary'" class="shrink-0 text-lg">
                   {{ frame2x6DataUrl ? 'Wgrana' : 'Brak' }}
                 </Badge>
@@ -1614,8 +1624,8 @@ async function handleExitToDesktop(): Promise<void> {
                   <DownloadIcon data-icon="inline-start" />
                   {{
                     downloadingTemplateLayout === 'strips_2x6'
-                      ? 'Generuję szablon 300 DPI…'
-                      : 'Szablon PNG'
+                      ? 'Generuję szablon 1 paska…'
+                      : 'Szablon PNG (1 pasek)'
                   }}
                 </Button>
                 <Button
@@ -1998,7 +2008,7 @@ async function handleExitToDesktop(): Promise<void> {
               class="flex flex-col gap-2.5 border-t border-border/60 pt-3 text-lg text-muted-foreground"
             >
               <p class="rounded-lg border border-primary/35 bg-primary/10 px-3 py-2 text-lg text-foreground">
-                Pobrany szablon PNG ma prawdziwe przezroczyste okna (<code class="font-mono text-display-gold">alpha = 0</code>), jasnozieloną przestrzeń ramki oraz czerwony pas stałego spadu {{ OUTER_BLEED_X_PX }} px (DNP).
+                Pobrany szablon pasków ma rozmiar <strong>1 paska ({{ STRIP_SINGLE_TEMPLATE_WIDTH_PX }}×{{ STRIP_SINGLE_TEMPLATE_HEIGHT_PX }} px)</strong> z prawdziwie przezroczystymi oknami (<code class="font-mono text-display-gold">alpha = 0</code>), jasnozieloną ramką i stałym czerwonym spadem {{ OUTER_BLEED_X_PX }} px. <strong>Tło ramki maluj zawsze do samej krawędzi pliku (przykryj czerwony spad)</strong> — bez napisów i logo na spadzie; po wgraniu aplikacja sama złoży 2 paski 1:1.
               </p>
 
               <div class="overflow-x-auto">
@@ -2011,6 +2021,11 @@ async function handleExitToDesktop(): Promise<void> {
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-border/50">
+                    <tr>
+                      <td class="py-1.5 pr-2 text-foreground">Szablon 1 paska (do edycji)</td>
+                      <td class="py-1.5 pr-2 font-mono">{{ STRIP_SINGLE_TEMPLATE_WIDTH_PX }} × {{ STRIP_SINGLE_TEMPLATE_HEIGHT_PX }} px (symetryczny)</td>
+                      <td class="py-1.5">{{ pxToMm(STRIP_SINGLE_TEMPLATE_WIDTH_PX) }} × {{ pxToMm(STRIP_SINGLE_TEMPLATE_HEIGHT_PX) }} mm</td>
+                    </tr>
                     <tr>
                       <td class="py-1.5 pr-2 text-foreground">Spad zewnętrzny (stały DNP)</td>
                       <td class="py-1.5 pr-2 font-mono">{{ OUTER_BLEED_X_PX }} px (wszystkie 4 krawędzie)</td>
