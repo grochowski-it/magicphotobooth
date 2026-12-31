@@ -76,12 +76,18 @@
 }
 
 .operator-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
   font-size: 1.125rem;
 }
 
 .operator-fullscreen [data-slot="badge"],
 .operator-fullscreen [data-slot="button"],
-.operator-fullscreen [data-slot="input"] {
+.operator-fullscreen [data-slot="input"],
+.operator-fullscreen [data-slot="sheet-description"] {
   font-size: 1.125rem;
 }
 

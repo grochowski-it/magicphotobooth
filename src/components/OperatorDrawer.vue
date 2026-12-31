@@ -908,11 +908,11 @@ async function handleExitToDesktop(): Promise<void> {
 <template>
   <Sheet v-model:open="open">
     <SheetContent
-      side="right"
-      class="operator-fullscreen flex h-dvh w-screen max-w-none flex-col justify-between overflow-x-hidden border-0 bg-card p-6 text-lg leading-normal sm:p-8 data-[side=right]:inset-0 data-[side=right]:h-dvh data-[side=right]:w-screen data-[side=right]:max-w-none data-[side=right]:sm:max-w-none"
+      side="fullscreen"
+      class="operator-fullscreen flex h-dvh w-screen max-w-none flex-col justify-between overflow-x-hidden border-0 bg-card p-6 text-lg leading-normal sm:p-8"
     >
       <div class="flex min-h-0 flex-1 flex-col gap-6 overflow-x-hidden overflow-y-auto px-1 sm:px-2">
-        <div class="mx-auto flex w-full max-w-[1680px] flex-col gap-6">
+        <div class="flex w-full flex-col gap-6">
           <SheetHeader class="p-0">
             <div class="flex flex-wrap items-center justify-between gap-3 pr-16">
               <SheetTitle class="text-3xl font-semibold tracking-[-0.02em] text-display-gold sm:text-4xl">

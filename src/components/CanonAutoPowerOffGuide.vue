@@ -63,16 +63,16 @@ const reminders: readonly HardwareReminder[] = [
     ]"
   >
     <header class="flex flex-wrap items-baseline justify-between gap-2">
-      <div class="flex flex-col gap-0.5">
-        <h3 class="text-base font-medium tracking-[-0.015em] text-[#DFC88A] sm:text-lg">
+      <div class="flex flex-col gap-1">
+        <h3 class="text-xl font-semibold tracking-[-0.015em] text-[#DFC88A]">
           Canon EOS 1300D — blokada usypiania
         </h3>
-        <p class="text-xs leading-relaxed text-[#B6B9C2]">
+        <p class="text-lg leading-relaxed text-[#B6B9C2]">
           Ustaw raz przed imprezą, aby aparat utrzymywał stabilny podgląd Live View przez całą noc.
         </p>
       </div>
       <span
-        class="inline-flex items-center gap-1.5 rounded-full border border-[#D6BA73]/30 bg-[#0B1220] px-2.5 py-1 text-[11px] font-medium tracking-[0.015em] text-[#DFC88A]"
+        class="inline-flex items-center gap-1.5 rounded-full border border-[#D6BA73]/30 bg-[#0B1220] px-3 py-1 text-lg font-medium tracking-[0.015em] text-[#DFC88A]"
       >
         <svg
           aria-hidden="true"
@@ -448,21 +448,21 @@ const reminders: readonly HardwareReminder[] = [
       >
         <div class="flex items-center gap-2">
           <span
-            class="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-[#D6BA73] text-xs font-semibold tabular-nums text-[#0E1729]"
+            class="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#D6BA73] text-lg font-semibold tabular-nums text-[#0E1729]"
           >
             {{ step.index }}
           </span>
-          <span class="flex flex-wrap items-center gap-1 text-sm font-medium leading-snug text-[#F1EFEA]">
+          <span class="flex flex-wrap items-center gap-1.5 text-lg font-medium leading-snug text-[#F1EFEA]">
             <span>{{ step.title }}</span>
             <span
               v-if="step.showWrenchBadge"
-              class="inline-flex items-center gap-0.5 rounded-md border border-[#FACC15]/40 bg-[#0B1220] px-1.5 py-0.5 text-xs font-semibold text-[#FACC15]"
+              class="inline-flex items-center gap-1 rounded-md border border-[#FACC15]/40 bg-[#0B1220] px-2 py-0.5 text-lg font-semibold text-[#FACC15]"
             >
               <svg
                 aria-hidden="true"
                 viewBox="0 0 16 16"
                 fill="none"
-                class="size-3"
+                class="size-4"
               >
                 <path
                   d="M10.8 2.2a3.4 3.4 0 0 0-4.3 4.3L2.6 10.4a1.2 1.2 0 1 0 1.7 1.7l3.9-3.9a3.4 3.4 0 0 0 4.3-4.3l-1.9 1.9-1.7-1.7 1.9-1.9Z"
@@ -476,29 +476,29 @@ const reminders: readonly HardwareReminder[] = [
             </span>
           </span>
         </div>
-        <p class="text-xs leading-relaxed text-[#B6B9C2]">
+        <p class="text-lg leading-relaxed text-[#B6B9C2]">
           {{ step.detail }}
         </p>
       </li>
     </ol>
 
     <!-- Obowiązkowe przypomnienia: Obiektyw AF oraz Wi-Fi Disable -->
-    <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <div
         v-for="item in reminders"
         :key="item.label"
-        class="flex items-start justify-between gap-3 rounded-xl border border-[#D6BA73]/25 bg-[#0B1220] px-3.5 py-3"
+        class="flex items-start justify-between gap-3 rounded-xl border border-[#D6BA73]/25 bg-[#0B1220] px-4 py-3.5"
       >
-        <div class="flex flex-col gap-0.5">
-          <span class="text-xs font-medium text-[#DFC88A]">
+        <div class="flex flex-col gap-1">
+          <span class="text-lg font-medium text-[#DFC88A]">
             {{ item.label }}: <strong class="font-semibold text-[#F1EFEA]">{{ item.value }}</strong>
           </span>
-          <span class="text-[11px] leading-snug text-[#8E96A6]">
+          <span class="text-lg leading-snug text-[#8E96A6]">
             {{ item.hint }}
           </span>
         </div>
         <span
-          class="shrink-0 rounded-full border border-[#D6BA73]/40 bg-[#D6BA73]/15 px-2.5 py-0.5 text-xs font-semibold text-[#DFC88A]"
+          class="shrink-0 rounded-full border border-[#D6BA73]/40 bg-[#D6BA73]/15 px-3 py-1 text-lg font-semibold text-[#DFC88A]"
         >
           {{ item.value }}
         </span>
